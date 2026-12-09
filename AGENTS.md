@@ -15,20 +15,59 @@ minigames earn points → gambling risks them → items/blocks are the rewards.
 
 | Module | Jar | Responsibility |
 |---|---|---|
-| `plugins/guab-core` | `guab-core` | Points ledger (`PointsService`), Vault economy bridge, stats, HUD/sidebar/tab/nametag, preferences, pack handshake, `/points`, `/hud`, `/guabcore` |
-| `plugins/guab-blocks` | `guab-blocks` | Fake/potion/swap blocks |
-| `plugins/guab-items` | `guab-items` | Pub, beer/drunk meter, darts, quiz, wind charges, `/guab` hub dialogs |
-| `plugins/guab-gambling` | `guab-gambling` | Casino venue, blackjack, roulette/baccarat hooks, wagers |
-| `plugins/guab-minigames` | `guab-minigames` | Battle pit, kits, kill plane, saved inventories |
-| `plugins/guab-marriage` | `guab-marriage` | Engagement-ring proposals, wedding ceremony, couple homes, gifts, `/mc` |
-| `plugins/guab-rickroll` | `guab-rickroll` | Rickroll block, cinema video, pack handshake |
+| `plugins/guab-core` | `guab-core` | Points ledger (`PointsService`), Vault economy bridge, stats, HUD/sidebar/tab/nametag, preferences, `ActivityService`, pack handshake, `/points`, `/hud`, `/guabcore` |
+| `plugins/guab-blocks` | `guab-blocks` | Physical fake/jinx/swap traps, admin inspector |
+| `plugins/guab-items` | `guab-items` | Pub, beer/drunk meter, darts, quiz, Cloud Step/Gale Charge, `/guab` hub dialogs |
+| `plugins/guab-gambling` | `guab-gambling` | Casino venue, felt-table blackjack, wagers |
+| `plugins/guab-minigames` | `guab-minigames` | Creeper PvP (`guab_creeper`), kits, kill plane, saved inventories |
+| `plugins/guab-marriage` | `guab-marriage` | Item-only engagement/wedding rings, proposals, homes, divorce (no commands) |
+| `plugins/guab-rickroll` | `guab-rickroll` | Rickroll block, cinema video, activity-based suppression |
 | `plugins/guab-webconsole` | `guab-webconsole` | Token-protected HTTP command endpoint |
 
 `guab-core` is the foundation. Every other module `depend`s on it; some also
 `softdepend` on Vault, MineGames or SShop. Do not duplicate ledger logic in a
 feature plugin — resolve `PointsService` from Bukkit's `ServicesManager`
 (`GuabCore` registers `PointsService`, `StatsService`, `HudChannel`,
-`PlayerPreferencesStore` and `PackStatusService`).
+`PlayerPreferencesStore`, `PackStatusService` and `ActivityService`).
+
+### ActivityService (cross-plugin state)
+
+`gg.guab.core.ActivityService` is the only sanctioned way to ask "is this player
+busy?" — never use metadata flags or world-name checks for new code.
+
+```java
+enum Activity { BATTLE_PIT, DARTS, CASINO_TABLE, CINEMA, WEDDING }
+record ActivityFlags(boolean suppressPranks, boolean suppressRickroll,
+    boolean suppressKillPlane, boolean overrideSpousePvp,
+    boolean hideHudSidebar, boolean hideNametagPoints, String areaLabel)
+
+ActivityLease lease(Plugin owner, UUID player, Activity activity, ActivityFlags flags);
+boolean isActive(UUID player, Activity activity);
+ActivityFlags flags(UUID player);
+boolean suppresses(UUID player, Predicate<ActivityFlags> flag);
+void clear(Plugin owner);
+```
+
+Rules: the **activity owner** creates the lease (Battle Pit on join, darts room
+while seated, cinema while a show plays, casino while seated at a table, wedding
+while the scene runs) and closes it on every exit path (leave, quit, kick,
+reset, world unload, plugin disable). Consumers only read. Leases are
+idempotent; resolving the service must be null-safe for older core jars.
+
+### Marriage is item-only
+
+There are **no `/marry` or `/mc` commands** and `plugin.yml` has no `commands:`
+block. Do not reintroduce them.
+
+- Engagement Ring: PDC `guabmarriage:engagement_ring`, sold by SShop. Right-click
+  a player opens an Accept/Decline dialog (ring preview via `DialogBody.item`).
+- Bound Wedding Ring: PDC `guabmarriage:wedding_ring`, model `guab:wedding_ring`.
+  Right-click partner = kiss/bless; right-click air = 3s warm-up teleport;
+  sneak+right-click = ping/home/divorce dialog. All buttons use
+  `DialogAction.customClick`.
+- Rings cannot be dropped, survive death, are repaired on join, and are stripped
+  if the partnership no longer exists. Spouse PvP is peaceful except in
+  `BATTLE_PIT`, `DARTS` and `CINEMA`.
 
 ## 3. Stack
 
@@ -93,13 +132,26 @@ and the optional rickroll pack. Keep it green; CI runs it on every push.
   up a server or rely on Bukkit statics in tests.
 - Prefer the Paper API and plain Java over new dependencies.
 - Messages are player-facing British pub humour; keep the tone and use the
-  existing message helpers rather than hardcoded prefixes.
+  existing message helpers rather than hardcoded prefixes. One line maximum per
+  event — particles, sounds, displays and dialogs carry the rest. Never explain
+  Java architecture to players.
+- NPCs use `org.bukkit.entity.Mannequin`, not Villager. Dialogue/actions use the
+  Paper Dialog API (`DialogBody.item`, `ActionButton`, `DialogAction.customClick`,
+  `NumberRangeDialogInput`), not command buttons, unless a real command is the
+  user-facing feature.
+- Anything temporary (Mannequin, `ItemDisplay`, `TextDisplay`, `BlockDisplay`,
+  attribute modifier, potion effect, boss bar, task) must be removed on hand
+  end, leave, quit, world change/unload and plugin disable.
 
 ## 7. Economy invariants — do not regress
 
 - `PointsService` is **64-bit**: `get/set/add/take/transfer/top` use `long`.
 - `points.yml` stores longs and still loads old int values.
 - `GuabPointsChangeEvent`, `PointsHistoryLog` and `/points` output use `long`.
+- `add`/`take`/`transfer` have `String reason` overloads; the reason travels on
+  `GuabPointsChangeEvent` and is persisted to
+  `plugins/GuabCore/history/<uuid>.yml` (last 20 entries per player).
+  `/points history` renders `+50  Battle Pit (kill)`.
 - `VaultEconomy.toPoints` returns `long`; no `int` cast, no saturation cap, no
   `economy.max-withdraw` option.
 - Vault itself is `double`: amounts are exact only up to `2^53`. The ledger can
@@ -259,10 +311,21 @@ tests passing.
   creates temporary displays/villagers and freezes players. It must clean up on
   disable and have a crash-safe restore for frozen players on join.
 - Do not commit `build/`, `.env`, or media files.
+- Marriage has no commands; `GuabMenuDialog` must never call `performCommand`
+  with `marry`/`mc`. The hub's `openPub` still builds the old flat brand wall and
+  should delegate to the two-step `BeerMenuDialog` (known deferred).
+- `WeddingScene`, `PreviewPartner` and `WeddingVowDialog` are retained but not
+  reachable from the item-only flow; do not wire them up without a product
+  decision.
+- The Hub `HubRegistry` + `G` quick-actions dialog is not implemented yet; the
+  `/guab` dialog still lives in `guab-items`.
+- Clean up every display/Mannequin in `onDisable`; a missing cleanup leaves
+  ghost cards, darts, rings or villagers after `/reload`.
 
 ## 13. Where the truth lives
 
 - `README.md` — features, commands, config keys, deploy and pack workflows.
 - `todo.md` — per-plugin checklist and progress (manually maintained).
 - `plugins/*/src/main/resources/plugin.yml` — authoritative command surface.
+- `spleen/` — reference notes for the third-party Spleens plugins (not built here).
 - `AGENTS.md` (this file) — agent workflow, invariants and server operations.
