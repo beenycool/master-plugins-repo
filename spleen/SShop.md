@@ -186,10 +186,13 @@ Live file and backup:
 
 - live data: `plugins/SShop/shop.yml`;
 - mirror/backup of the exact ring entry:
-  `plugins/GuabMarriage/engagement-ring-shop.yml`, written by
-  `/marry admin exportring`;
-- if the shop is ever reset, restore that entry into `shop.yml` (or re-export it)
-  and run `/shop reload`;
+  `plugins/GuabMarriage/engagement-ring-shop.yml`, written by the op-only
+  `/marriagering export`;
+- GuabMarriage also refreshes `engagement-ring-shop.yml` on startup when it is
+  missing or differs from the current ring item definition, so a fresh install
+  gets the file automatically;
+- if the shop is ever reset, restore that entry into `shop.yml` (or run
+  `/marriagering export` again) and run `/shop reload`;
 - back up `shop.yml` with a dated copy before editing it.
 
 ## Class map

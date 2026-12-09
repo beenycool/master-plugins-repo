@@ -20,7 +20,7 @@ minigames earn points → gambling risks them → items/blocks are the rewards.
 | `plugins/guab-items` | `guab-items` | Pub, beer/drunk meter, darts, quiz, Cloud Step/Gale Charge, `/guab` hub dialogs |
 | `plugins/guab-gambling` | `guab-gambling` | Casino venue, felt-table blackjack, wagers |
 | `plugins/guab-minigames` | `guab-minigames` | Creeper PvP (`guab_creeper`), kits, kill plane, saved inventories |
-| `plugins/guab-marriage` | `guab-marriage` | Item-only engagement/wedding rings, proposals, homes, divorce (no commands) |
+| `plugins/guab-marriage` | `guab-marriage` | Item-only engagement/wedding rings, proposals, homes, divorce (only op `/marriagering`) |
 | `plugins/guab-rickroll` | `guab-rickroll` | Rickroll block, cinema video, activity-based suppression |
 | `plugins/guab-webconsole` | `guab-webconsole` | Token-protected HTTP command endpoint |
 
@@ -43,31 +43,51 @@ record ActivityFlags(boolean suppressPranks, boolean suppressRickroll,
 
 ActivityLease lease(Plugin owner, UUID player, Activity activity, ActivityFlags flags);
 boolean isActive(UUID player, Activity activity);
+boolean busyElsewhere(UUID player, Activity activity);
 ActivityFlags flags(UUID player);
 boolean suppresses(UUID player, Predicate<ActivityFlags> flag);
 void clear(Plugin owner);
 ```
 
-Rules: the **activity owner** creates the lease (Battle Pit on join, darts room
+Rules: the **activity owner** creates the lease (Creeper Pit on join, darts room
 while seated, cinema while a show plays, casino while seated at a table, wedding
-while the scene runs) and closes it on every exit path (leave, quit, kick,
-reset, world unload, plugin disable). Consumers only read. Leases are
+while the retained scene runs) and closes it on every exit path (leave, quit,
+kick, reset, world unload, plugin disable). Consumers only read. Leases are
 idempotent; resolving the service must be null-safe for older core jars.
+`busyElsewhere` is how an owner refuses entry while another venue already has
+the player.
+
+### HUD config
+
+`hud.areas.<world>` labels `%area%` and the first-visit arrival title, and
+`hud.arrival.worlds` lists which worlds get that title/sound. A live
+`ActivityFlags.areaLabel` wins over both; unlisted worlds fall back to
+`hud.area.default`. Keep new venue worlds in both places.
 
 ### Marriage is item-only
 
-There are **no `/marry` or `/mc` commands** and `plugin.yml` has no `commands:`
-block. Do not reintroduce them.
+Players have **no marriage commands**. The only command is the op-only
+`/marriagering` recovery tool (`give [player]`, `export`); do not reintroduce
+player command surfaces.
 
 - Engagement Ring: PDC `guabmarriage:engagement_ring`, sold by SShop. Right-click
   a player opens an Accept/Decline dialog (ring preview via `DialogBody.item`).
+  Accept consumes the ring, charges `wedding.cost`, creates the marriage and
+  gives both players a bound ring, a 4s halo and the bell.
 - Bound Wedding Ring: PDC `guabmarriage:wedding_ring`, model `guab:wedding_ring`.
-  Right-click partner = kiss/bless; right-click air = 3s warm-up teleport;
-  sneak+right-click = ping/home/divorce dialog. All buttons use
-  `DialogAction.customClick`.
-- Rings cannot be dropped, survive death, are repaired on join, and are stripped
-  if the partnership no longer exists. Spouse PvP is peaceful except in
-  `BATTLE_PIT`, `DARTS` and `CINEMA`.
+  Right-click partner = kiss (Regeneration I 4s, 30s cooldown); right-click air =
+  3s stand-still teleport (60s cooldown); sneak+right-click = ping/home/divorce
+  dialog. All buttons use `DialogAction.customClick`.
+- Rings cannot be dropped, survive death, are repaired on join (inventory,
+  offhand, ender chest), and are stripped if the partnership no longer exists.
+  An offline partner's ring is cleaned on login after a divorce. Spouse PvP is
+  peaceful except in `BATTLE_PIT`, `DARTS` and `CINEMA`.
+- `/marriagering export` writes `plugins/GuabMarriage/engagement-ring-shop.yml`;
+  the plugin also refreshes it on startup when missing/outdated.
+- Config migration: `config-version: 2`, a missing or legacy `0`
+  `teleport.warmup-seconds` becomes 3, and command-era keys (`gift.*`, `pvp.*`,
+  `ring.cooldown-seconds`, `divorce.confirm-seconds`, etc.) are removed. Keep
+  `MarriageConfigMigration` and its tests in sync with the shipped config.
 
 ## 3. Stack
 
@@ -251,8 +271,9 @@ as-is and do not rebuild or patch them.
   Spleens behaviour. Project rule: leave it alone and do not report it as a bug.
 - SShop's Engagement Ring entry (`guabmarriage:engagement_ring` PDC,
   `guab:wedding_ring` model) is mirrored to
-  `plugins/GuabMarriage/engagement-ring-shop.yml`; restore that entry (and run
-  `/shop reload`) if the shop is ever reset.
+  `plugins/GuabMarriage/engagement-ring-shop.yml`. Run `/marriagering export`
+  to rewrite it (the plugin also refreshes it on startup when missing/outdated);
+  restore that entry and run `/shop reload` if the shop is ever reset.
 - There is no separate Baccarat jar in `plugins/` right now; SpleensUtils also
   contains roulette/baccarat code. Check `plugins` before assuming a plugin
   exists.
@@ -261,7 +282,8 @@ Current live facts (verified 2026-12-09):
 
 - Paper 26.3, `server-port=25565`, `max-players=20`, `online-mode=true`,
   `difficulty=easy`, `enable-command-block=false`.
-- Worlds: `world`, `guab_casino`, `guab_darts`, `guab_cinema`.
+- Worlds: `world`, `guab_casino`, `guab_darts`, `guab_cinema`, plus the
+  disposable `guab_creeper` arena (regenerated on `/pit reset`).
 - Data lives in the PebbleHost server root (`plugins/`, `world*`,
   `server.properties`, `logs/latest.log`), not `/opt/guab-server`.
 - `logs/latest.log` ends with a graceful shutdown stamped `2026-12-09 06:04`
@@ -311,9 +333,10 @@ tests passing.
   creates temporary displays/villagers and freezes players. It must clean up on
   disable and have a crash-safe restore for frozen players on join.
 - Do not commit `build/`, `.env`, or media files.
-- Marriage has no commands; `GuabMenuDialog` must never call `performCommand`
-  with `marry`/`mc`. The hub's `openPub` still builds the old flat brand wall and
-  should delegate to the two-step `BeerMenuDialog` (known deferred).
+- Marriage has no player commands; `GuabMenuDialog` must never call
+  `performCommand` for marriage. The only declared command is op-only
+  `/marriagering`. The hub's `openPub` delegates to the two-step
+  `BeerMenuDialog`; keep it that way instead of rebuilding a flat brand wall.
 - `WeddingScene`, `PreviewPartner` and `WeddingVowDialog` are retained but not
   reachable from the item-only flow; do not wire them up without a product
   decision.

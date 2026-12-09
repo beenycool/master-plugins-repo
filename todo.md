@@ -1,125 +1,136 @@
 # Plugin TODOs
 
-Last updated: 2026-11-13
+Last updated: 2026-12-09
 
-Overall: `█████████░` **94%** (101/107 checklist items)
+Overall: `█████████░` **96%** (119/124 checklist items)
 
 | Plugin            | Progress                    |
 | ----------------- | --------------------------- |
-| guab-core        | `████████░░` 86% (12/14)    |
-| guab-blocks      | `██████████` 100% (10/10)   |
-| guab-items       | `██████████` 100% (16/16)   |
-| guab-rickroll    | `█████████░` 92% (22/24)    |
-| guab-gambling    | `█████████░` 87% (13/15)    |
-| guab-minigames   | `█████████░` 94% (17/18)    |
-| guab-marriage    | `██████████` 100% (10/10)   |
+| guab-core        | `██████████` 100% (18/18)   |
+| guab-blocks      | `██████████` 100% (12/12)   |
+| guab-items       | `██████████` 100% (20/20)   |
+| guab-rickroll    | `█████████░` 92% (23/25)    |
+| guab-gambling    | `█████████░` 89% (16/18)    |
+| guab-minigames   | `█████████░` 94% (16/17)    |
+| guab-marriage    | `██████████` 100% (14/14)   |
 
 Progress is per checklist line, updated by hand.
 
 The loop: **minigames earn points → gambling risks them → items and blocks are the rewards.**
 
-## guab-core — `█████████░` 93% (13/14)
+## guab-core — `██████████` 100% (18/18)
 
-**What it does:** the shared foundation. Holds the player points ledger, the shared stats tracker and common helpers. Every other plugin depends on it.
+**What it does:** the shared foundation. Holds the 64-bit player points ledger, stats, HUD, preferences and the cross-plugin activity ledger. Every other plugin depends on it.
 
-Status: live. `PointsService` is registered, `/points` and `/points top` work, the ledger backs the Vault economy, and the sidebar carries a top-3 leaderboard. Balances flush every 60 seconds. The shared stats tracker persists deaths, kills, rickrolls and void deaths in `stats.yml`. `/settings` and `/hud` now persist per-player HUD, sound, title, rickroll and reduced-motion preferences; `/points` shows rank and session delta, and staff mutations are audit-logged. `/guabcore save|status|reload` gives operators a manual flush, state summary and safe config reload.
+Status: live. `PointsService` is registered, `/points` and `/points top` work, the ledger backs the Vault economy, and the sidebar carries a top-3 leaderboard. Balances flush every 60 seconds; ledger reasons travel on events and persist to `history/<uuid>.yml`. `ActivityService` is the sanctioned "is this player busy?" state. Joining is quiet for returning players; only first-timers get the welcome line.
 
-- [x] `PointsService` interface: `get`, `set`, `add`, `take`, `top`
-- [x] YAML-backed store (`points.yml`), clamp at zero
+- [x] 64-bit `PointsService` interface: `get`, `set`, `add`, `take`, `transfer`, `top`
+- [x] YAML-backed store (`points.yml`), clamp at zero, loads old int values
 - [x] Register the service in `ServicesManager` so other plugins can load it
-- [x] Async save every minute (60s) + save on disable
-- [x] `/points` command (self balance, staff can inspect others, `/points top` leaderboard)
-- [x] Vault `Economy` bridge over the ledger (offline refunds, integer points)
+- [x] Async save every 60s + save on disable
+- [x] `/points` command (self balance, staff inspect, top leaderboard)
+- [x] Vault `Economy` bridge over the ledger (offline refunds, long amounts)
 - [x] Sidebar balance, top-3 leaderboard, online count and tab-list header
-- [x] Shared stats tracker (`stats.yml`, `/stats`, `/stats top`) for deaths, kills, rickrolls and void deaths
-- [x] `/settings` clickable summary and `/hud` per-feature toggles (sidebar, tab, nametag, sounds, actionbar, titles, rickroll-motion, rickroll)
+- [x] Shared stats tracker (`stats.yml`, `/stats`, `/stats top`)
+- [x] `/settings` clickable summary and `/hud` per-feature toggles
 - [x] `/points history|pay|reset`, rank/session delta and `[audit]` logging
+- [x] `history/<uuid>.yml` (last 20 entries) with reason text and coalesced async flush
 - [x] `/top`, `/spawn` and `/hub` shortcuts
 - [x] `/guabcore save|status|reload` (alias `/gcore`, `guab.core.admin`)
 - [x] Shared cooldown helper (`CooldownMap`) and message helpers (`GuabMessages`)
+- [x] `ActivityService` leases, idempotent close, `clear(owner)`, `clearAll()` and `busyElsewhere`
+- [x] `ActivityFlags` suppression for pranks, rickroll, kill plane, spouse PvP and HUD sections
+- [x] `HudChannel` priority stack with queued lower-priority messages
+- [x] Config-driven `hud.areas.<world>`, `hud.arrival.worlds`, first-visit titles and quiet returning joins
 
-## guab-blocks — `██████████` 100% (10/10)
+## guab-blocks — `██████████` 100% (12/12)
 
-**What it does:** prank blocks. Staff tag blocks; stepping on one can drop the player through the floor, hit them with a random bad potion effect, or swap them with another player.
+**What it does:** physical prank blocks. Staff tag a floor block; stepping on it can drop the floor, twist the victim's attributes, or silently swap them with another player.
 
-Status: implemented and built. `/guabblocks add|remove|info|test|set|list|tp|reload`, `blocks.yml`, fake/potion/swap effects, per-player and per-block cooldowns, and fake-block restore on disable. Not yet exercised in-game.
+Status: implemented and built. `/guabblocks add|remove|info|inspect|test|set|list|tp|reload`, `blocks.yml`, grouped fake pitfalls, attribute jinxes, silent swaps and the colour-coded inspector are in. Jinx modifiers restore on expiry, death, quit and disable. Unit tests cover grouping, the jinx registry/store and activity suppression.
 
 - [x] `blocks.yml` store keyed by `world;x;y;z`
-- [x] `/guabblocks add <fake|potion|swap>`, `remove`, `list`, `reload`
-- [x] Tab completion + permission
-- [x] Fake block: fall-through chance, restore delay, break sound
-- [x] Potion block: random effect from a list, duration and amplifier
-- [x] Swap block: teleport victim to a random player, cooldown
-- [x] Trigger on stepping (block under feet, change-of-block only)
-- [x] Per-player and per-block cooldowns
-- [x] Config for chances/durations; restore fake blocks after a show
-- [x] Make sure blocks do not fire twice while standing still
+- [x] `/guabblocks add <fake|jinx|swap> [radius]`, `remove`, `info`, `inspect`, `set`, `test`, `list`, `tp`, `reload`
+- [x] Fake pitfall: cracks, floor drop, grouped radius (1/3×3/5×5) and restore delay
+- [x] `fake.max-group-blocks` cap and `restore-on-disable`
+- [x] Jinx attribute twists: shrink, giant, frost, trip
+- [x] Jinx duration range, slowness amplifier, post-effect flash and guaranteed restore
+- [x] Legacy `potion` ids and old `effect:` names still load
+- [x] Silent swap with safe-landing, vehicle/air and activity guards
+- [x] Colour-coded `/guabblocks inspect` overlay and right-click block editor
+- [x] Per-player and per-block cooldowns; no double trigger while standing still
+- [x] Tab completion + `guab.blocks.admin` / `guab.blocks.bypass`
+- [x] Config and unit tests for the new keys
 
-## guab-items — `██████████` 100% (16/16)
+## guab-items — `██████████` 100% (20/20)
 
-**What it does:** the prank items, Wetherspoons pub, beer, milk and darts room.
+**What it does:** the Wetherspoons pub, beer, milk, darts room, quiz and the tagged gadget items.
 
-Status: live. PDC-tagged items, wind charge, jump feather, `/guabitems give`, main/off-hand handling, cooldowns and anvil/craft guards. The pub has 16 branded pints, milk, lethal Baileys and Lime, a 71-question quiz, a bartender and a dedicated darts room. `/guab` is the native hub with Pub, Casino, Darts, Battle Pit, Stats and Help pages; the old quest page is gone. Darts defaults to 101 with beginner assist (no busts, any dart can finish) and now has quick replay, practice, status, offline records, a contextual resume/quit dialog and four-oche capacity with forfeits.
+Status: live. PDC-tagged items, Gale Charge, Cloud Step, the two-step bar dialog, Mannequin bartender, tactile pour, tipsy pill, Baileys sequence, 16 branded pints, four-oche darts room with thrown darts, and the `/guab` hub are in. Darts use a physical dart, pinned impacts and floating hit labels; world changes end a leg and forfeit a 1v1.
 
 - [x] PDC-tagged items so names cannot be faked
-- [x] Wind charge item: boost self forward, knock nearby players away
-- [x] Jump boost feather: permanent jump boost, consumed on use
-- [x] `/guabitems give <player> <wind_charge|jump_boost> [amount]`
-- [x] Right-click handling for main and off hand
-- [x] Cooldowns and config values
+- [x] Gale Charge (`wind_charge`): forward launch, nearby knockback, soft landing
+- [x] Cloud Step (`cloud_step`): banked mid-air jumps, fresh-press input and soft landing
+- [x] `/guabitems give <player> <wind_charge|cloud_step|beer[:brand|style]|milk> [amount]`
+- [x] Right-click handling for main and off hand, cooldowns and config values
 - [x] Block crafting/renaming from producing fake copies
-- [x] Wetherspoons menu with 16 branded pints, milk, lethal Baileys and constant drunken effects
-- [x] Darts room with bow, 3x3 board, oche lock and shared live-hit hologram
-- [x] Beginner darts: 101 default, no busts, any dart can finish, wider rings
-- [x] Native `/guab` dialog hub with Pub, Casino, Darts, Battle Pit, Stats and Help
-- [x] Bartender moved behind the bar in the expanded pub
-- [x] Pub quiz expanded to 71 general and beer questions
-- [x] Pub QoL: `/beer again [amount]`, `/round` cost preview + confirm/cancel, clickable `/beer list` and `/pints`, milk rules, and admin `/guabitems tapinfo|status|shelf`
-- [x] Darts QoL: `/darts again|rematch|replay`, `/darts practice`, `/darts status`, offline `/darts stats <player>`, resume/quit dialog, four-oche capacity and forfeit handling
+- [x] 16 branded pints across six styles, 3D models and 64-per-brand stacking
+- [x] Mannequin bartender behind the bar, gaze, damage immunity and menu click
+- [x] Two-step bar groups + **Same again**
+- [x] Tactile pour with counter display, two sounds and disconnect refund
+- [x] Compact tipsy pill and one action-bar toast instead of double chat
+- [x] Baileys and Lime 30-tick curdle/invert/lightning/death sequence
+- [x] Milk sober-up, lethal-drink leaderboard count and house-tap exclusion
+- [x] Pub quiz (71 questions), Happy Hour and milestones
+- [x] Darts thrown Dart item, hidden projectile + visible dart display
+- [x] Physical railed oches, four-oche capacity and full-room refusal
+- [x] Pinned darts, floating `T20`/`BULL`/`BUST` labels and shared live board
+- [x] Real board geometry, double-out/beginner assist, checkout hints and drunk wobble
+- [x] `/darts again|practice|challenge|accept|quit|status|stats|top`, offline records and world-change forfeits
+- [x] Native `/guab` hub (Pub, Casino, Darts, Battle Pit, Stats, Help) plus pub admin commands
 
-## guab-rickroll — `█████████░` 92% (22/24)
+## guab-rickroll — `█████████░` 92% (23/25)
 
 **What it does:** the 5% joke. A tagged block sends the victim to a hidden cinema, locks them in spectator, and plays the rickroll video and song, then puts them back exactly where they were.
 
-Status: live. 60-second show cut from 0:19, 12 fps, shared 256-color palette, synced lyrics, notched boss bar, brighter cinema, disconnect restore, and a 5%/5 min trigger. Shows are counted in the shared stats tracker. Post-effect blur is off; the brief tracking flash remains. `/rickroll status|pack|pause|resume` and self-stop are in, opt-out/reduced motion come from `/settings`, the pack handshake is UUID-scoped, and `/rickroll verify` checks all frames, duration, SHA-1 and the live screen.
+Status: live. 60-second show cut from 0:19, 12 fps, shared 256-color palette, synced lyrics, notched boss bar, brighter cinema, disconnect restore, and a 5%/5 min trigger. Natural triggers are suppressed through `ActivityService`; the cinema holds a `CINEMA` lease for the whole show and `trigger.ignore-worlds` is a deprecated fallback. Shows are counted in the shared stats tracker.
 
 - [x] 5% trigger block, per-player cooldown (300s)
-- [x] `/rickroll setblock`, `remove`, `test`, `stop`, `stopall`, `verify`, `reload`
+- [x] `/rickroll setblock`, `remove`, `test`, `stop`, `stopall`, `pause`, `resume`, `status`, `pack`, `verify`, `reload`
 - [x] Hidden void cinema world + room
 - [x] ItemDisplay screen with per-frame `ITEM_MODEL` swapping
 - [x] Resource pack build script + pack server (`:39002`)
-- [x] Additive pack stacking: `rickroll.zip` contains only frames + audio, delivered with `Player#addResourcePack`
-- [x] Per-player pack acceptance (`PackStatusService`) with ASCII fallback for glyphs
-- [x] Generated card/chip/UI/dart/milk item models and twelve custom sounds
+- [x] Additive pack stacking: `rickroll.zip` contains only frames + audio
+- [x] Per-player pack acceptance (`PackStatusService`) with ASCII fallback
+- [x] Generated card/chip/UI/dart/milk item models and thirteen custom sounds
 - [x] Shared-palette 256-color pipeline (dedupe, oxipng/advpng, `zip -9 -X`)
 - [x] SHA-1 verification, frame count/fps/duration via `pack.properties`
 - [x] Spectator lock, per-player midnight, restore on stop/quit/restart
 - [x] Fallback when the pack is declined
-- [x] 60-second show from 0:19 (single cut, 12 fps, shared 256-color palette, compact pack)
-- [x] Visual QA: video, texture path, audio on the old 6-block screen
+- [x] 60-second show from 0:19 (single cut, 12 fps, shared 256-color palette)
 - [x] Synced lyrics on the action bar (LRC timestamps)
 - [x] Boss-bar countdown timer (0:60 to 0:00, notched)
-- [ ] Check the new 10-block screen, red frame, lights, and stair direction
+- [x] `ActivityService` suppression for darts, casino tables, Creeper PvP, weddings and the cinema
+- [x] Cinema lease suppresses pranks/rickroll/kill plane and hides the HUD sidebar/nametag
+- [x] Deprecated `trigger.ignore-worlds` remains as an empty fallback
 - [x] Mark the first block in-game with `/rickroll setblock`
-- [ ] Full 60-second show test, including disconnect mid-show
-- [x] Tune `cinema.width`/`height`, `chance`, `cooldown-seconds` (20/11.25, 5%, 5 min)
 - [x] Report every show to the shared stats tracker
 - [x] Decide full video vs loop: 60-second cut, no loop
 - [x] VHS tracking beat, projector sounds and a short particle burst
-- [x] `/rickroll status|pack|pause|resume` and self-stop
 - [x] `/settings` opt-out and reduced-motion preference; staff tests still work
-- [x] UUID-scoped pack handshake ignores `guab-items.zip` status events
-- [x] `/rickroll verify` checks all frames, duration, SHA-1, sound event and screen
+- [ ] Check the new 10-block screen, red frame, lights, and stair direction
+- [ ] Full 60-second show test, including disconnect mid-show
 
-## guab-gambling — `█████████░` 87% (13/15)
+## guab-gambling — `█████████░` 89% (16/18)
 
 **What it does:** the point sink. A walk-in casino for the one-night event: MineGames runs the physical tables (slots, mines, chicken, mob fights, dice) on top of the Guab points ledger, inside a venue built by this plugin.
 
-Status: live in production. Venue built, all five station types placed, event open, points flowing through Vault. Bets are uncapped, fights preview frozen fighters with their real gear, holograms no longer duplicate, slots run at roughly 92% RTP, chicken pays offline winners, and the blackjack table now has a 54-slot chest GUI. `/casino close` stops new hands and the dealer while in-flight hands finish.
+Status: live in production. Venue built, all five station types placed, event open, points flowing through Vault. The blackjack table is now a physical felt table with a Mannequin dealer, card/chip/total displays, a compact bet dialog and hotbar controls; the chest GUI remains as `/bj gui`. `/casino close` stops new hands and the dealer while in-flight hands finish.
 
 - [x] Load `PointsService` from GuabCore
 - [x] Vault economy bridge so MineGames spends and refunds Guab points
-- [x] Walk-in venue: `/casino build|setup|dispatch|status|reload|setspawn|leave|exit|open|close`, protected world
+- [x] Walk-in venue: `/casino build|setup|dispatch|status|reload|setspawn|leave|exit|open|close`
+- [x] `--guides` sign mode and clean station labels by default
 - [x] Pin VaultUnlocked + MineGames in the deploy pipeline
 - [x] Place stations: three slots, mines, chicken, fight arena
 - [x] Event limits: no per-bet cap, `/casino` open to everyone, 1,000-point first-join stake
@@ -127,75 +138,78 @@ Status: live in production. Venue built, all five station types placed, event op
 - [x] Fix fight holograms duplicating across chunk unloads
 - [x] Retune slots: 8 weighted reels (3 diamonds), 1.5x pair / 10x triple, ~92% RTP
 - [x] Retune chicken: 4.6x colour bonus, live multiplier and pickups, offline winners paid
-- [x] 54-slot blackjack chest GUI (bet/table/result, chips, Deal, Hit/Stand/Double, Deal again/Change bet) and `/bj gui|menu`
-- [x] `/casino leave|exit`, `/casino open|close` and closed-event gating for new hands/dealer; in-flight hands still settle
+- [x] Felt blackjack table: Mannequin dealer, three seats, felt tokens, card/chip/total displays and bet dialog
+- [x] Hotbar `1` hit / `2` stand / `3` double / `9` again
+- [x] `/bj gui` chest fallback and `/bj again` (no separate `/new` command)
+- [x] `/casino leave|exit`, `/casino open|close` and closed-event gating for new hands/dealer
 - [x] `/casino snapshot [list]` flushes GuabCore first and lists existing snapshots
 - [ ] Rehearse with two accounts, including a disconnect mid-round refund
 - [ ] Teardown: remove stations, close the casino
 
 Event-night ops: pause auto-deploy with `.deploy-paused`, snapshot `points.yml`, and close with `/casino close` (or `event.enabled: false` + `/casino reload`).
 
-## guab-minigames — `█████████░` 94% (17/18)
+## guab-minigames — `█████████░` 94% (16/17)
 
-**What it does:** the point faucet. Battle pit and other small games award points for kills and wins, which then feed gambling and item rewards.
+**What it does:** the point faucet. Creeper PvP awards points for kills and pays bounties, which then feed gambling and item rewards.
 
-Status: live. Battle pit built in the overworld at `100, -61, 100` with join/leave/quit, kill rewards, death penalties, pit respawn, a streak action bar, a tagged PvP kit, saved inventories, session stats/top/kick/purge, a configurable exit mode and a coordinate kill feed.
+Status: live. The Creeper Pit runs in the disposable `guab_creeper` vanilla-terrain world with a 180-block border, random safe spawns, charged creeper eggs, auto-primed TNT, a full kit, kill restock and saved inventories. The arena regenerates after two minutes empty or on `/pit reset`.
 
-- [x] Battle pit arena spawn (`/battlepit setspawn`)
-- [x] `/battlepit join` / `leave`, teleport in and out
-- [x] Track who is in the pit
-- [x] Kill reward and death penalty via `PointsService`
-- [x] Respawn at the pit spawn, keep or drop inventory config
-- [x] Action bar/scoreboard for the current streak
-- [x] Build the battle pit arena platform, walls and barrier lip at `100, -61, 100`
-- [x] `/kit` PvP loadout with iron gear, bow, arrows, shield, food, blocks and pickaxe
-- [x] Smart inventory save/restore on battle pit join, leave, disconnect and graceful stop
-- [x] Respawn bell sound for every player respawn
-- [x] Kill plane below the play area (`/killplane`, default Y -66)
-- [x] Cobblestone placed in the arena decays after 15 seconds
-- [x] Spawn protection after joining or respawning in the pit
-- [x] Arrow hits show the victim's remaining HP
-- [x] Battle pit QoL: `/battlepit stats|top|kick|purge|quit`, kit tagging/reset, saved inventories, `exit-mode`, coordinate kill feed
+- [x] Disposable `guab_creeper` world: fresh seed, 180 border, hard, no structures, no mobs, block drops off
+- [x] Keep-inventory from config and immediate respawn
+- [x] Random safe surface spawns, 18-block spacing and 4s spawn protection
+- [x] `/battlepit join` / `leave` / `quit` and activity lease
+- [x] Kill reward, death penalty, streak action bar and weapon kill feed
+- [x] Charged creeper spawn eggs with a 1.5s fuse and credited explosion kills
+- [x] Placed TNT becomes credited primed TNT with a 2s fuse
+- [x] Exact Creeper kit (`/kit` / `/battlepit kit`) with tagged gear and 30s cooldown
+- [x] Kill restock of consumables and +8 HP
+- [x] `/battlepit stats|top|bounty` and persisted `pit-stats.yml`
+- [x] Saved inventory restore on leave, disconnect, crash and graceful stop
+- [x] Two-minute empty reset and `/battlepit reset`
+- [x] Kill plane below the play area (`/killplane`, default Y -66) with activity fallback
+- [x] Respawn bell and arrow-hit HP feedback
+- [x] Admin `setexit`, `kick`, `purge`, `reset`, `reload`; random spawns replace `setspawn`
+- [x] `guab.battlepit.*` and `guab.kit.use` permissions
 - [ ] Additional point-earning minigames
 
-## guab-marriage — `██████████` 100% (10/10)
+## guab-marriage — `██████████` 100% (14/14)
 
-**What it does:** proposals, weddings and the couple quality-of-life: shared home, gifts, kiss, PvP toggle and private chat, all on the shared points ledger.
+**What it does:** item-only marriage. An SShop Engagement Ring proposes, two Bound Wedding Rings handle kissing, travel, the couple home and divorce, and the shared points ledger pays the fees.
 
-Status: implemented and built. `/marry` proposals with clickable accept/deny, wedding fee, divorce confirmation, `/mc`, shared home, `/marry tp`, gift and kiss, per-couple PvP, a cosmetic wedding ring from the pack, and a Marriage page in `/guab`. Data lives in `marriages.yml`; unit tests cover proposals, storage and config.
+Status: implemented and built. The proposal is a right-click item with an Accept/Decline dialog; accepting consumes the ring, creates the marriage, gives both players bound rings, a 4s halo and the bell. Ring repair, stale-ring cleanup, offline divorce cleanup and the two-step ring dialog are in. `/marriagering` is the only command and is op-only.
 
-- [x] `marriages.yml` couple store (sorted UUID key, home, pvp, since)
-- [x] Proposals with timeout, accept/deny buttons and a propose cooldown
-- [x] Wedding fee from the proposer via `PointsService`, broadcast and hearts
-- [x] `/marry info|list|anniversary` and a partner join notice
-- [x] `/marry tp` and the shared `/marry sethome|home`
-- [x] `/marry gift`, `/marry kiss` and `/marry pvp on|off`
-- [x] `/marry divorce confirm`, `/marry admin divorce` and `/marry reload`
-- [x] `/mc` couple chat and the cosmetic `guab:wedding_ring` item
-- [x] Native `/marry` dialog dashboard, couple list, propose picker and divorce confirmation
-- [x] Native `/guab` Marriage page plus unit tests
+- [x] `marriages.yml` couple store (sorted UUID key, home, since)
+- [x] SShop Engagement Ring (`guabmarriage:engagement_ring`, `guab:wedding_ring` model)
+- [x] Right-click proposal dialog with ring preview, fee and 60s timeout
+- [x] Accept consumes one ring, charges the fee and creates the marriage
+- [x] Bound Wedding Rings (`guabmarriage:wedding_ring`) plus 4s halo and bell
+- [x] Kiss: Regeneration I 4s, hearts, bell and 30s cooldown
+- [x] Travel: 3s stand-still warm-up, 60s cooldown and minigame block
+- [x] Ring Dialog: pink locator ping + distance, Couple Home, two-step divorce
+- [x] Rings cannot be dropped and are restored after death
+- [x] Join repair across inventory/offhand/ender chest and stale-ring strip
+- [x] Offline partner's ring cleaned on login after divorce
+- [x] `/marriagering give [player]` and `/marriagering export`
+- [x] Startup refresh of `plugins/GuabMarriage/engagement-ring-shop.yml`
+- [x] `config-version: 2` migration (warmup `0` → 3, legacy keys removed) and unit tests
 
-## QoL pass (2026-11-10)
+## Rework pass (2026-12-09)
 
 Done in this pass:
 
-- **Blackjack:** 54-slot double-chest dealer UI with bet, table and result screens; chips, Deal, Hit/Stand/Double, Deal again/Change bet; `/bj gui|menu`.
-- **HUD and settings:** `/settings` clickable summary and `/hud` toggles for sidebar, tab, nametag, sounds, actionbar, titles, rickroll reduced motion and rickroll opt-out.
-- **Points and core ops:** `/top`, `/spawn`, `/hub`, `/points history|pay|reset`, rank/session delta, confirm/cancel resets and audit logging; `/guabcore save|status|reload` flushes stores and inspects/reloads core config.
-- **Economy safety:** the points ledger is 64-bit end to end (`points.yml`, commands, HUD, events, history and the Vault bridge), so SpleensUtils, Baccarat and MineGames no longer wrap large payouts at the 32-bit boundary. Vault itself is `double`-based, exact up to 2^53.
-- **Snapshots:** `/casino snapshot [list]` flushes GuabCore before zipping and lists existing snapshots.
-- **Pub and darts:** `/beer again`, round preview/confirm, clickable menus, milk rules, admin tap/status/shelf, darts replay/practice/status, offline stats, resume dialog, capacity and forfeits.
-- **Battle pit and admin:** stats/top/kick/purge/quit, tagged kit reset, saved inventories, `exit-mode`, coordinate kill feed.
-- **Rickroll:** `status/pack/pause/resume`, self-stop, opt-out/reduced motion, UUID-scoped pack handshake, 5% default and full verify.
-- **Deploy safety:** `stop_grace_period: 120s`, health-gated deploy with automatic restore, `.deploy-paused` guard, daily backups with plugin data and `server.properties`, `tools/verify.sh`.
-- **Tests and CI:** 69 unit tests across 16 test classes; PR CI and deploy path filters; `tools/check-docs.py` docs check.
+- **Core:** `ActivityService` leases/flags/`busyElsewhere`, HUD priority stack, ledger reasons and `history/<uuid>.yml`, quiet returning joins, config-driven `hud.areas` and `hud.arrival.worlds`.
+- **Blocks:** physical grouped fake pitfalls, four attribute jinxes with guaranteed restore, silent safe swaps and the inspect overlay/editor.
+- **Items:** Mannequin bartender, two-step bar with Same again, tactile pour, tipsy pill, no double chat, Baileys sequence, thrown darts with pinned impacts/labels, and activity-aware darts capacity/forfeits.
+- **Gambling:** felt blackjack table with Mannequin dealer, seat bet dialog, card/chip/total displays, hotbar keys, felt tokens, optional chest GUI and clean/`--guides` venue signs.
+- **Minigames:** Creeper Pit in `guab_creeper`, charged creeper eggs, auto-primed TNT, exact kit, kill restock, random spawns/protection, empty reset and saved inventories.
+- **Marriage:** item-only rings, proposal/ring dialogs, halo/bell, repair/cleanup rules, config v2 migration and `/marriagering` recovery.
+- **Rickroll:** activity-based suppression and the cinema lease; `trigger.ignore-worlds` demoted to a deprecated fallback.
 
 Remaining:
 
-- Live server verification of the whole QoL pass (deploy, HUD, points, pub, darts, battle pit).
+- Live server verification of the whole rework (deploy, HUD, pub, darts, Creeper Pit, felt blackjack, marriage rings).
 - Rehearse the live slots, mines, chicken, fight and blackjack stations with two accounts.
-- Blackjack chest GUI in-game test with two accounts, including a disconnect mid-hand.
-- Rebuild the rickroll pack from the current media and deploy the new SHA-1/hash.
+- Rebuild the rickroll pack from the current media and deploy the new SHA-1/hash; finish the screen/show QA.
 
 ## Platform
 

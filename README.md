@@ -6,16 +6,16 @@ Small Paper plugins for the Guab Christmas server. Built for Paper `26.3` on Jav
 
 ## Modules
 
-| Module                   | Purpose                                  |
-| ------------------------ | ---------------------------------------- |
-| `plugins/guab-core`      | Shared points ledger and helpers         |
-| `plugins/guab-blocks`    | Fake blocks, potion blocks, swap blocks  |
-| `plugins/guab-items`     | Wind charges, jump boost, beer and darts |
-| `plugins/guab-rickroll`  | The rickroll block                       |
-| `plugins/guab-gambling`  | Casino and wagers                        |
-| `plugins/guab-minigames` | Battle pit and point minigames           |
-| `plugins/guab-marriage`  | Proposals, weddings and couple homes     |
-| `plugins/guab-webconsole`| Token-protected HTTP command console      |
+| Module                   | Purpose                                            |
+| ------------------------ | -------------------------------------------------- |
+| `plugins/guab-core`      | Shared points ledger, stats, HUD and activity state |
+| `plugins/guab-blocks`    | Physical fake pitfalls, attribute jinxes and swap traps |
+| `plugins/guab-items`     | Pub, beer, darts, quiz, Gale Charge and Cloud Step |
+| `plugins/guab-rickroll`  | The rickroll block and cinema show                 |
+| `plugins/guab-gambling`  | Casino venue, felt-table blackjack and wagers      |
+| `plugins/guab-minigames` | Creeper PvP, kits, kill plane and saved inventories |
+| `plugins/guab-marriage`  | Item-only engagement/wedding rings and couple homes |
+| `plugins/guab-webconsole`| Token-protected HTTP command console              |
 
 ## Build
 
@@ -23,10 +23,11 @@ Small Paper plugins for the Guab Christmas server. Built for Paper `26.3` on Jav
 ./gradlew build
 ```
 
-Jars are written to `plugins/<module>/build/libs/`. Darts scoring/slots, blackjack
-maths, drunk-beer and quiz rules, marriage proposals/store, and the
-points/HUD/preferences helpers have unit tests; none of them needs a live
-server:
+Jars are written to `plugins/<module>/build/libs/`. Darts scoring/throws/slots,
+blackjack maths and seats, drunk-beer and quiz rules, marriage rings/store and
+config migration, creeper kit layout, trap grouping, and the
+points/HUD/preferences/activity helpers have unit tests; none of them needs a
+live server:
 
 ```bash
 ./gradlew test
@@ -85,7 +86,7 @@ never committed:
    PebbleHost's `.reboot` marker, so the container comes back by itself.
 
 4. Verify: `plugins` should list every plugin, the log should end with
-   `Done (...)`, and `/marry`, the casino and the points ledger should answer.
+   `Done (...)`, and `/points`, the casino and the points ledger should answer.
 
 Keep the previous jars next to the new ones (`*.jar.bak-<date>`) so a bad build
 can be rolled back by renaming files and restarting.
@@ -114,7 +115,7 @@ rolling `deploy-latest` release of the jars; it does not touch the live server.
 
 - **Commands.** `/rickroll setblock|remove|test [player]|stop [player|all]|stopall|pause|resume|status [player]|pack [player]|verify|reload`. `/rickroll stop` lets a victim end their own show without staff; `/rickroll status` shows the chance, cooldown, pack id/hash and the caller's opt-out/reduced-motion state. `/rickroll pack [player]` re-requests the pack, and `/rickroll verify` checks every frame model/texture, duration, SHA-1, sound event and the live screen.
 - **Pause and opt-out.** `/rickroll pause` stops natural triggers while leaving `/rickroll test` available; `/rickroll resume` re-enables them. Players can use `/settings` (or `/hud rickroll on|off`) to opt out of natural triggers, and `/hud rickroll-motion on|off` for reduced motion, which keeps the film and lyrics but skips the camera dolly and flashing effects. Staff tests still work on opted-out players.
-- **When it can fire.** Natural triggers are skipped in the `guab_darts`, `guab_casino` and `guab_cinema` worlds, for spectators and creative players, during the join/teleport grace period, while paused, and when the player opted out.
+- **When it can fire.** Natural triggers are suppressed by the shared `ActivityService`: darts, casino tables, Creeper PvP and the cinema all hold a lease, so a player is left alone while any of them owns them. The cinema holds a `CINEMA` lease for the whole show, which also hides the HUD sidebar/nametag and stands the kill plane down. Spectators and creative players, the join/teleport grace period, the pause switch and the player's opt-out are separate checks. `trigger.ignore-worlds` is a deprecated fallback (empty by default); activity state is authoritative.
 - **Pack handshake.** The server also serves `guab-items.zip`, so pack status events are UUID-scoped: only the UUID most recently requested for that player is accepted. Status events from the items pack are ignored instead of being mistaken for the rickroll pack.
 
 ### Building the video pack
@@ -141,14 +142,36 @@ Tune the output with `COLORS` and `DITHER`. `DITHER=none` gives a smaller, sharp
 
 ## Prank blocks
 
-`GuabBlocks` provides fake, potion and swap blocks. Staff stand on
-or look at a block and tag it with `/guabblocks add <fake|potion|swap>`; the
-other subcommands are `remove [world] <x> <y> <z>`, `info`, `test [player]`,
+`GuabBlocks` provides physical fake pitfalls, attribute jinxes and silent swap
+traps. Staff stand on a block and tag it with
+`/guabblocks add <fake|jinx|swap> [radius]`; the other subcommands are
+`remove [world] <x> <y> <z>`, `info`, `inspect`, `test [player]`,
 `set <chance|delay|cooldown|effect|duration|amplifier|sound> <value>`,
-`list [page]`, `tp [world] <x> <y> <z>` and `reload`. Fake blocks restore
-themselves after the configured delay and on shutdown, and per-player/per-block
-cooldowns stop a block firing twice while someone stands still. `guab.blocks.bypass`
-makes a player immune to triggers.
+`list [page]`, `tp [world] <x> <y> <z>` and `reload`.
+
+- **Fake pitfalls** crack for a few ticks, then the floor visibly drops away and
+  restores after `fake.restore-delay-ticks`. Fake blocks accept a radius
+  (`1` = one block, `2` = 3×3, `3` = 5×5); adjacent tagged blocks on the same Y
+  layer open as one group, capped by `fake.max-group-blocks`. Open traps restore
+  on disable when `fake.restore-on-disable` is true.
+- **Jinxes** are short attribute twists rather than potion icons: `shrink`
+  (scale 1.0 → 0.45), `giant` (1.0 → 1.55), `frost` (slippery friction) and
+  `trip` (no step-up plus a touch of slowness for the configured amplifier). A
+  single post-effect flash sells the hit. The old `potion.effects` list is no
+  longer read; `blocks.yml` `effect:` values still map legacy potion names.
+- **Swap** finds a safe, distant player and silently trades the two positions
+  after a portal swirl wind-up. Vehicles, mid-air players and anyone in an
+  activity are excluded, and no-partner attempts stay silent so the prank is not
+  spoiled.
+- `/guabblocks inspect` toggles colour-coded markers (orange fake, purple jinx,
+  cyan swap) and right-click opens the block editor.
+- Per-player and per-block cooldowns stop a trap firing twice while someone
+  stands still. `guab.blocks.bypass` makes a player immune.
+
+The full key list is in `GuabBlocks/config.yml`: `fake.*` (chance, crack/restore
+timings, sounds, `max-group-blocks`, `restore-on-disable`), `jinx.*` (types,
+duration range, slowness amplifier, post effect), `swap.*` (cooldown, exclude
+radius, wind-up), `inspect.*` (range, refresh) and `cooldowns.*`.
 
 ## Points
 
@@ -156,19 +179,21 @@ makes a player immune to triggers.
 
 - Your balance appears in the sidebar, the tab-list header and under your nametag, refreshed every second.
 - Point gains and losses play a short pickup/bass sound and a green `+50` / red `-25` action bar; rapid changes are netted over a quarter second so a bet and its payout read as one result.
-- The tab header supports `%area%` (`Casino`, `Darts`, `Cinema`, or `hud.area.default`) and both the sidebar and nametag balance hide while spectating or watching the cinema.
+- Action-bar messages share a priority stack (`critical` > `timer` > `points` > `meter` > `hint` > `ambient`), so a kill flash or blackjack timer can interrupt a hint and the hint returns when it expires instead of leaving a blank bar.
+- `ActivityService` is the cross-plugin "is this player busy?" ledger. Darts, the battle pit, casino seats and the cinema hold leases; consumers use them to suppress pranks, rickrolls, the kill plane, spouse PvP and HUD sections without world-name checks.
+- The tab header supports `%area%`: a live activity label (or a venue's context label) wins, then `hud.areas.<world>` (`Casino`, `Darts`, `Cinema` by default), then `hud.area.default`. Worlds in `hud.arrival.worlds` get a first-visit title and chime. The sidebar and nametag balance hide while spectating or while an activity asks for a quiet HUD (the cinema, for example).
 - Points lines carry a small coin icon from the Guab bitmap font (`guab:hud`). Set `hud.font-icons: false` in `GuabCore/config.yml` to fall back to plain text if the resource pack is not installed.
 - `/points` (aliases `/guabpoints`, `/bal`, `/balance`) shows your balance with your rank and the points gained or lost this session. `/points top [count]` and `/top [count]` (aliases `/pointstop`, `/pointleaderboard`) show the leaderboard; the count is clamped to 1–20 and tab completion offers 5/10/15/20.
-- `/points history [player]` lists recent changes newest-first with the time, amount and before/after balance. Looking at another player's history needs `guab.points.others`.
+- `/points history [player]` lists recent changes newest-first with the time, amount, reason and before/after balance, e.g. `+50  Battle Pit (kill)`. The last 20 entries per player persist to `plugins/GuabCore/history/<uuid>.yml`, so history survives restarts. Looking at another player's history needs `guab.points.others`.
 - `/points pay <player> <amount>` sends your own points to an online or known player. It refuses self-payments, non-positive amounts and overdrafts, and needs `guab.points.pay`.
 - Staff with `guab.points.admin` can use `/points set|add|take <player> <amount>` and `/points reset <player|all>`. A reset first shows a 30-second `[Confirm]`/`[Cancel]` prompt instead of wiping a balance immediately.
 - Every staff mutation, payment and reset is written to the server log with an `[audit]` prefix, including the actor and the before/after balance.
-- `/guabcore save|status|reload` (alias `/gcore`) needs `guab.core.admin`. `save` flushes points, stats and player preferences immediately; `status` reports the ledger, stat player count, save interval, HUD state and Vault; `reload` reapplies dynamic config and restarts the save timer. HUD `enabled` and `update-ticks` changes still need a restart; sidebar lines, tab text and welcome messages apply on reload.
+- `/guabcore save|status|reload` (alias `/gcore`) needs `guab.core.admin`. `save` flushes points, stats, player preferences and points history immediately; `status` reports the ledger, stat player count, save interval, HUD state and Vault; `reload` reapplies dynamic config and restarts the save timer. HUD `enabled` and `update-ticks` changes still need a restart; sidebar lines, tab text, area/arrival labels and welcome messages apply on reload.
 - `/hud` (alias `/sidebar`) with no arguments still flips the sidebar. `/hud [sidebar|tab|nametag|sounds|actionbar|titles|rickroll-motion|rickroll] [on|off|toggle]` toggles one HUD or feedback channel; `/settings` (aliases `/prefs`, `/preferences`) opens the clickable summary. Preferences are stored per player and survive relogs.
 - Hiding the sidebar leaves the nametag balance in place. `rickroll` opts out of natural rickrolls and `rickroll-motion` enables reduced motion; both default to off.
 - `/stats [player]` (aliases `/tracker`, `/records`) shows deaths, void deaths, kills and rickrolls, and `/stats top [metric] [count]` shows a leaderboard (count tab completion offers 5/10/15/20, clamped to 1–20). Your own stats need `guab.stats.use`; other players and leaderboards need `guab.stats.others`.
 - `/spawn` (alias `/sp`) and `/hub` (aliases `/lobby`) teleport to the configured spawn; `/hub` is currently the same point. Both need `guab.spawn.use`.
-- Joining prints your balance and clickable `[Open menu]` and `[Settings]` buttons. There is no `[Enter casino]` button any more.
+- Joining is quiet for returning players: only a first-time player sees the one-line welcome (with points and a clickable `/guab` hint). There is no join balance dump, `[Open menu]`/`[Settings]` row or `[Enter casino]` button.
 - Balances are stored in `plugins/GuabCore/points.yml`, flushed every minute and on shutdown.
 - If Vault is installed, GuabCore registers the ledger as the server's Vault economy, so third-party plugins spend Guab points directly.
 - Balances are stored as 64-bit integers end to end (`points.yml`, commands, HUD, events, history and the Vault bridge), so large payouts no longer wrap at the 32-bit boundary. Vault itself uses `double`, so values are exact up to 2^53; the ledger can hold more, but third-party plugins that speak Vault cannot represent every 64-bit value.
@@ -186,11 +211,12 @@ The casino is a walk-in venue for the one-night event. `GuabGambling` builds it 
 2. In game as an op, build the venue and check the hooks:
 
    ```
-   /casino build     # creates the guab_casino world and paints the station pads
-   /casino status    # admin-only: confirms MineGames, Vault and the points ledger are hooked up
+   /casino build             # creates the guab_casino world and paints the station pads
+   /casino build --guides    # same rebuild, with the setup commands written on the station signs
+   /casino status            # admin-only: confirms MineGames, Vault and the points ledger are hooked up
    ```
 
-   `/casino build` **preserves** the hand-built Wetherspoons footprint (`x -24..-16`, `z -16..-10`); it does not create the pub. On a fresh world the pub must be built manually or restored from a snapshot, and the command's output says `pub area preserved`.
+   `/casino build` **preserves** the hand-built Wetherspoons footprint (`x -24..-16`, `z -16..-10`); it does not create the pub. On a fresh world the pub must be built manually or restored from a snapshot, and the command's output says `pub area preserved`. Without `--guides` the finished venue shows clean station labels; rebuild without the flag to hide the setup text again.
 
 3. Stand on each pad below and run its create command.
 4. Open the event with `/casino open`, or set `event.enabled: true` under `GuabGambling` and run `/casino reload`.
@@ -221,15 +247,15 @@ All pads are in the `guab_casino` world at `y=65` (relative to `0, 64, 0`).
 
 ### Blackjack
 
-A dedicated **Blackjack Dealer** NPC stands in the main casino hall near the bar at `-5.5, 65, -13`, outside the pub. Right-click the dealer (or run `/bj` with no arguments) to open a **54-slot double-chest table**. The dealer drives three screens:
+The blackjack table is a physical felt table in the casino hall, with a **Mannequin** dealer behind it (`-5.5, 65, -13` by default, outside the pub). The table seats three. Right-click the dealer or a seat to sit down and open the compact **bet dialog** (or reopen a live hand): a number-range slider, **Last bet**, **Min**, **All in** and **Deal**. New hands need the event open and the player at the table; another activity always wins.
 
-- **Bet screen** — **All in**, **Reset** and **Repeat last bet**, plus the balance and table limits. The chips are the minimum bet (10 by default), then ×10, ×50 and ×100, plus max(×500, 10000): **10 / 100 / 500 / 1,000 / 10,000**. Left-click a chip to add it; right-click subtracts. Press **Deal** to start.
-- **Table screen** — both hands, the totals, the bet and balance, and **Hit**, **Stand**, **Double**, **History** and **Close**. Double is only available on the first two cards. Cards use generated `guab:card_*` models with pip-count stack sizes, red/black suits and a real card back; chips and action buttons use their own `guab:chip_*` / `guab:ui_*` models. Closing does not lose the hand; right-click the dealer again to reopen it in the same inventory.
-- **Result screen** — the dealer reveals the hole card and draws in a short staged beat (~0.4s per two cards, with a card-flip sound) before the outcome, payout and net appear, then **Deal again** at the same bet or **Change bet** to return to the bet builder.
-
-`/bj gui`, `/bj menu` and `/bj table` open the same chest explicitly. `/blackjack <bet>` (aliases `/bj`, `/21`) deals a hand directly, and `/bj hit`, `/bj stand`, `/bj double` and `/bj history` play it out from chat; the old chat buttons do the same. Blackjack pays 3:2 (`blackjack-payout: 1.5`), the dealer stands on 17, the shoe uses six decks, the minimum is 10 points and there is no maximum by default. Hands auto-stand after `blackjack.timeout-seconds` (120 seconds) and settle if the player disconnects.
-
-`/new [bet]` deals another hand at your previous bet (or the table minimum if you have not played yet), so you do not have to retype the amount after every hand. Staff can move the dealer to their current position with `/blackjack setdealer` (also `/bj setdealer`).
+- **The felt.** Cards use generated `guab:card_*` models and slide out of the shoe; chips stack on the felt per seat; red/black suits and a real card back are drawn; dealer/player totals float beside each hand. Live hands show clickable **HIT / STAND / DOUBLE** felt tokens labelled with their hotbar key.
+- **Hotbar.** While seated, keys **1 = hit**, **2 = stand**, **3 = double** and **9 = deal again** (configurable in `blackjack.table.keys`; set a key to `0` to disable it). A token click and its hotbar key do the same action.
+- **Chest fallback.** `/bj gui` (also `/bj menu`, `/bj table`) opens the optional 54-slot chest table with bet/table/result screens. It is never opened by default, and `blackjack.gui.enabled: false` removes it.
+- **Commands.** `/blackjack <bet>` (aliases `/bj`, `/21`) deals a hand, and `/bj again [bet]` repeats your last bet without retyping it. `/bj hit`, `/bj stand`, `/bj double` and `/bj history` play it out from chat. `/new` has been removed; use `/bj again`.
+- **Rules.** Blackjack pays 3:2 (`blackjack-payout: 1.5`), the dealer stands on 17, the shoe uses six decks, the minimum is 10 points and there is no maximum by default. Hands auto-stand after `blackjack.timeout-seconds` (120 seconds); a disconnect settles the hand.
+- **Venue signs.** `/casino build` writes clean station labels. `/casino build --guides` adds the setup commands to the signs (including the blackjack sign beside the dealer); rebuild without it to hide them again.
+- Staff move the dealer and table to their current position with `/blackjack setdealer` (also `/bj setdealer`).
 
 If the plugin is disabled or redeployed while hands are in play, `Blackjack.stop()` refunds each active stake (including a doubled stake) before clearing the table, so a deploy cannot eat a player's points.
 
@@ -241,7 +267,7 @@ If the chicken sticks at `1.00×`, set `multiplier-increase-per-second: 0.03` an
 
 ### Wetherspoons
 
-A small Wetherspoons pub sits in the north-west corner of the casino hall (`x -24..-16`, `z -16..-10`). Right-click **any barrel in the pub** to open the 26.3 beer menu and choose exactly what you want; the menu buttons buy the pint directly. Shift-right-click a barrel for a quick random **1-point house pint**, or run `/beer` / right-click a menu shelf to open the same picker.
+A small Wetherspoons pub sits in the north-west corner of the casino hall (`x -24..-16`, `z -16..-10`). A **Mannequin bartender** stands behind the bar with a pint in his off hand; he watches the nearest customer, cannot be hurt or pushed, and right-clicks open the **two-step bar dialog**. Page one is four taps — **Draught lagers**, **Stouts, ales & cider**, **Specials & milk**, **Rounds & contracts** — plus a **Same again** button after your first order. Pick a tap, then a pint; each page carries 3D previews and prices. Shift-right-click a barrel for a quick random **1-point house pint**, or run `/beer` / right-click a menu shelf to open the same dialog.
 
 The pub is a **hand-built structure**. `/casino build` leaves its footprint untouched, but it does not recreate the walls, bar, shelves, dartboard or tap, so a fresh world needs the pub restored from a snapshot or rebuilt by hand.
 
@@ -269,7 +295,8 @@ Beer items use generated 3D models: each 4-pixel row of the 64×64 texture becom
 
 **Pub features**
 
-- **Weighted drunk meter** — every pint contributes real alcohol units based on ABV and volume. They decay over the configured window (15 minutes by default); the action bar shows `Tipsy → Merry → Drunk → Wrecked → Absolutely Wetherspoons`. Slowness and wobble escalate, while Wrecked and Absolutely Wetherspoons now get a warm amber pub glow and a gentle horizontal dust wave instead of continuous blindness/nausea, so you can still see the dartboard and the bar. Effects step down as the meter drops and disappear when you sober up. Milk clears the meter and all drunk effects immediately.
+- **Weighted drunk meter** — every pint contributes real alcohol units based on ABV and volume. They decay over the configured window (15 minutes by default); a compact **tipsy pill** (`Tipsy → Merry → Drunk → Wrecked → Absolutely Wetherspoons`) shares the meter lane and updates on tier changes. Slowness and wobble escalate, while Wrecked and Absolutely Wetherspoons get a warm amber pub glow and a gentle horizontal dust wave instead of continuous blindness/nausea, so you can still see the dartboard and the bar. Effects step down as the meter drops and disappear when you sober up. Milk clears the meter and all drunk effects immediately.
+- **Tactile pour** — a 3D pint lands on the bar counter with bubbles and one pour sound, then clinks into your hand. Remote orders (outside the pub or with the bypass) skip the counter and arrive immediately; if you disconnect mid-pour the charge is refunded. A purchase shows one action-bar toast, not a second chat scroll.
 - **Happy Hour** — staff can run `/pub happyhour <minutes|off>`. Pints are half price, drinks contribute double units and quiz prizes are doubled for the duration.
 - **Pints leaderboard** — lifetime pints and units are saved to `pints.yml`, `/pints [top|units]` lists them with clickable **Top pints** / **Top units** buttons, and a hologram above the bar shows the top three plus total pints served.
 - **Milestones** — the 1st, 10th, 25th, 50th and 100th lifetime pint each pay a one-off points reward.
@@ -280,33 +307,32 @@ Beer items use generated 3D models: each 4-pixel row of the 64×64 texture becom
 - **Rickroll contract** — a 1,500-point purchase in the bar menu that hires a rickroll on another online player, respecting a five-minute buyer cooldown and the rickroll plugin's own opt-outs.
 - **Milk** — sold from the bar menu for 5 points. It is only available when `beer.milk.enabled` is true, needs `guab.pub.use`, refuses spectators and players who are already sober, and is blocked outside the pub unless the player has `guab.pub.menu.remote`. Drinking it clears the drunk meter and the nausea/slowness effects, so you can sober up without waiting.
 - **Pub setup commands** — staff with `guab.items.admin` can use `/guabitems tapinfo` (tap block and radius), `/guabitems status` (pub centre, tap, board, shelves and worlds), and `/guabitems shelf <add|remove>` while looking at a shelf block.
-- **Baileys and Lime** — a 3-point cursed cocktail. Drinking it kills you instantly with a custom death message, and it is deliberately excluded from the random house tap. It still counts as a pint on the leaderboard.
+- **Baileys and Lime** — a 3-point cursed cocktail, menu-only and deliberately excluded from the random house tap. Drinking it runs a 1.5-second sequence: the Baileys curdles, the screen inverts, a lightning bolt lands, then you drop dead with a custom death message. It still counts as a pint on the leaderboard.
+- **Gale Charge and Cloud Step** — the tagged gadget items. **Gale Charge** launches you along your look direction, shoves nearby players away and softens your landing; **Cloud Step** (the old jump feather) banks three mid-air jumps, spends one per fresh jump press while airborne (up to nine banked) and grants four seconds of fall-damage immunity. Staff hand them out with `/guabitems give <player> <wind_charge|cloud_step> [amount]`.
 - **Pub quiz** — every 10 minutes (or `/quiz`) a question goes out in chat; the first correct answer wins 100 points.
 - **Beer menu shelves** — right-click a shelf to open the dialog menu; left-click still refuses to let anyone take the display bottles. The shelves are stocked with persistent branded `ItemDisplay` bottles, so the bar looks like a real back bar; set `pub.menu.shelf-displays: false` to keep them empty.
 - **Carpet** — the pack overrides `red_carpet` with the Wetherspoons-style pattern, so the pub rug and the casino aisles share it.
 
 ### Darts
 
-The pub target block is the **entrance** to a dedicated darts room. Right-click it, pick **101, 301 or 501** (default **101**), and you are teleported to a private oche with a bow and 64 arrows. The command is `/darts` (alias `/dart`). Shoot the target block on the far wall; the arrow impact is scored on the real board geometry.
+The pub dartboard is the **entrance** to the dedicated `guab_darts` room. Right-click it (or run `/darts`, alias `/dart`) and pick **101, 301 or 501** (default **101**). You are teleported to a physical railed oche and handed a custom **thrown Dart** item — the old bow-and-arrow kit is gone. Right-click to throw a low-gravity projectile with a visible dart display; it pins into the board and a floating label (`T20`, `BULL 50`, `BUST`, `CHECKOUT`, `MISS`) drifts up. Scoring uses the real board geometry.
 
-**How to play:** right-click the pub dartboard, pick a leg, then hold right-click to draw the bow and release to shoot the target. You are locked to your oche, so you cannot walk closer or further away. Shift-right-click the pub board for a fast default **101** leg. Three arrows per visit. Beginner assist is on by default: no busts, and any dart can finish on exactly zero. With `pub.darts.beginner-assist: false`, the last arrow must be a double (bullseye 50 counts). `/darts help` prints the matching rules, `/darts quit` returns you to the pub, and the checkout hint appears on the action bar.
+**How to play:** right-click the pub board, pick a leg, then right-click the dart to throw. Each visit is three darts. Beginner assist is on by default: an impossible finish is ignored rather than busting the whole visit, and any dart can check out. With `pub.darts.beginner-assist: false`, a bust stands and the last dart must be a double (bullseye 50 counts). `/darts help` prints the rules, `/darts quit` returns you to the pub, and the checkout hint appears on the action bar.
 
+- **Physical room.** The `guab_darts` world has four oak-railed oches, a lit 3×3 target, pinned darts and floating hit labels, and no mobs or PvP. The rails are real blocks, not a movement lock, so you can step away from the oche.
+- **Capacity and forfeits.** A 1v1 claims two of the four oches; a fifth player is told the room is full. Leaving a 1v1, `/darts quit` during one, disconnecting mid-leg or changing world ends the leg; a 1v1 world change is a forfeit and the opponent is credited with the win.
 - **Quick commands.** `/darts again` (aliases `/darts rematch`, `/darts replay`) starts the last mode/legs again; `/darts practice [101|301|501]` starts a practice leg with no stats or rewards; `/darts status` shows your score, darts left, opponent, drunk tier and whether you are away from the oche.
 - **Records.** `/darts stats [player]` works for offline players from `darts.yml` and needs no admin permission. `/darts top [legs|180s|checkout|best]` lists the leaderboard.
 - **Resume dialog.** Right-clicking the board while a leg is live opens a contextual dialog with **Resume**, **Quit** (a forfeit in a 1v1) and **My stats** instead of starting a second leg.
-- **Capacity and forfeits.** The room has four oches, and a 1v1 claims two; a fifth player is told the room is full. Leaving a 1v1, `/darts quit` during one, or disconnecting mid-leg is a forfeit, and the opponent is credited with the win.
-
-- **Real arrows.** The arrow sticks in the board for a moment, and chat tells you exactly what you hit (`T20`, `D16`, `Bullseye 50`, `Miss`). The 3×3 board uses the twenty standard sectors, plus singles, doubles, trebles, outer bull (25) and bullseye (50). Hitting T20 shows a **TRIPLE 20 / 60** title in the middle of the screen.
-- **Dedicated room.** The `guab_darts` world has a lit oche, a 3×3 target, a bow, arrows, and no mobs or PvP. Movement is locked while the leg is live. You are returned automatically after the match or with `/darts quit`.
-- **Shared hit hologram.** A hologram between the oches shows every active player's current score and last hit, so you and a friend can see each other's darts.
-- **Proper legs.** Each visit is three arrows and the score counts down. With beginner assist on (the default), an impossible finish is ignored rather than busting the whole visit and any dart can check out; with it off, a bust overshoots, leaves 1 or finishes on a non-double, and the last arrow must be a double (bullseye 50 counts).
-- **Checkout hints.** The action bar and the room display show the shortest finish, e.g. `T20 T20 BULL` for 170.
+- **Shared hit board.** A floating board between the oches shows every active player's current score and last hit.
+- **Proper legs.** Each visit is three darts and the score counts down. Checkout hints show the shortest finish, e.g. `T20 T20 BULL` for 170.
 - **Drunk wobble.** Every pint in the last window adds Gaussian aim error, so the target genuinely gets harder as the night goes on.
-- **Career records.** `darts.yml` stores legs played/won, darts thrown, best leg, 180s, checkouts, highest checkout and best visit. `/darts stats [player]` and `/darts top [legs|180s|checkout|best]` read it.
+- **Career records.** `darts.yml` stores legs played/won, darts thrown, best leg, 180s, checkouts, highest checkout and best visit.
 - **Match night.** `/darts start [101|301|501] [legs]` starts directly. Checkouts pay points based on the mode, darts used and checkout value, capped by config. 180s get fireworks and a title; checkouts get a celebration and a pub-wide announcement.
+- **1v1.** `/darts challenge <player> [bet]` escrows both stakes up to `max-stake`; the target accepts with `/darts accept <challenger>`.
 - **Admin.** `/darts board` sets the pub entrance from the block you are looking at; `/darts reload` reloads the rules.
 
-The pub entrance, face, ring sizes, wobble, rewards and cooldowns are all in `pub.darts` in `GuabItems/config.yml`.
+The board face, ring sizes, throw speed/drop/timeout, wobble, rewards, max stake and cooldowns are in `pub.darts` in `GuabItems/config.yml`.
 
 ### Snapshots
 
@@ -328,38 +354,145 @@ the panel backup covers the rest.
 `SShop 1.0.0`, `GrimAC` and `WorldEdit` are installed in `plugins/`. Jar swaps
 only replace the `guab-*` jars and leave these alone.
 
-## Battle pit
+## Creeper PvP
 
-`GuabMinigames` runs a free-for-all pit in the overworld at `100, -61, 100` (built into the flat world, 19×19, walls four blocks high). The command is `/battlepit` (aliases `/pit`, `/bp`).
+`GuabMinigames` runs the Creeper Pit, a free-for-all in the disposable
+`guab_creeper` world. The command is `/battlepit` (aliases `/pit`, `/bp`).
 
-- `/battlepit join` teleports you in; `/battlepit leave` or `/battlepit quit` returns you to the pit exit. With `battlepit.exit-mode: join`, leave instead returns you to the exact spot where you joined. Auto-leaving by walking or teleporting out restores your inventory but never teleports you back.
-- Kills pay **50 points**, deaths cost **25**, and the action bar shows the current kill streak. The kill feed includes the weapon and the victim's coordinates (`at world x, y, z`).
-- `/battlepit status` shows the open state, spawn/exit, `exit-mode`, rewards and who is fighting. `/battlepit stats [player]` shows lifetime career stats plus the current session, and `/battlepit top [kills|deaths|streak]` uses the persisted all-time leaderboard (`pit-stats.yml`).
-- `/battlepit bounty <player> <amount>` escrows points from the placer, gives the target a glowing outline and pays the bounty to whoever kills them, on top of the normal kill reward.
-- `/darts challenge <player> [bet]` accepts an optional wager; both stakes are escrowed and the 1v1 winner takes the pot.
-- `/kit` gives the tagged iron PvP loadout (sword, bow, arrows, shield, food, blocks and pickaxe) with a 30-second cooldown. Joining or leaving resets the cooldown; tagged gear cannot be dropped or placed.
-- Your inventory is saved on join and restored on leave, disconnect and graceful stop. If a crash or restart leaves a save behind, it is restored when you next join. Inventory is kept on death in the pit.
-- `/battlepit setspawn [x y z world]`, `setexit`, `kick <player>`, `purge` and `reload` need `guab.battlepit.admin`.
-- Spawn protection, arrow-hit HP, cobblestone decay and the respawn bell are configurable under `battlepit`, `kit` and `respawn-bell` in `GuabMinigames/config.yml`.
+- **The arena.** `guab_creeper` is real vanilla terrain, regenerated from scratch
+  with a fresh seed: a 180-block square border, hard difficulty, no structures,
+  no natural mobs, block drops off, keep-inventory from `battlepit.keep-inventory`
+  (true by default) and immediate respawn. Explosions and water behave normally,
+  so craters are real.
+- **Spawning.** `/battlepit join` picks a random safe surface spot in the inner
+  60% of the border, at least 18 blocks from every other fighter, and grants 4
+  seconds of spawn protection (cancelled early if you attack). Deaths respawn
+  immediately with a fresh kit at another random safe spot.
+- **Scoring.** Kills pay **50**, deaths cost **25**, and the action bar carries
+  the current streak, fighter count and shield time. Kills broadcast the weapon
+  (`bow`, `creeper`, `tnt`, `explosion` or the held item) and pay bounties on top.
+  `/battlepit status` shows the world, border, exit, rewards and fighters;
+  `/battlepit stats [player]` shows lifetime plus session K/D, best streak and
+  points; `/battlepit top [kills|deaths|streak]` reads `pit-stats.yml`.
+- **Bounties.** `/battlepit bounty <player> <amount>` escrows the placer's
+  points, gives the target a glowing outline and pays whoever kills them.
+- **The kit.** `/kit` or `/battlepit kit` takes the 30-second-cooldown Creeper
+  loadout: unbreakable chainmail (Protection IV helmet, Blast Protection IV
+  chest/legs, Protection IV + Feather Falling IV boots), a Netherite Sword
+  (Sharpness V, Sweeping Edge III, Unbreaking III), four stacks of 64 charged
+  creeper spawn eggs, 32 TNT, two stacks of 16 ender pearls, 64 golden apples,
+  two stacks of 64 cobblestone, a shield, 32 cobwebs, a Power V/Punch II/Flame
+  bow, 10 Slowness arrows, 9 Strong Harming arrows, 15 Wind Charged splash
+  potions, two totems (one in the off hand), a water bucket, an Efficiency V
+  golden pickaxe, a Quick Charge III/Multishot crossbow, a Sharpness V/Efficiency
+  V Netherite Axe, permanent Speed II and Resistance I. Tagged gear cannot be
+  dropped or placed; cobblestone, TNT, cobwebs and the water bucket stay
+  placeable.
+- **Creeper ordnance.** A spawn egg launches a **charged creeper** with a 1.5s
+  fuse. Placing TNT never places a block: it primes credited TNT with a 2s fuse.
+  Both explosions credit the placer, and a kill restocks missing consumables and
+  heals **8 HP**.
+- **Cleanup.** After two minutes with no fighters the arena unloads, deletes and
+  regenerates itself. `/battlepit reset` does that immediately and moves any
+  fighters out first.
+- **Inventories.** Your inventory is saved on join and restored on leave,
+  disconnect and graceful stop. A crash or restart save is restored when you next
+  join. Inventory is kept on death in the pit.
+- **Commands.** `/battlepit join|leave|quit|kit|status|stats [player]|top [kills|deaths|streak]|bounty <player> <amount>`, plus admin `/battlepit setexit|kick <player>|purge|reset|reload` (`guab.battlepit.admin`). There is no `setspawn`: spawns are always random.
+- Spawn protection, fuse lengths, empty reset, exit mode, arrow-hit HP and the
+  respawn bell are configurable under `battlepit`, `creeper`, `kit` and
+  `respawn-bell` in `GuabMinigames/config.yml`.
 
 ## Marriage
 
-`GuabMarriage` is the native couple system for the Guab server. Proposals, weddings, shared homes, gifts and private chat all run on the same points ledger as the rest of the server.
+`GuabMarriage` is item-only. There are no player marriage commands: the two
+rings and their dialogs are the whole interface. The only command is the
+op-only `/marriagering` recovery tool.
 
-- `/marry` (alias `/marriage`) opens the native dialog dashboard: partner status, shared home, teleport, kiss, gift, ring, the PvP toggle, the couples list and a two-step divorce confirmation. On a single player it shows a propose picker with everyone online. `/marry menu` reopens it and `/marry help` prints the chat command list.
-- `/marry <player>` sends a 60-second proposal. The target gets clickable **Accept** and **Deny** buttons, or can use `/marry accept [player]` and `/marry deny [player]`.
-- Accepting costs `wedding.cost` (250 points) from the proposer. If they cannot pay, the proposal stays until it expires; `wedding.announce` controls the broadcast.
-- `/marry info [player]` shows the partner, wedding date, days together, home and PvP state. `/marry list [page]` lists couples, and `/marry anniversary` shows the date and days together.
-- `/marry sethome` and `/marry home` store and use one shared home; `/marry tp` teleports to an online partner.
-- `/marry gift` hands your main-hand stack to an online partner within 5 blocks; `/marry kiss` spawns hearts within 4 blocks. Both have cooldowns.
-- `/marry pvp [on|off]` toggles spouse damage. **PvP is on by default**, so the battle pit behaves normally and a couple has to opt out.
-- `/marry divorce` asks for `/marry divorce confirm` within 30 seconds and charges 100 points. `/marry admin divorce <player>` removes a marriage without the fee.
-- `/mc <message>` (alias `/couplechat`) sends a private message to your partner.
-- `/marry ring` gives the cosmetic Wedding Ring (`guab:wedding_ring`) from the guab-items pack; a wedding also gives each partner one. `/marry reload` reloads config and data.
-- Couples are stored in `plugins/GuabMarriage/marriages.yml`; fees, cooldowns, ranges, the proposal timeout and the PvP default are in `GuabMarriage/config.yml`.
-- The wedding and kiss use `guab:wedding_bell` from the resource pack, and the HUD sound toggle silences it. Players who decline the pack still see the chat and particles.
-- The ring model and bell ship in `guab-items.zip`. After changing pack assets, rebuild it with `tools/build-guab-items-pack.py` (see the Wetherspoons pack section) and update `resource-pack-sha1`.
-- The native `/guab` hub has a **Marriage** page with info, the couples list, the couple home, the ring and a propose picker.
+- **Engagement Ring.** SShop sells it (slot 1 by default) for 50 Guab points.
+  The item carries PDC `guabmarriage:engagement_ring` and the `guab:wedding_ring`
+  model. Hold it in your main hand and right-click another player within 5
+  blocks; they get a native **Accept/Decline** dialog with a 3D ring preview,
+  the proposer's name, the `wedding.cost` fee from `GuabMarriage/config.yml` and
+  any shortfall. The ring is only consumed when they accept — declining,
+  closing the dialog or the 60-second timeout leaves it with the proposer.
+- **Accepting** consumes one Engagement Ring, takes the wedding fee, creates the
+  marriage and gives both players a **Bound Wedding Ring**
+  (`guabmarriage:wedding_ring`, model `guab:wedding_ring`) plus a 4-second
+  spinning ring halo and the `guab:wedding_bell` peal. `wedding.announce`
+  controls the server broadcast; the shipped config sets both wedding and
+  divorce fees to 0, so the ring itself is the only cost.
+- **Bound Wedding Ring.** The ring is bound to the partner UUID:
+  - right-click your partner (within `kiss.range`, 4 blocks) = **kiss**: hearts,
+    the bell and Regeneration I for 4 seconds, on a 30-second cooldown;
+  - right-click air = **travel**: stand still for the 3-second warm-up, then
+    teleport to an online partner, on a 60-second cooldown. Moving cancels it,
+    and it is blocked while either spouse is in Creeper PvP, darts or the
+    cinema;
+  - sneak + right-click = **Ring Dialog**: a pink locator waypoint on the
+    partner plus their distance, **Couple Home** (Set Here / Teleport Home, 60s
+    cooldown) and a two-step **Divorce** confirmation. The dialog is also
+    blocked in those minigames.
+- **Ring durability.** Bound rings cannot be dropped and survive death: they are
+  removed from the death drops and restored on respawn. On join the plugin
+  checks the inventory, offhand and ender chest, repairs a missing or duplicated
+  ring, and strips stale rings when the marriage no longer exists. An offline
+  partner's ring is cleaned up on their next login after a divorce.
+- **Spouse PvP** is peaceful everywhere except Creeper PvP (`guab_creeper`),
+  darts and the cinema, decided from `ActivityService` rather than a toggle.
+- **Storage and config.** Couples live in `plugins/GuabMarriage/marriages.yml`;
+  fees, cooldowns, ranges and the proposal timeout live in
+  `GuabMarriage/config.yml` and are shown in the dialogs. The config is migrated
+  on load: `config-version: 2`, a missing/`0` `teleport.warmup-seconds` becomes
+  3, and command-era keys such as `gift.*`, `pvp.*`, `ring.cooldown-seconds` and
+  `divorce.confirm-seconds` are removed.
+- **Admin recovery.** `/marriagering give [player]` (op) mints an Engagement
+  Ring, and `/marriagering export` writes the exact SShop entry to
+  `plugins/GuabMarriage/engagement-ring-shop.yml`. The same file is refreshed on
+  startup when it is missing or differs from the current item definition.
+- **SShop integration.** SShop sells arbitrary items through Vault, and
+  `GuabCore` registers the points ledger as the Vault economy, so the ring price
+  is in Guab points. SShop's editor preserves the ring's PDC and item model. If
+  `SShop/shop.yml` is ever reset, restore the entry from
+  `plugins/GuabMarriage/engagement-ring-shop.yml` and run `/shop reload`.
+- The native `/guab` hub has a **Marriage** page with the shop, the marriage
+  dashboard, info, the couples list and the couple home.
+- The ring model and bell ship in `guab-items.zip`. After changing pack assets,
+  rebuild it with `tools/build-guab-items-pack.py` (see the Wetherspoons pack
+  section) and update `resource-pack-sha1`.
+
+## Commands
+
+This is the full command surface from each `plugin.yml`. Permissions are in the
+next table; a command without one is open to everyone (with any in-code checks
+noted in its section above).
+
+| Command | Aliases | Module | What it does |
+| ------- | ------- | ------ | ------------ |
+| `/points` | `/guabpoints`, `/bal`, `/balance` | core | Balance, top, history, pay and staff set/add/take/reset |
+| `/top` | `/pointstop`, `/pointleaderboard` | core | Points leaderboard |
+| `/hud` | `/sidebar` | core | Toggle the sidebar or one HUD/feedback preference |
+| `/settings` | `/prefs`, `/preferences` | core | Clickable settings summary |
+| `/stats` | `/tracker`, `/records` | core | Player stats and leaderboards |
+| `/spawn` | `/sp` | core | Teleport to spawn |
+| `/hub` | `/lobby` | core | Return to the hub (currently spawn) |
+| `/guabcore` | `/gcore` | core | Save, status and config reload (op) |
+| `/guabblocks` | — | blocks | Add/remove/inspect/test/set/list/tp/reload prank blocks (admin) |
+| `/casino` | `/gcasino` | gambling | Enter/leave, build, setup, dispatch, setspawn, status, snapshot, reload, open/close |
+| `/blackjack` | `/bj`, `/21` | gambling | Deal a hand, `again`, hit/stand/double/history, `gui`, `setdealer` |
+| `/guabitems` | `/gi` | items | Give items, reload, tapinfo/status, shelf add/remove (admin) |
+| `/round` | — | items | Buy a round with a Confirm/Cancel preview |
+| `/pints` | — | items | Pint count and leaderboard |
+| `/beer` | `/pint`, `/spoons` | items | Open the bar dialog or buy/list/stats/milk/again |
+| `/pub` | — | items | `happyhour <minutes|off>` and pub admin |
+| `/darts` | `/dart` | items | Start/again/practice/challenge/accept/quit/status/stats/top/help, board/reload (admin) |
+| `/guab` | `/menu` | items | Open the hub dialog |
+| `/quiz` | — | items | Start/stop/skip/status the pub quiz |
+| `/marriagering` | — | marriage | `give [player]` or `export` (op only) |
+| `/battlepit` | `/pit`, `/bp` | minigames | Join/leave/quit/kit/status/stats/top/bounty, plus admin setexit/kick/purge/reset/reload |
+| `/kit` | — | minigames | Take the Creeper Pit kit |
+| `/killplane` | — | minigames | Show/change the kill plane |
+| `/rickroll` | — | rickroll | Manage blocks, shows, pack, pause and verification |
 
 ## Permissions
 
@@ -374,10 +507,10 @@ The gameplay permissions are enforced in code as well as on the commands, so a p
 | `guab.stats.others` | true | `/stats <player>` and `/stats top` |
 | `guab.spawn.use` | true | `/spawn`, `/sp`, `/hub` and `/lobby` |
 | `guab.core.admin` | op | `/guabcore save\|status\|reload` (`/gcore`) |
-| `guab.blocks.admin` | op | `/guabblocks add\|remove\|info\|test\|set\|list\|tp\|reload` |
-| `guab.blocks.bypass` | false | Never trigger fake, potion or swap blocks |
+| `guab.blocks.admin` | op | `/guabblocks add\|remove\|info\|inspect\|test\|set\|list\|tp\|reload` |
+| `guab.blocks.bypass` | false | Never trigger fake, jinx or swap blocks |
 | `guab.items.admin` | op | `/guabitems give\|reload\|tapinfo\|status\|shelf` |
-| `guab.items.use` | true | The tagged prank items (wind charge, jump feather) only |
+| `guab.items.use` | true | The tagged prank items (Gale Charge and Cloud Step) only |
 | `guab.pub.use` | true | Beer, milk, `/beer`, `/round`, `/pints`, the tap and shelves |
 | `guab.pub.protection.bypass` | op | Break the pub's protected tap, shelves and dartboard |
 | `guab.pub.menu.remote` | op | Order beer or milk outside the pub radius |
@@ -387,15 +520,13 @@ The gameplay permissions are enforced in code as well as on the commands, so a p
 | `guab.pub.quiz.admin` | op | Stop, skip and inspect the pub quiz |
 | `guab.pub.admin` | op | Pub-wide controls such as Happy Hour |
 | `guab.menu.use` | true | The native `/guab` hub (`/menu`) |
-| `guab.casino.use` | true | `/casino enter`, blackjack, `/new` and the dealer NPC |
+| `guab.casino.use` | true | `/casino enter`, blackjack, the felt table and the dealer NPC |
 | `guab.casino.admin` | op | `/casino open\|close\|build\|setup\|dispatch\|setspawn\|status\|snapshot\|reload` and `/blackjack setdealer` |
 | `guab.casino.build` | op | Changing blocks inside `guab_casino` |
 | `guab.battlepit.use` | true | Join/leave, status and session stats for the battle pit |
-| `guab.battlepit.admin` | op | `setspawn`, `setexit`, `kick`, `purge` and `reload` |
+| `guab.battlepit.admin` | op | `setexit`, `kick`, `purge`, `reset` and `reload` |
 | `guab.battlepit.bounty` | true | `/battlepit bounty <player> <amount>` |
-| `guab.marriage.use` | true | Propose, accept/deny, info, divorce, home, gift, kiss, ring and `/mc` |
-| `guab.marriage.tp` | true | `/marry tp` |
-| `guab.marriage.admin` | op | `/marry reload` and `/marry admin divorce <player>` |
+| `guab.marriage.admin` | op | `/marriagering give [player]` and `/marriagering export` |
 | `guab.kit.use` | true | `/kit` |
 | `guab.killplane.admin` | op | `/killplane on\|off\|set\|world\|reload` |
 | `guab.killplane.status` | true | `/killplane status` without admin rights |

@@ -40,6 +40,11 @@ ledger (`PointsService`). All three plugins resolve Vault through
   hard-depend on Vault.
 - SpleensUtils' optional parkour reward and all casino payouts go through the
   same Vault economy.
+- SShop sells the GuabMarriage Engagement Ring. Its exact entry is mirrored to
+  `plugins/GuabMarriage/engagement-ring-shop.yml` by the op-only
+  `/marriagering export`; GuabMarriage also refreshes the file on startup when
+  it is missing or outdated. Restore that entry and run `/shop reload` if the
+  shop is ever reset. See [SShop.md](SShop.md) for the full entry details.
 
 ## Deployment
 
