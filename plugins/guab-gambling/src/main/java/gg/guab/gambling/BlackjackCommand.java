@@ -33,18 +33,11 @@ public final class BlackjackCommand implements CommandExecutor, TabCompleter {
             error(sender, "Blackjack is played in game.");
             return true;
         }
-        if (command.getName().equalsIgnoreCase("new")) {
-            if (!openForPlay(player)) {
-                return true;
-            }
-            newHand(player, args);
-            return true;
-        }
         if (args.length == 0) {
             if (!openForPlay(player)) {
                 return true;
             }
-            openGui(player);
+            dealer.open(player);
             return true;
         }
         switch (args[0].toLowerCase(Locale.ROOT)) {
@@ -69,6 +62,12 @@ public final class BlackjackCommand implements CommandExecutor, TabCompleter {
                 }
                 openGui(player);
             }
+            case "again", "repeat" -> {
+                if (!openForPlay(player)) {
+                    return true;
+                }
+                newHand(player, java.util.Arrays.copyOfRange(args, 1, args.length));
+            }
             default -> {
                 if (!openForPlay(player)) {
                     return true;
@@ -76,16 +75,15 @@ public final class BlackjackCommand implements CommandExecutor, TabCompleter {
                 try {
                     long bet = Long.parseLong(args[0]);
                     blackjack.start(player, bet);
-                    openAfterStart(player);
                 } catch (NumberFormatException exception) {
-                    error(sender, "Usage: /bj [gui|<bet>|hit|stand|double|history]");
+                    error(sender, "Usage: /bj [<bet>|again|hit|stand|double|history|gui]");
                 }
             }
         }
         return true;
     }
 
-    /** /new starts another hand at the same bet without retyping the amount. */
+    /** /bj again starts another hand at the same bet without retyping the amount. */
     private void newHand(Player player, String[] args) {
         if (blackjack.hasHand(player)) {
             info(player, "Finish this hand first: /bj hit, /bj stand or /bj double.");
@@ -96,31 +94,19 @@ public final class BlackjackCommand implements CommandExecutor, TabCompleter {
             try {
                 bet = Long.parseLong(args[0]);
             } catch (NumberFormatException exception) {
-                error(player, "Usage: /new [bet]");
+                error(player, "Usage: /bj again [bet]");
                 return;
             }
         }
         blackjack.start(player, bet);
-        openAfterStart(player);
     }
 
     private void openGui(Player player) {
-        if (gui != null && plugin.getConfig().getBoolean("blackjack.gui.enabled", true)) {
-            gui.open(player);
+        if (gui == null || !plugin.getConfig().getBoolean("blackjack.gui.enabled", true)) {
+            info(player, "The chest table is disabled. Right-click the dealer or seat to bet.");
             return;
         }
-        if (blackjack.hasHand(player)) {
-            blackjack.showHand(player);
-        } else {
-            info(player, "Usage: /bj <bet> — then /bj hit, /bj stand, /bj double or /bj history.");
-        }
-    }
-
-    private void openAfterStart(Player player) {
-        if (gui != null && plugin.getConfig().getBoolean("blackjack.gui.enabled", true)
-                && (blackjack.hasHand(player) || blackjack.result(player) != null)) {
-            gui.open(player);
-        }
+        gui.open(player);
     }
 
     /** New hands need both the event and the blackjack table to be open. */
@@ -150,16 +136,11 @@ public final class BlackjackCommand implements CommandExecutor, TabCompleter {
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
         List<String> out = new ArrayList<>();
         if (args.length == 1) {
-            if (command.getName().equalsIgnoreCase("new")) {
-                if (sender instanceof Player player) {
-                    out.add(String.valueOf(blackjack.lastBet(player)));
-                }
-                return out;
-            }
             if (sender instanceof Player player && blackjack.hasHand(player)) {
                 out.addAll(List.of("hit", "stand", "double"));
             } else {
                 out.add("10");
+                out.add("again");
             }
             if (plugin.getConfig().getBoolean("blackjack.gui.enabled", true)) {
                 out.addAll(List.of("gui", "menu"));
@@ -168,6 +149,9 @@ public final class BlackjackCommand implements CommandExecutor, TabCompleter {
             if (sender.hasPermission("guab.casino.admin")) {
                 out.add("setdealer");
             }
+        } else if (args.length == 2 && args[0].equalsIgnoreCase("again")
+                && sender instanceof Player player) {
+            out.add(String.valueOf(blackjack.lastBet(player)));
         }
         String prefix = args[args.length - 1].toLowerCase(Locale.ROOT);
         out.removeIf(value -> !value.startsWith(prefix));

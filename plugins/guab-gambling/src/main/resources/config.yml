@@ -3,11 +3,13 @@ event:
   enabled: false
 
 # Blackjack table, settled against the Guab points ledger.
-# The dealer opens a 54-slot chest; /bj and /new remain available as a fallback.
+# The dealer is a mannequin behind a physical felt table; right-click the dealer
+# or the seat for the compact bet dialog. /bj and /bj again remain chat fallbacks,
+# and /bj gui opens the legacy 54-slot chest.
 blackjack:
   enabled: true
   gui:
-    # When false, right-clicking the dealer falls back to the old 26.3 bet dialog.
+    # When true, /bj gui opens the 54-slot chest table. It is never opened by default.
     enabled: true
   min-bet: 10
   # -1 means no upper limit.
@@ -16,8 +18,17 @@ blackjack:
   blackjack-payout: 1.5
   timeout-seconds: 120
   decks: 6
-  # Physical dealer in the pub. Right-click opens the chest table.
-  # Staff can move it with /blackjack setdealer.
+  # Physical felt table. The curve serves up to three player positions.
+  table:
+    # Hotbar keys are the numbers printed on the hotbar (1-9).
+    # Set a key to 0 to disable it. 9 re-deals after a hand while seated.
+    keys:
+      hit: 1
+      stand: 2
+      double: 3
+      again: 9
+  # Physical dealer in the casino hall. Staff can move it (and the table) with
+  # /blackjack setdealer.
   dealer:
     enabled: true
     world: guab_casino
@@ -25,6 +36,13 @@ blackjack:
     y: 65.0
     z: -13.0
     yaw: 0.0
+    # Optional tuxedo skin for the mannequin. Paste the textures "value" (and
+    # "signature" if the skin is signed) from a skin property. When blank the
+    # dealer uses the default mannequin skin with a black suit from the armour
+    # slots and a pint in hand.
+    skin:
+      value: ""
+      signature: ""
 
 venue:
   world: guab_casino

@@ -140,12 +140,19 @@ public final class Blackjack implements Listener {
             task = null;
         }
         PointsService points = points();
-        if (points != null) {
-            for (Hand hand : hands.values()) {
-                points.add(hand.player, hand.bet);
+        for (Hand hand : hands.values()) {
+            if (points != null) {
+                // The hand never settled: return the stake as a push.
+                points.add(hand.player, hand.bet, BlackjackReason.PUSH.reason());
             }
+            releaseLease(hand.player);
+            releaseSeat(hand.player);
         }
         hands.clear();
+        TableSeats seats = plugin.seats();
+        if (seats != null) {
+            seats.clear();
+        }
         lastBets.clear();
         history.clear();
         lastResults.clear();
@@ -174,7 +181,44 @@ public final class Blackjack implements Listener {
     }
 
     public boolean hasHand(Player player) {
-        return hands.containsKey(player.getUniqueId());
+        return player != null && hasHand(player.getUniqueId());
+    }
+
+    /** Whether the player id has a live hand, even if the entity is offline. */
+    public boolean hasHand(UUID player) {
+        return player != null && hands.containsKey(player);
+    }
+
+    /** Players with a live hand, for the physical table's lease prune. */
+    public Set<UUID> handPlayers() {
+        return Set.copyOf(hands.keySet());
+    }
+
+    /**
+     * True when the player is online and standing at the live felt table. The
+     * table lives in the configured casino world, so this also covers the
+     * world requirement for starting a hand.
+     */
+    public boolean atTable(Player player) {
+        if (player == null || !player.isOnline()) {
+            return false;
+        }
+        BlackjackDealer dealer = plugin.dealer();
+        return dealer != null && dealer.isAtTable(player);
+    }
+
+    /**
+     * True when a new hand may be started from the table right now: online,
+     * in the casino world, near the dealer/seat and not owned by another
+     * activity (cinema, battle pit, darts, wedding).
+     */
+    public boolean canStartAtTable(Player player) {
+        return atTable(player) && !busyWithOtherActivity(player);
+    }
+
+    private boolean busyWithOtherActivity(Player player) {
+        CasinoTableLeases leases = plugin.leases();
+        return leases != null && leases.foreignActivity(player.getUniqueId()) != null;
     }
 
     /** Number of hands currently waiting on a player action. */
@@ -267,6 +311,9 @@ public final class Blackjack implements Listener {
     }
 
     public boolean start(Player player, long bet) {
+        if (player == null || !player.isOnline()) {
+            return false;
+        }
         if (!player.hasPermission("guab.casino.use")) {
             msg(player, "&cYou need guab.casino.use to play blackjack.", NamedTextColor.RED);
             return false;
@@ -283,6 +330,14 @@ public final class Blackjack implements Listener {
             msg(player, "&eYou already have a hand. Use &f/bj hit&e, &f/bj stand&e or &f/bj double&e.", NamedTextColor.YELLOW);
             return false;
         }
+        if (!atTable(player)) {
+            msg(player, "&cSit at the blackjack table in the casino to play.", NamedTextColor.RED);
+            return false;
+        }
+        if (busyWithOtherActivity(player)) {
+            msg(player, "&cFinish what you are doing first.", NamedTextColor.RED);
+            return false;
+        }
         long min = Math.max(1L, plugin.getConfig().getLong("blackjack.min-bet", 10L));
         long max = plugin.getConfig().getLong("blackjack.max-bet", -1L);
         if (bet <= 0) {
@@ -293,12 +348,19 @@ public final class Blackjack implements Listener {
             msg(player, "&cBet between &6" + min + "&c and &6" + (max > 0 ? max : "no limit") + "&c points.", NamedTextColor.RED);
             return false;
         }
+        TableSeats seats = plugin.seats();
+        if (seats != null && !seats.reserve(player.getUniqueId())) {
+            msg(player, "&eEvery seat is taken. Wait for a hand to finish.", NamedTextColor.YELLOW);
+            return false;
+        }
         PointsService points = points();
         if (points == null) {
+            releaseSeat(player.getUniqueId());
             msg(player, "&cThe points ledger is unavailable.", NamedTextColor.RED);
             return false;
         }
-        if (!points.take(player.getUniqueId(), bet)) {
+        if (!points.take(player.getUniqueId(), bet, BlackjackReason.BET.reason())) {
+            releaseSeat(player.getUniqueId());
             msg(player, "&cYou do not have enough points.", NamedTextColor.RED);
             return false;
         }
@@ -310,6 +372,9 @@ public final class Blackjack implements Listener {
         hand.dealer.add(draw());
         hand.expiresAt = System.currentTimeMillis() + timeoutMillis();
         hands.put(player.getUniqueId(), hand);
+        holdLease(player);
+        // Let the felt table deal the cards before a natural settles the hand.
+        notifyView(player);
 
         if (!isQuiet(player)) {
             msg(player, "&6Blackjack &7— bet &6" + bet + " &7points", NamedTextColor.GRAY);
@@ -323,19 +388,35 @@ public final class Blackjack implements Listener {
         int dealerTotal = total(hand.dealer);
         if (playerTotal == 21) {
             msg(player, "&6Blackjack!", NamedTextColor.GOLD);
-            settle(hand);
+            revealNatural(hand);
             return true;
         }
         // Peek for a dealer natural immediately, as a real table does. Without
         // this the player is invited to hit/double into an already-dead hand.
         if (dealerTotal == 21) {
             msg(player, "&cDealer has blackjack.", NamedTextColor.RED);
-            settle(hand);
+            revealNatural(hand);
             return true;
         }
         buttons(player, hand);
         notifyView(player);
         return true;
+    }
+
+    /**
+     * Show the dealt cards, then settle a natural after the same short beat the
+     * staged reveal uses. {@code revealing} blocks hit/stand/double meanwhile.
+     */
+    private void revealNatural(Hand hand) {
+        hand.revealing = true;
+        hand.revealed = hand.dealer.size();
+        hand.dealerDone = true;
+        notifyView(Bukkit.getPlayer(hand.player));
+        plugin.getServer().getScheduler().runTaskLater(plugin, () -> {
+            if (hands.get(hand.player) == hand) {
+                settle(hand);
+            }
+        }, 30L);
     }
 
     public void hit(Player player) {
@@ -387,7 +468,7 @@ public final class Blackjack implements Listener {
             return;
         }
         PointsService points = points();
-        if (points == null || !points.take(player.getUniqueId(), hand.bet)) {
+        if (points == null || !points.take(player.getUniqueId(), hand.bet, BlackjackReason.DOUBLE.reason())) {
             msg(player, "&cYou do not have enough points to double.", NamedTextColor.RED);
             return;
         }
@@ -467,6 +548,8 @@ public final class Blackjack implements Listener {
         if (hand != null) {
             settleSilently(hand);
         }
+        releaseLease(id);
+        releaseSeat(id);
     }
 
     private void tick() {
@@ -609,13 +692,18 @@ public final class Blackjack implements Listener {
         if (payout > 0) {
             PointsService points = points();
             if (points != null) {
-                points.add(hand.player, payout);
+                points.add(hand.player, payout, BlackjackReason.forOutcome(outcome).reason());
             }
         }
         recordHistory(hand, outcome, payout);
         lastResults.put(hand.player, new Result(
                 outcome, hand.bet, payout, playerTotal, dealerTotal,
                 cardViews(hand.dealer), cardViews(hand.cards), result, System.currentTimeMillis()));
+        // The hand is over, so the table no longer owns the player. Release
+        // after the payout and result are recorded so the next prank or HUD
+        // update sees a settled state.
+        releaseLease(hand.player);
+        releaseSeat(hand.player);
         if (player != null) {
             // The result itself always prints; the dealer flavour and the balance
             // reminder are only for chat play, not behind the chest window.
@@ -677,9 +765,11 @@ public final class Blackjack implements Listener {
             outcome = "Loss";
         }
         if (payout > 0 && points() != null) {
-            points().add(hand.player, payout);
+            points().add(hand.player, payout, BlackjackReason.forOutcome(outcome).reason());
         }
         recordHistory(hand, outcome, payout);
+        releaseLease(hand.player);
+        releaseSeat(hand.player);
     }
 
     private void recordHistory(Hand hand, String outcome, long payout) {
@@ -807,6 +897,30 @@ public final class Blackjack implements Listener {
     private PointsService points() {
         var registration = Bukkit.getServicesManager().getRegistration(PointsService.class);
         return registration == null ? null : registration.getProvider();
+    }
+
+    /** Claim the casino-table activity lease; no-op when core is older or missing. */
+    private void holdLease(Player player) {
+        CasinoTableLeases leases = plugin.leases();
+        if (leases != null) {
+            leases.hold(player.getUniqueId());
+        }
+    }
+
+    /** Drop the casino-table lease on settle, quit, leave or disable. */
+    private void releaseLease(UUID player) {
+        CasinoTableLeases leases = plugin.leases();
+        if (leases != null) {
+            leases.release(player);
+        }
+    }
+
+    /** Free the felt seat once the hand is over; the view never owns a seat. */
+    private void releaseSeat(UUID player) {
+        TableSeats seats = plugin.seats();
+        if (seats != null) {
+            seats.release(player);
+        }
     }
 
     private String voice(String[] lines) {

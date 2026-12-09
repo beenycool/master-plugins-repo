@@ -9,15 +9,25 @@ public final class GuabGamblingPlugin extends JavaPlugin {
 
     private CasinoConfig config;
     private CasinoVenue venue;
+    private CasinoTableLeases leases;
+    private TableSeats seats;
     private Blackjack blackjack;
     private BlackjackGui gui;
     private BlackjackDealer dealer;
+    private BlackjackTableView table;
 
     @Override
     public void onEnable() {
         saveDefaultConfig();
         this.config = CasinoConfig.load(this);
         this.venue = new CasinoVenue(this);
+        // The lease holder needs to know whether a hand is still live so a
+        // world change cannot drop the table activity mid-hand. Create the
+        // hand manager first; it is only started later in onEnable.
+        this.blackjack = new Blackjack(this);
+        this.seats = new TableSeats(TableGeometry.SEATS);
+        this.leases = new CasinoTableLeases(this, this.blackjack::hasHand);
+        getServer().getPluginManager().registerEvents(leases, this);
 
         PluginCommand command = getCommand("casino");
         if (command != null) {
@@ -30,30 +40,32 @@ public final class GuabGamblingPlugin extends JavaPlugin {
         // casino world exists first. It also keeps the venue warm between events.
         try {
             venue.world();
+            // The table blocks are part of the venue, so place them on boot too;
+            // a full /casino build is only needed to repaint the whole hall.
+            venue.buildBlackjackTable();
         } catch (RuntimeException exception) {
             getLogger().warning("Could not pre-load the casino world: " + exception.getMessage());
         }
 
-        this.blackjack = new Blackjack(this);
         this.blackjack.start();
         this.gui = new BlackjackGui(this, blackjack);
         this.gui.start();
-        this.blackjack.setViewListener(gui::onViewChanged);
-        this.dealer = new BlackjackDealer(this, blackjack, gui);
+        this.dealer = new BlackjackDealer(this, blackjack, new BlackjackBetDialog(this, blackjack));
         this.dealer.start();
+        this.table = new BlackjackTableView(this, blackjack, dealer);
+        this.blackjack.setViewListener(player -> {
+            gui.onViewChanged(player);
+            table.onViewChanged(player);
+        });
         BlackjackCommand blackjackExecutor = new BlackjackCommand(this, blackjack, dealer, gui);
         PluginCommand blackjackCommand = getCommand("blackjack");
         if (blackjackCommand != null) {
             blackjackCommand.setExecutor(blackjackExecutor);
             blackjackCommand.setTabCompleter(blackjackExecutor);
         }
-        PluginCommand newHandCommand = getCommand("new");
-        if (newHandCommand != null) {
-            newHandCommand.setExecutor(blackjackExecutor);
-            newHandCommand.setTabCompleter(blackjackExecutor);
-        }
         getServer().getPluginManager().registerEvents(new CasinoGuard(venue), this);
         getServer().getPluginManager().registerEvents(dealer, this);
+        getServer().getPluginManager().registerEvents(table, this);
 
         getServer().getServicesManager().register(
                 HudContextService.class, new CasinoHudContext(this), this, ServicePriority.Normal);
@@ -68,6 +80,9 @@ public final class GuabGamblingPlugin extends JavaPlugin {
         if (dealer != null) {
             dealer.reload();
         }
+        if (table != null) {
+            table.rerenderAll();
+        }
     }
 
     public CasinoConfig config() {
@@ -76,6 +91,16 @@ public final class GuabGamblingPlugin extends JavaPlugin {
 
     public CasinoVenue venue() {
         return venue;
+    }
+
+    /** The casino-table activity leases; null only during onDisable. */
+    CasinoTableLeases leases() {
+        return leases;
+    }
+
+    /** Hand-to-seat assignments; null only during onDisable. */
+    TableSeats seats() {
+        return seats;
     }
 
     public Blackjack blackjack() {
@@ -90,8 +115,16 @@ public final class GuabGamblingPlugin extends JavaPlugin {
         return dealer;
     }
 
+    public BlackjackTableView table() {
+        return table;
+    }
+
     @Override
     public void onDisable() {
+        if (table != null) {
+            table.stop();
+            table = null;
+        }
         if (gui != null) {
             gui.closeAll();
             gui = null;
@@ -103,6 +136,14 @@ public final class GuabGamblingPlugin extends JavaPlugin {
         if (blackjack != null) {
             blackjack.stop();
             blackjack = null;
+        }
+        if (leases != null) {
+            leases.stop();
+            leases = null;
+        }
+        if (seats != null) {
+            seats.clear();
+            seats = null;
         }
     }
 }

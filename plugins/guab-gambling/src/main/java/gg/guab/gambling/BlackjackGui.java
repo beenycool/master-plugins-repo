@@ -16,6 +16,7 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.InventoryCloseEvent;
 import org.bukkit.event.inventory.InventoryDragEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryHolder;
 import org.bukkit.inventory.ItemFlag;
@@ -113,6 +114,13 @@ public final class BlackjackGui implements Listener {
      * result never replaces the inventory or snaps the mouse cursor.
      */
     private void openScreen(Player player, Screen screen) {
+        CasinoTableLeases leases = plugin.leases();
+        if (leases != null && blackjack.atTable(player)) {
+            // Sitting at the chest table counts as taking a seat even before
+            // the first hand starts; the hold is idempotent. Opening the GUI
+            // from elsewhere (e.g. /bj gui at spawn) must not claim the table.
+            leases.hold(player.getUniqueId());
+        }
         Session session = sessions.get(player.getUniqueId());
         if (session == null) {
             long bet = screen == Screen.RESULT && blackjack.result(player) != null
@@ -140,7 +148,10 @@ public final class BlackjackGui implements Listener {
         }
         Session session = sessions.get(player.getUniqueId());
         if (session == null || session.holder != holder(player)) {
-            sessions.remove(player.getUniqueId());
+            // The session is stale (a replaced inventory or a quit that raced
+            // the view update). Reset quiet mode and drop the seat if no hand
+            // is keeping the table.
+            dropSession(player);
             return;
         }
         session.screen = targetScreen(player);
@@ -418,45 +429,11 @@ public final class BlackjackGui implements Listener {
 
     /** Maps a card label such as {@code A♠} or {@code 10♥} to the generated card model. */
     private static String cardModel(Blackjack.CardView card) {
-        if (card == null || card.hidden()) {
-            return "card_back";
-        }
-        String label = card.label();
-        if (label == null || label.length() < 2) {
-            return null;
-        }
-        char symbol = label.charAt(label.length() - 1);
-        String suit = switch (symbol) {
-            case '♠' -> "s";
-            case '♥' -> "h";
-            case '♦' -> "d";
-            case '♣' -> "c";
-            default -> null;
-        };
-        if (suit == null) {
-            return null;
-        }
-        String rank = label.substring(0, label.length() - 1).toLowerCase(java.util.Locale.ROOT);
-        rank = switch (rank) {
-            case "a" -> "a";
-            case "k" -> "k";
-            case "q" -> "q";
-            case "j" -> "j";
-            case "10" -> "10";
-            default -> rank;
-        };
-        return "card_" + rank + suit;
+        return CardModels.card(card);
     }
 
     private static String chipModel(long amount) {
-        return switch ((int) Math.min(Integer.MAX_VALUE, amount)) {
-            case 10 -> "chip_10";
-            case 100 -> "chip_100";
-            case 500 -> "chip_500";
-            case 1000 -> "chip_1000";
-            case 10000 -> "chip_10000";
-            default -> null;
-        };
+        return CardModels.chip(amount);
     }
 
     /** Applies a generated {@code guab:} item model when one is available. */
@@ -730,8 +707,32 @@ public final class BlackjackGui implements Listener {
         Session session = sessions.get(player.getUniqueId());
         if (session != null && session.holder == holder) {
             // Closing the window never touches the hand; it just drops the view.
-            sessions.remove(player.getUniqueId());
-            blackjack.setQuiet(player, false);
+            dropSession(player);
+        }
+    }
+
+    @EventHandler
+    public void onQuit(PlayerQuitEvent event) {
+        dropSession(event.getPlayer());
+    }
+
+    /**
+     * Forget the player's window, un-quiet chat and drop the table lease when
+     * no hand is live. A live hand keeps the CASINO_TABLE lease until it
+     * settles (the {@link Blackjack} quit handler returns the stake).
+     */
+    private void dropSession(Player player) {
+        if (player == null) {
+            return;
+        }
+        sessions.remove(player.getUniqueId());
+        blackjack.setQuiet(player, false);
+        if (blackjack.hasHand(player)) {
+            return;
+        }
+        CasinoTableLeases leases = plugin.leases();
+        if (leases != null) {
+            leases.release(player.getUniqueId());
         }
     }
 

@@ -37,11 +37,12 @@ public final class CasinoVenue {
     }
 
     public World world() {
-        if (world != null) {
+        String name = plugin.config().worldName();
+        World loaded = Bukkit.getWorld(name);
+        if (world != null && world.equals(loaded)) {
             return world;
         }
-        String name = plugin.config().worldName();
-        World existing = Bukkit.getWorld(name);
+        World existing = loaded;
         if (existing != null) {
             world = existing;
         } else {
@@ -77,6 +78,14 @@ public final class CasinoVenue {
 
     /** Rebuild the room from scratch. Safe to run repeatedly. */
     public int build() {
+        return build(false);
+    }
+
+    /**
+     * Rebuild the room. Admin setup hints on the station signs are only written
+     * when {@code guides} is true; the finished venue shows clean labels.
+     */
+    public int build(boolean guides) {
         World world = world();
         CasinoConfig config = plugin.config();
         int cx = config.x();
@@ -174,15 +183,26 @@ public final class CasinoVenue {
         set(world, cx + 19, cy, cz + 7, Material.BEACON);
         set(world, cx + 19, cy + 1, cz + 7, Material.AIR);
 
+        // The blackjack table is built relative to the configured dealer so
+        // `/bj setdealer` and a rebuild always agree on where it stands.
+        buildBlackjackTable();
+
         // Signs sit just outside each plot so they never take up a station's floor space.
-        sign(world, cx + 16, cy + 1, cz - 10, "SLOTS", "stand on pad", "/slotsadmin", "create 3 1");
-        sign(world, cx + 16, cy + 1, cz - 5, "SLOTS", "stand on pad", "/slotsadmin", "create 3 1");
-        sign(world, cx + 16, cy + 1, cz, "SLOTS", "stand on pad", "/slotsadmin", "create 3 1");
-        sign(world, cx + 14, cy + 1, cz + 7, "MINES", "stand on beacon", "/minegameadmin", "create");
-        sign(world, cx - 10, cy + 1, cz + 12, "CHICKEN", "stand on pad", "/chickenadmin", "create 7");
-        sign(world, cx - 9, cy + 1, cz, "FIGHTS", "arena origin", "/fightadmin", "create 9 2");
-        sign(world, cx + 4, cy + 1, cz - 12, "DICE", "item based", "/dice", "");
-        sign(world, cx + 3, cy + 1, cz + 16, "GUAB CASINO", "walk in, sit down,", "lose your points", "");
+        // Setup commands are only printed with `/casino build --guides`.
+        station(world, cx + 16, cy + 1, cz - 10, "SLOTS", guides,
+                "stand on pad", "/slotsadmin create 3 1");
+        station(world, cx + 16, cy + 1, cz - 5, "SLOTS", guides,
+                "stand on pad", "/slotsadmin create 3 1");
+        station(world, cx + 16, cy + 1, cz, "SLOTS", guides,
+                "stand on pad", "/slotsadmin create 3 1");
+        station(world, cx + 14, cy + 1, cz + 7, "MINES", guides,
+                "stand on beacon", "/minegameadmin create");
+        station(world, cx - 10, cy + 1, cz + 12, "CHICKEN", guides,
+                "stand on pad", "/chickenadmin create 7");
+        station(world, cx - 9, cy + 1, cz, "ARENA", guides,
+                "arena origin", "/fightadmin create 9 2");
+
+        placeBlackjackSign(guides);
 
         // Bar along the north wall.
         for (int dx = -8; dx <= 8; dx++) {
@@ -194,6 +214,95 @@ public final class CasinoVenue {
 
         world.setSpawnLocation(spawn());
         return (HALF_WIDTH * 2 + 1) * (HALF_DEPTH * 2 + 1) * (HEIGHT + 1);
+    }
+
+    /** The venue's clean (or admin-guide) BLACKJACK sign, beside the dealer. */
+    public void placeBlackjackSign(boolean guides) {
+        Location dealer = dealerOrigin();
+        if (dealer == null || dealer.getWorld() == null) {
+            return;
+        }
+        int signX = (int) Math.floor(dealer.getX()) + 3;
+        int signZ = (int) Math.floor(dealer.getZ()) - 1;
+        station(dealer.getWorld(), signX, (int) Math.floor(dealer.getY()), signZ, "BLACKJACK",
+                guides, "right-click the seat", "/bj");
+    }
+
+    /** Dark-oak trim around a curved green-felt blackjack table. */
+    public void buildBlackjackTable() {
+        Location dealer = dealerOrigin();
+        if (dealer == null || dealer.getWorld() == null) {
+            return;
+        }
+        World world = dealer.getWorld();
+        int bx = (int) Math.floor(dealer.getX());
+        int by = (int) Math.floor(dealer.getY());
+        int bz = (int) Math.floor(dealer.getZ());
+        double radians = Math.toRadians(dealer.getYaw());
+        double cos = Math.cos(radians);
+        double sin = Math.sin(radians);
+        for (int dx = -4; dx <= 4; dx++) {
+            for (int dz = -4; dz <= 4; dz++) {
+                double offsetX = bx + dx + 0.5 - dealer.getX();
+                double offsetZ = bz + dz + 0.5 - dealer.getZ();
+                double localX = offsetX * cos + offsetZ * sin;
+                double localZ = -offsetX * sin + offsetZ * cos;
+                double radius = Math.hypot(localX, localZ);
+                double angle = Math.toDegrees(Math.atan2(localX, localZ));
+                if (radius < 1.15 || radius > 2.8 || Math.abs(angle) > 82.0) {
+                    continue;
+                }
+                boolean trim = radius < 1.45 || radius > 2.5;
+                set(world, bx + dx, by, bz + dz, trim ? Material.DARK_OAK_PLANKS : Material.GREEN_WOOL);
+                set(world, bx + dx, by + 1, bz + dz, Material.AIR);
+                set(world, bx + dx, by + 2, bz + dz, Material.AIR);
+            }
+        }
+    }
+
+    /** Remove a table built at {@code at} before the dealer is moved somewhere else. */
+    public void clearBlackjackTable(Location at) {
+        if (at == null || at.getWorld() == null) {
+            return;
+        }
+        World world = at.getWorld();
+        int bx = (int) Math.floor(at.getX());
+        int by = (int) Math.floor(at.getY());
+        int bz = (int) Math.floor(at.getZ());
+        double radians = Math.toRadians(at.getYaw());
+        double cos = Math.cos(radians);
+        double sin = Math.sin(radians);
+        for (int dx = -4; dx <= 4; dx++) {
+            for (int dz = -4; dz <= 4; dz++) {
+                double offsetX = bx + dx + 0.5 - at.getX();
+                double offsetZ = bz + dz + 0.5 - at.getZ();
+                double localX = offsetX * cos + offsetZ * sin;
+                double localZ = -offsetX * sin + offsetZ * cos;
+                double radius = Math.hypot(localX, localZ);
+                double angle = Math.toDegrees(Math.atan2(localX, localZ));
+                if (radius > 3.2 || Math.abs(angle) > 88.0) {
+                    continue;
+                }
+                for (int dy = 0; dy <= 2; dy++) {
+                    set(world, bx + dx, by + dy, bz + dz, Material.AIR);
+                }
+            }
+        }
+    }
+
+    private Location dealerOrigin() {
+        String worldName = plugin.getConfig().getString("blackjack.dealer.world",
+                plugin.config().worldName());
+        World world = Bukkit.getWorld(worldName);
+        if (world == null) {
+            return null;
+        }
+        return new Location(world,
+                plugin.getConfig().getDouble("blackjack.dealer.x", -5.5),
+                plugin.getConfig().getDouble("blackjack.dealer.y", 65.0),
+                plugin.getConfig().getDouble("blackjack.dealer.z", -13.0),
+                (float) plugin.getConfig().getDouble("blackjack.dealer.yaw", 0.0),
+                0.0f);
     }
 
     private static boolean inPub(int dx, int dz) {
@@ -223,15 +332,23 @@ public final class CasinoVenue {
         }
     }
 
-    private void sign(World world, int x, int y, int z, String line0, String line1, String line2, String line3) {
+    private void station(World world, int x, int y, int z, String title, boolean guides,
+                         String hint, String command) {
         Block block = world.getBlockAt(x, y, z);
         block.setType(Material.OAK_SIGN, false);
         if (block.getState() instanceof Sign sign) {
             var side = sign.getSide(Side.FRONT);
-            side.line(0, Component.text(line0, NamedTextColor.GOLD));
-            side.line(1, Component.text(line1, NamedTextColor.WHITE));
-            side.line(2, Component.text(line2, NamedTextColor.GRAY));
-            side.line(3, Component.text(line3, NamedTextColor.GRAY));
+            side.line(0, Component.text(title, NamedTextColor.GOLD));
+            if (guides) {
+                side.line(1, Component.text(hint, NamedTextColor.WHITE));
+                String[] parts = command.split(" ", 2);
+                side.line(2, Component.text(parts[0], NamedTextColor.GRAY));
+                side.line(3, Component.text(parts.length > 1 ? parts[1] : "", NamedTextColor.GRAY));
+            } else {
+                side.line(1, Component.empty());
+                side.line(2, Component.empty());
+                side.line(3, Component.empty());
+            }
             sign.update(true, false);
         }
     }

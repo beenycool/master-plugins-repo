@@ -44,7 +44,7 @@ public final class CasinoCommand implements CommandExecutor, TabCompleter {
             case "leave", "exit" -> leave(sender);
             case "open" -> setEventEnabled(sender, true);
             case "close" -> setEventEnabled(sender, false);
-            case "build" -> build(sender);
+            case "build" -> build(sender, args);
             case "setup" -> setup(sender, args);
             case "dispatch" -> dispatch(sender, args);
             case "setspawn" -> setSpawn(sender);
@@ -84,6 +84,10 @@ public final class CasinoCommand implements CommandExecutor, TabCompleter {
             return;
         }
         player.closeInventory();
+        CasinoTableLeases leases = plugin.leases();
+        if (leases != null) {
+            leases.release(player.getUniqueId());
+        }
         player.teleport(exitLocation());
         player.setFallDistance(0.0f);
         GuabFx.arrival(player, "OUTSIDE", NamedTextColor.GRAY, Sound.BLOCK_WOODEN_DOOR_CLOSE, 0.8f);
@@ -127,20 +131,36 @@ public final class CasinoCommand implements CommandExecutor, TabCompleter {
         info(sender, enabled ? "Event enabled and casino reloaded." : "Event disabled and casino reloaded.");
     }
 
-    private void build(CommandSender sender) {
+    private void build(CommandSender sender, String[] args) {
         if (!sender.hasPermission("guab.casino.admin")) {
             error(sender, "You need guab.casino.admin to build the casino.");
             return;
         }
-        int blocks = plugin.venue().build();
+        boolean guides = false;
+        for (String arg : args) {
+            if (arg.equalsIgnoreCase("--guides")) {
+                guides = true;
+            }
+        }
+        int blocks = plugin.venue().build(guides);
+        if (plugin.dealer() != null) {
+            plugin.dealer().refresh();
+        }
+        if (plugin.table() != null) {
+            plugin.table().rerenderAll();
+        }
         info(sender, "Casino rebuilt in " + plugin.config().worldName() + " at "
                 + plugin.config().x() + ", " + plugin.config().y() + ", " + plugin.config().z()
                 + " (" + blocks + " blocks cleared; pub area preserved).");
-        info(sender, "Now stand on each coloured pad in game and run:");
-        info(sender, "  /slotsadmin create 3 1  (lime, three pads)");
-        info(sender, "  /minegameadmin create   (blue, on the beacon)");
-        info(sender, "  /chickenadmin create 7  (yellow)");
-        info(sender, "  /fightadmin create 9 2  (orange, arena origin)");
+        info(sender, "The physical blackjack table is ready; right-click the seat to play.");
+        if (guides) {
+            info(sender, "Setup sign text is on. Stand on each coloured pad and run:");
+            info(sender, "  /slotsadmin create 3 1  (lime, three pads)");
+            info(sender, "  /minegameadmin create   (blue, on the beacon)");
+            info(sender, "  /chickenadmin create 7  (yellow)");
+            info(sender, "  /fightadmin create 9 2  (orange, arena origin)");
+            info(sender, "Run /casino build again to hide the setup text.");
+        }
         info(sender, "Then set the event open with event.enabled: true.");
     }
 
@@ -393,7 +413,7 @@ public final class CasinoCommand implements CommandExecutor, TabCompleter {
     }
 
     private void usage(CommandSender sender) {
-        info(sender, "/casino [enter|leave|open|close|build|setup [player]|dispatch <player> <command>|setspawn|status|snapshot [list]|reload]");
+        info(sender, "/casino [enter|leave|open|close|build [--guides]|setup [player]|dispatch <player> <command>|setspawn|status|snapshot [list]|reload]");
     }
 
     private void info(CommandSender sender, String message) {
@@ -415,6 +435,8 @@ public final class CasinoCommand implements CommandExecutor, TabCompleter {
                 out.addAll(List.of("open", "close", "build", "setup", "dispatch",
                         "setspawn", "status", "snapshot", "reload"));
             }
+        } else if (args.length == 2 && args[0].equalsIgnoreCase("build")) {
+            out.add("--guides");
         } else if (args.length == 2 && args[0].equalsIgnoreCase("snapshot")) {
             out.add("list");
         } else if (args.length == 2 && (args[0].equalsIgnoreCase("setup")
