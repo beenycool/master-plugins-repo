@@ -1,0 +1,237 @@
+# AGENTS.md
+
+Working notes for coding agents in this repository. `README.md` is the
+human-facing feature manual and `todo.md` tracks per-plugin progress; this file
+covers orientation, commands, invariants and the live/server workflow.
+
+## 1. What this is
+
+A suite of small Paper plugins for the private **Guab** Minecraft server
+(Paper `26.3`, Java 25). One plugin per feature, all sharing a points ledger,
+stats, HUD and preferences from `guab-core`. The gameplay loop is:
+minigames earn points → gambling risks them → items/blocks are the rewards.
+
+## 2. Modules
+
+| Module | Jar | Responsibility |
+|---|---|---|
+| `plugins/guab-core` | `guab-core` | Points ledger (`PointsService`), Vault economy bridge, stats, HUD/sidebar/tab/nametag, preferences, pack handshake, `/points`, `/hud`, `/guabcore` |
+| `plugins/guab-blocks` | `guab-blocks` | Fake/potion/swap blocks |
+| `plugins/guab-items` | `guab-items` | Pub, beer/drunk meter, darts, quiz, wind charges, `/guab` hub dialogs |
+| `plugins/guab-gambling` | `guab-gambling` | Casino venue, blackjack, roulette/baccarat hooks, wagers |
+| `plugins/guab-minigames` | `guab-minigames` | Battle pit, kits, kill plane, saved inventories |
+| `plugins/guab-marriage` | `guab-marriage` | Engagement-ring proposals, wedding ceremony, couple homes, gifts, `/mc` |
+| `plugins/guab-rickroll` | `guab-rickroll` | Rickroll block, cinema video, pack handshake |
+| `plugins/guab-webconsole` | `guab-webconsole` | Token-protected HTTP command endpoint |
+
+`guab-core` is the foundation. Every other module `depend`s on it; some also
+`softdepend` on Vault, MineGames or SShop. Do not duplicate ledger logic in a
+feature plugin — resolve `PointsService` from Bukkit's `ServicesManager`
+(`GuabCore` registers `PointsService`, `StatsService`, `HudChannel`,
+`PlayerPreferencesStore` and `PackStatusService`).
+
+## 3. Stack
+
+- Java toolchain and `--release` 25; Gradle **9.8.2** wrapper, Kotlin DSL.
+- `io.papermc.paper:paper-api:26.3.build.240-stable`, `compileOnly`.
+- All modules are version `0.2.0`, group `gg.guab`.
+- JUnit 5 (`junit-jupiter` 5.10.0) for unit tests; tests must run without a
+  live server.
+- No runtime libraries are shaded; only the Paper API at compile time.
+
+## 4. Layout
+
+```
+plugins/<module>/
+  build.gradle.kts
+  src/main/java/gg/guab/<package>/
+  src/main/resources/plugin.yml      # ${version} is expanded by Gradle
+  src/main/resources/config.yml      # every key documented here
+  src/test/java/...                  # pure-logic unit tests
+pack/hud/                            # HUD font, item models, textures, sounds (generated)
+pack/items/                          # minimal base assets committed to git
+tools/                               # build/verify/pack scripts (Python + bash)
+.github/workflows/ci.yml             # build + verify on PR/push
+.github/workflows/deploy.yml         # publishes rolling `deploy-latest` release only
+.env                                 # live credentials, gitignored, never commit
+```
+
+## 5. Commands
+
+```bash
+./gradlew build                      # compile + tests for every module
+./gradlew test
+./gradlew :plugins:guab-core:test
+./gradlew :plugins:guab-marriage:test --tests '*MarriageConfigTest'
+./gradlew build --offline --no-daemon   # works from the Gradle cache
+
+bash tools/verify.sh                 # full repo verification (runs Gradle)
+SKIP_BUILD=1 bash tools/verify.sh    # what CI runs after a build
+python3 tools/check-docs.py          # non-fatal: README vs plugin.yml coverage
+
+python3 tools/build-guab-hud-assets.py          # regenerate pack/hud assets
+sudo python3 tools/build-guab-items-pack.py     # build both zips, print SHA-1s
+sudo tools/build-rickroll-pack.sh <video.mp4>   # build the rickroll pack
+```
+
+`tools/verify.sh` checks shell/Python syntax, YAML, jar ↔ `plugin.yml` versions,
+and the optional rickroll pack. Keep it green; CI runs it on every push.
+
+## 6. Code conventions
+
+- Package `gg.guab.<module>`; main class `<Module>Plugin`.
+- `plugin.yml` must keep `version: '${version}'` and `api-version: '26.3'`;
+  Gradle expands the version during `processResources`.
+- Register commands and listeners in `onEnable`; cancel tasks and flush stores in
+  `onDisable`.
+- Use Paper's Dialog API through `GuabDialogFactory` (in `guab-items`) for chest/
+  dialog UIs; keep action buttons as real commands (`performCommand`) so they
+  work without extra state.
+- Read config through typed `*Config` classes where they exist; put every new
+  key in `config.yml` with a comment and sensible default.
+- Unit-test pure logic (payout maths, parsing, stores) with JUnit; do not spin
+  up a server or rely on Bukkit statics in tests.
+- Prefer the Paper API and plain Java over new dependencies.
+- Messages are player-facing British pub humour; keep the tone and use the
+  existing message helpers rather than hardcoded prefixes.
+
+## 7. Economy invariants — do not regress
+
+- `PointsService` is **64-bit**: `get/set/add/take/transfer/top` use `long`.
+- `points.yml` stores longs and still loads old int values.
+- `GuabPointsChangeEvent`, `PointsHistoryLog` and `/points` output use `long`.
+- `VaultEconomy.toPoints` returns `long`; no `int` cast, no saturation cap, no
+  `economy.max-withdraw` option.
+- Vault itself is `double`: amounts are exact only up to `2^53`. The ledger can
+  hold more; third-party Vault plugins cannot represent every `long`.
+- The `below_name` scoreboard slot is an `int` in Minecraft; only that display
+  clamps at `Integer.MAX_VALUE`. Sidebar, tab and `/points` use the full `long`.
+- Never reintroduce int arithmetic or a withdrawal cap to "fix" overflow — the
+  64-bit ledger is the fix. Large payouts used to wrap negative and eat stakes.
+
+## 8. Resource packs
+
+Two packs are stacked by the server:
+
+- `guab-items.zip` — always on: 3D beer/dart/card/chip items, wedding ring,
+  dialog icons, HUD bitmap font, custom sounds.
+- `rickroll.zip` — show-only, stacked on top: video frames, `rickroll.ogg`,
+  `pack.properties`. It must not duplicate item/HUD assets.
+
+Flow:
+
+```bash
+python3 tools/build-guab-hud-assets.py          # writes pack/hud
+sudo python3 tools/build-guab-items-pack.py     # writes /tmp/guab-pack/*.zip, validates refs
+```
+
+Then copy both zips into the pack directory (`PACK_DIR` in `.env`, served at
+`PACK_URL`) with a dated backup, and make `resource-pack-sha1` in the server's
+`server.properties` equal the **exact SHA-1 of the new `guab-items.zip`**. The
+rickroll plugin's `pack.properties` SHA-1 must match `rickroll.zip`. A mismatched
+hash makes clients reject the pack (they silently play without textures).
+
+Media (`.mp4`, etc.) is gitignored and lives on the pack host.
+
+## 9. Deployment (live server)
+
+The live server is a **PebbleHost** Paper instance. Access details live in
+`.env` at the repo root, which `.gitignore` excludes:
+
+| Variable | Purpose |
+|---|---|
+| `PEBBLE_SFTP_HOST`, `PEBBLE_SFTP_PORT`, `PEBBLE_SFTP_USER`, `PEBBLE_SFTP_PASSWORD` | SFTP uploads |
+| `RCON_HOST`, `RCON_PORT`, `RCON_PASSWORD` | console commands and restarts |
+| `PACK_URL`, `PACK_DIR` | resource pack URL and served directory |
+
+**Never commit `.env`, echo its values into logs, or paste secrets into a commit
+message or `AGENTS.md`.** Treat SFTP and RCON passwords as rotating credentials.
+
+Deploy flow:
+
+1. `./gradlew build` (and `tools/verify.sh` if the change is broad).
+2. Confirm a maintenance/restart window. Upload jars **while the server is
+   stopped**, or immediately before the restart. Keep the previous file next to
+   the new one as `*.jar.bak-YYYYMMDD` for rollback.
+3. Restart from the PebbleHost panel (**Restart**, not Stop) or send `restart`
+   over RCON. Paper's `/restart` runs the instance's `start.sh`, which writes
+   PebbleHost's `.reboot` marker, so the container comes back by itself.
+4. Verify: `plugins` lists every plugin, the log ends with `Done (...)`, and
+   there are no `ClassNotFoundException` / `NoSuchMethodError` lines.
+
+Rules:
+
+- **Never hot-swap jars on a running server.** The JVM keeps already-loaded
+  classes while newly referenced classes come from the replaced jar, which
+  produces `ClassNotFoundException` / `NoSuchMethodError` (this happened before
+  and needed a restart to clear).
+- `stop` over RCON leaves the server offline; nothing auto-starts it. Prefer the
+  panel's Restart button, or `restart` over RCON.
+- Do not replace or edit the third-party plugins or their data unless asked:
+  AxiomPaper, GrimAC, MineGames 1.0.6, SPlinko 1.0.0, SShop 1.0.0,
+  SpleensUtils 1.0.0, VaultUnlocked 2.20.3, WorldEdit, spark, bStats, faststats.
+- Baccarat/SpleensUtils rigging behaviour is intentionally out of scope; do not
+  "fix" or document it as a bug.
+- A jar swap only replaces the `guab-*` jars; worlds and plugin data survive.
+
+Current live facts (verified 2026-12-09):
+
+- Paper 26.3, `server-port=25565`, `max-players=20`, `online-mode=true`,
+  `difficulty=easy`, `enable-command-block=false`.
+- Worlds: `world`, `guab_casino`, `guab_darts`, `guab_cinema`.
+- Data lives in the PebbleHost server root (`plugins/`, `world*`,
+  `server.properties`, `logs/latest.log`), not `/opt/guab-server`.
+- `logs/latest.log` ends with a graceful shutdown stamped `2026-12-09 06:04`
+  (server-local time). If RCON refuses the connection, the instance is offline —
+  start it from the panel first.
+- `resource-pack-sha1` currently matches `guab-items.zip`
+  (`bb9824dba5bf94903426acff19bc6adfb78d7b23`); re-check after any pack build.
+
+## 10. This workstation / media host
+
+`145.241.198.214` is the machine this repo usually lives on. It also runs:
+
+- `guab-server-pack.service` — Python HTTP server for `PACK_DIR` on port 39002
+  (the resource pack host). Leave it running.
+- A **legacy Docker dev stack**: the `guab-mc` container on `:30565`
+  (MOTD “Guab Parkour - dev”, ~3 GB heap), plus `guab-server-webhook.service`
+  and `guab-server-deploy.timer`, which auto-deploy releases to that dev
+  container. This is **not** the live server; stopping/removing it needs
+  explicit approval.
+- `/opt/guab-server/data` belongs to that old dev container, not to PebbleHost.
+
+## 11. Verification expectations
+
+Before committing:
+
+```bash
+./gradlew build
+SKIP_BUILD=1 bash tools/verify.sh
+```
+
+CI (`.github/workflows/ci.yml`) runs the full build, then
+`SKIP_BUILD=1 bash tools/verify.sh`, then the non-blocking docs check. The
+deploy workflow only publishes a rolling `deploy-latest` release of the jars and
+does not touch the live server. Add tests for new pure logic; keep existing
+tests passing.
+
+## 12. Gotchas
+
+- Pack hash mismatch is the most common "my textures are broken" cause.
+- `resource-pack-id` warnings on boot are cosmetic.
+- SpleensUtils registers a duplicate `roulette.admin` permission; harmless.
+- `/points` needs a player context when run from console; use `/points <player>`.
+- The `below_name` display clamps at int max; everything else is 64-bit.
+- Gradle works `--offline`; the pack builder may download brand images.
+- Keep `todo.md` limited to server plugins; do not add non-plugin chores there.
+- The marriage ceremony (`WeddingScene`, `PreviewPartner`, `WeddingVowDialog`)
+  creates temporary displays/villagers and freezes players. It must clean up on
+  disable and have a crash-safe restore for frozen players on join.
+- Do not commit `build/`, `.env`, or media files.
+
+## 13. Where the truth lives
+
+- `README.md` — features, commands, config keys, deploy and pack workflows.
+- `todo.md` — per-plugin checklist and progress (manually maintained).
+- `plugins/*/src/main/resources/plugin.yml` — authoritative command surface.
+- `AGENTS.md` (this file) — agent workflow, invariants and server operations.
