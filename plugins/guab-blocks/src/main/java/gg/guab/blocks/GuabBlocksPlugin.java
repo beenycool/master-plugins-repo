@@ -7,14 +7,18 @@ public final class GuabBlocksPlugin extends JavaPlugin {
 
     private BlocksConfig config;
     private BlockStore blocks;
+    private JinxManager jinx;
     private PrankManager pranks;
+    private InspectManager inspect;
 
     @Override
     public void onEnable() {
         saveDefaultConfig();
         this.config = BlocksConfig.load(this);
         this.blocks = new BlockStore(this);
+        this.jinx = new JinxManager(this);
         this.pranks = new PrankManager(this);
+        this.inspect = new InspectManager(this);
 
         getServer().getPluginManager().registerEvents(new TriggerListener(this), this);
 
@@ -24,22 +28,33 @@ public final class GuabBlocksPlugin extends JavaPlugin {
             command.setExecutor(executor);
             command.setTabCompleter(executor);
         }
-        getLogger().info("GuabBlocks ready (" + blocks.size() + " blocks).");
+        getLogger().info("GuabBlocks ready (" + blocks.size() + " blocks, "
+                + config.jinxTypes().size() + " jinx types).");
     }
 
     public boolean reload() {
         reloadConfig();
         this.config = BlocksConfig.load(this);
+        boolean loaded = true;
         if (blocks != null) {
-            return blocks.reload();
+            loaded = blocks.reload();
         }
-        return true;
+        if (inspect != null) {
+            inspect.refreshAll();
+        }
+        return loaded;
     }
 
     @Override
     public void onDisable() {
+        if (inspect != null) {
+            inspect.shutdown();
+        }
         if (pranks != null) {
             pranks.shutdown();
+        }
+        if (jinx != null) {
+            jinx.shutdown();
         }
         if (blocks != null) {
             blocks.save();
@@ -56,5 +71,13 @@ public final class GuabBlocksPlugin extends JavaPlugin {
 
     public PrankManager pranks() {
         return pranks;
+    }
+
+    public JinxManager jinx() {
+        return jinx;
+    }
+
+    public InspectManager inspect() {
+        return inspect;
     }
 }

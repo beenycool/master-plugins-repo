@@ -6,32 +6,58 @@ fake:
   chance: 0.6
   # How long the block stays as air before the original block comes back.
   restore-delay-ticks: 60
-  # Sound played when the floor opens. Accepts a sound key ("block.glass.break")
-  # or the old enum-style name ("BLOCK_GLASS_BREAK").
+  # Stage 1 crack ticks. The cracks appear for this long before the floor opens.
+  crack-ticks: 6
+  # Faint stone/wood tap played under the player during stage 1.
+  crack-sound: "block.stone.hit"
+  # Sound played when the floor drops.
   break-sound: "block.glass.break"
+  # Maximum blocks one trap may open at once. Adjacent tagged fake blocks on the
+  # same Y layer are grouped, so a hand-tagged 2x2/3x3 floor opens together.
+  # 25 covers /guabblocks add fake 3 (a 5x5 slab); raise it for larger traps.
+  max-group-blocks: 25
   # Restore any fake block that is still open when the plugin disables.
   restore-on-disable: true
 
+jinx:
+  # Attribute twist duration is picked between these values, in seconds.
+  min-duration-seconds: 5
+  max-duration-seconds: 8
+  # Jinx flavours that can be rolled. shrink, giant, frost and trip.
+  types:
+    - shrink
+    - giant
+    - frost
+    - trip
+  # One short client-side post effect flashed when a jinx lands.
+  # Set post-effect-ticks to 0 to disable it.
+  post-effect: "minecraft:creeper"
+  post-effect-ticks: 12
+  # Default slowness amplifier for the trip jinx (0 = Slowness I). A block's
+  # "amplifier:" in blocks.yml overrides this for that trap.
+  slowness-amplifier: 0
+
+# LEGACY (pre-attribute-jinx configs): this potion list is no longer read. The
+# old effects were replaced by the attribute twists in `jinx.types`; blocks.yml
+# "effect:" values still map legacy names (nausea -> trip, weakness -> shrink,
+# levitation -> giant, frost -> frost). The empty section is kept so existing
+# configs with the key load unchanged.
 potion:
-  # One entry is picked at random each time a potion block triggers.
-  # Per-block overrides can be set in blocks.yml with effect, duration-seconds
-  # and amplifier.
-  effects:
-    - type: "nausea"
-      duration-seconds: 8
-      amplifier: 1
-    - type: "blindness"
-      duration-seconds: 5
-      amplifier: 0
-    - type: "slowness"
-      duration-seconds: 6
-      amplifier: 1
+  effects: []
 
 swap:
   # Cooldown for one player being swapped, in seconds.
   cooldown-seconds: 30
   # Do not pick players within this many blocks of the victim.
   exclude-radius: 16
+  # Escalating portal swirl/hum length before the actual swap.
+  windup-ticks: 15
+
+inspect:
+  # Colour-coded markers are shown within this radius of the admin.
+  range-blocks: 48
+  # How often the overlay refreshes, in ticks.
+  refresh-ticks: 20
 
 cooldowns:
   # Cooldown between any prank trigger for the same player, in seconds.

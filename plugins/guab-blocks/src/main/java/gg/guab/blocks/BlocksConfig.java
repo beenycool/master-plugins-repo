@@ -3,12 +3,10 @@ package gg.guab.blocks;
 import org.bukkit.NamespacedKey;
 import org.bukkit.Registry;
 import org.bukkit.Sound;
-import org.bukkit.potion.PotionEffectType;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.logging.Logger;
 
 public record BlocksConfig(
@@ -16,30 +14,39 @@ public record BlocksConfig(
         double fakeChance,
         int fakeRestoreDelayTicks,
         Sound fakeBreakSound,
+        Sound fakeCrackSound,
+        int fakeCrackTicks,
+        int fakeMaxGroupBlocks,
         boolean restoreOnDisable,
-        List<PotionSpec> potionEffects,
+        List<JinxType> jinxTypes,
+        int jinxMinDurationSeconds,
+        int jinxMaxDurationSeconds,
+        int jinxSlownessAmplifier,
+        String jinxPostEffect,
+        int jinxPostEffectTicks,
         int swapCooldownSeconds,
         int swapExcludeRadius,
+        int swapWindupTicks,
+        int inspectRangeBlocks,
+        int inspectRefreshTicks,
         int perPlayerCooldownSeconds,
         int perBlockCooldownSeconds) {
 
     public static BlocksConfig load(GuabBlocksPlugin plugin) {
         var cfg = plugin.getConfig();
 
-        List<PotionSpec> effects = new ArrayList<>();
-        for (Map<?, ?> raw : cfg.getMapList("potion.effects")) {
-            String name = string(raw.get("type"), "");
-            PotionEffectType type = resolveEffect(name, plugin.getLogger());
-            if (type == null) {
-                continue;
-            }
-            int seconds = Math.max(1, integer(raw.get("duration-seconds"), 5));
-            int amplifier = Math.clamp(integer(raw.get("amplifier"), 0), 0, 255);
-            effects.add(new PotionSpec(type, seconds * 20, amplifier));
+        // The pre-jinx "potion.effects" list is deliberately not read any more:
+        // attribute twists replaced it. Old configs still load with the key
+        // present (see config.yml) and blocks.yml "effect:" values still map the
+        // legacy potion names through JinxType.fromLegacyEffect.
+        List<JinxType> jinxTypes = parseJinxTypes(cfg.getStringList("jinx.types"));
+        if (jinxTypes.isEmpty()) {
+            jinxTypes = List.of(JinxType.SHRINK, JinxType.GIANT, JinxType.FROST, JinxType.TRIP);
         }
-        if (effects.isEmpty()) {
-            plugin.getLogger().warning("potion.effects is empty; potion blocks will do nothing.");
-        }
+
+        int minJinx = Math.clamp(cfg.getInt("jinx.min-duration-seconds", 5), 1, 30);
+        int maxJinx = Math.clamp(cfg.getInt("jinx.max-duration-seconds", 8), minJinx, 30);
+        String postEffect = cfg.getString("jinx.post-effect", "minecraft:creeper");
 
         return new BlocksConfig(
                 cfg.getBoolean("enabled", true),
@@ -47,12 +54,39 @@ public record BlocksConfig(
                 Math.max(1, cfg.getInt("fake.restore-delay-ticks", 60)),
                 resolveSound(cfg.getString("fake.break-sound", "block.glass.break"),
                         Sound.BLOCK_GLASS_BREAK, plugin.getLogger()),
+                resolveSound(cfg.getString("fake.crack-sound", "block.stone.hit"),
+                        Sound.BLOCK_STONE_HIT, plugin.getLogger()),
+                Math.clamp(cfg.getInt("fake.crack-ticks", 6), 2, 20),
+                Math.clamp(cfg.getInt("fake.max-group-blocks", 25), 1, 64),
                 cfg.getBoolean("fake.restore-on-disable", true),
-                List.copyOf(effects),
+                List.copyOf(jinxTypes),
+                minJinx,
+                maxJinx,
+                Math.clamp(cfg.getInt("jinx.slowness-amplifier", 0), 0, 255),
+                postEffect == null || postEffect.isBlank() ? "minecraft:creeper" : postEffect.trim(),
+                Math.clamp(cfg.getInt("jinx.post-effect-ticks", 12), 0, 60),
                 Math.max(0, cfg.getInt("swap.cooldown-seconds", 30)),
                 Math.max(0, cfg.getInt("swap.exclude-radius", 16)),
+                Math.clamp(cfg.getInt("swap.windup-ticks", 15), 0, 60),
+                Math.clamp(cfg.getInt("inspect.range-blocks", 48), 8, 128),
+                Math.clamp(cfg.getInt("inspect.refresh-ticks", 20), 10, 200),
                 Math.max(0, cfg.getInt("cooldowns.per-player-seconds", 5)),
                 Math.max(0, cfg.getInt("cooldowns.per-block-seconds", 10)));
+    }
+
+    /** Parses {@code jinx.types}, ignoring unknown ids but keeping at least one known type. */
+    public static List<JinxType> parseJinxTypes(List<String> raw) {
+        List<JinxType> out = new ArrayList<>();
+        if (raw == null) {
+            return out;
+        }
+        for (String value : raw) {
+            JinxType type = JinxType.parse(value);
+            if (type != null && !out.contains(type)) {
+                out.add(type);
+            }
+        }
+        return out;
     }
 
     public long perPlayerCooldownMillis() {
@@ -65,32 +99,6 @@ public record BlocksConfig(
 
     public long swapCooldownMillis() {
         return swapCooldownSeconds * 1000L;
-    }
-
-    public static PotionEffectType resolveEffect(String name) {
-        return resolveEffect(name, null);
-    }
-
-    public static PotionEffectType resolveEffect(String name, Logger logger) {
-        if (name == null || name.isBlank()) {
-            return null;
-        }
-        String id = name.trim().toLowerCase(Locale.ROOT).replace('-', '_').replace(' ', '_');
-        if (!id.contains(":")) {
-            id = "minecraft:" + id;
-        }
-        try {
-            PotionEffectType type = Registry.EFFECT.get(NamespacedKey.fromString(id));
-            if (type == null && logger != null) {
-                logger.warning("Unknown potion effect '" + name + "'; using the configured effect list.");
-            }
-            return type;
-        } catch (IllegalArgumentException exception) {
-            if (logger != null) {
-                logger.warning("Invalid potion effect key '" + name + "'; using the configured effect list.");
-            }
-            return null;
-        }
     }
 
     public static Sound resolveSound(String name, Sound fallback) {
@@ -173,21 +181,6 @@ public record BlocksConfig(
             return Sound.valueOf(name.trim().toUpperCase(Locale.ROOT).replace('.', '_'));
         } catch (IllegalArgumentException | LinkageError exception) {
             return null;
-        }
-    }
-
-    private static String string(Object value, String fallback) {
-        return value == null ? fallback : String.valueOf(value);
-    }
-
-    private static int integer(Object value, int fallback) {
-        if (value instanceof Number number) {
-            return number.intValue();
-        }
-        try {
-            return Integer.parseInt(String.valueOf(value));
-        } catch (NumberFormatException exception) {
-            return fallback;
         }
     }
 }

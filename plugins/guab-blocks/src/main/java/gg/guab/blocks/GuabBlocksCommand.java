@@ -23,8 +23,8 @@ import java.util.Locale;
 public final class GuabBlocksCommand implements CommandExecutor, TabCompleter {
 
     private static final List<String> SUBCOMMANDS = List.of(
-            "add", "remove", "list", "reload", "info", "test", "set", "tp");
-    private static final List<String> TYPES = List.of("fake", "potion", "swap");
+            "add", "remove", "list", "reload", "info", "inspect", "test", "set", "tp");
+    private static final List<String> TYPES = List.of("fake", "jinx", "potion", "swap");
     private static final List<String> FIELDS = List.of(
             "chance", "delay", "cooldown", "effect", "duration", "amplifier", "sound");
     private static final int PAGE_SIZE = 8;
@@ -51,6 +51,7 @@ public final class GuabBlocksCommand implements CommandExecutor, TabCompleter {
             case "list" -> list(sender, args);
             case "reload" -> reload(sender);
             case "info" -> info(sender, args);
+            case "inspect" -> inspect(sender);
             case "test" -> test(sender, args);
             case "set" -> set(sender, args);
             case "tp" -> teleport(sender, args);
@@ -61,12 +62,12 @@ public final class GuabBlocksCommand implements CommandExecutor, TabCompleter {
 
     private void add(CommandSender sender, String[] args) {
         if (args.length < 2) {
-            Messages.error(sender, "Usage: /guabblocks add <fake|potion|swap>");
+            Messages.error(sender, "Usage: /guabblocks add <fake|jinx|swap> [radius]");
             return;
         }
         PrankType type = PrankType.parse(args[1]);
         if (type == null) {
-            Messages.error(sender, "Unknown block type '" + args[1] + "'. Use fake, potion or swap.");
+            Messages.error(sender, "Unknown block type '" + args[1] + "'. Use fake, jinx or swap.");
             return;
         }
         if (!(sender instanceof Player player)) {
@@ -78,14 +79,35 @@ public final class GuabBlocksCommand implements CommandExecutor, TabCompleter {
             Messages.error(sender, "Stand on a block or look at one within 8 blocks.");
             return;
         }
-        boolean existed = plugin.blocks().contains(block);
-        if (!plugin.blocks().add(block, type)) {
+
+        int radius = 1;
+        if (args.length > 2) {
+            if (type != PrankType.FAKE) {
+                Messages.error(sender, "Only fake blocks accept a radius.");
+                return;
+            }
+            Integer parsed = parseInteger(sender, args[2], 1, 8, "Radius");
+            if (parsed == null) {
+                return;
+            }
+            radius = parsed;
+        }
+
+        List<Block> candidates = new ArrayList<>();
+        for (TrapGrouping.Pos pos : TrapGrouping.expand(block.getWorld().getName(),
+                block.getX(), block.getY(), block.getZ(), radius)) {
+            candidates.add(block.getWorld().getBlockAt(pos.x(), pos.y(), pos.z()));
+        }
+        int tagged = plugin.blocks().addAll(candidates, type);
+        int skipped = candidates.size() - tagged;
+        if (tagged == 0) {
             Messages.error(sender, "Fake blocks must be simple solid blocks; containers, signs "
                     + "and other tile entities are not supported.");
             return;
         }
-        Messages.info(sender, (existed ? "Updated " : "Added ") + type.id() + " block at "
-                + block.getWorld().getName() + " " + block.getX() + ", " + block.getY() + ", " + block.getZ()
+        Messages.info(sender, "Tagged " + tagged + " " + type.id() + " block(s) at "
+                + block.getWorld().getName() + " " + block.getX() + ", " + block.getY() + ", "
+                + block.getZ() + (skipped > 0 ? " (" + skipped + " skipped)" : "")
                 + " (" + plugin.blocks().size() + " total).");
     }
 
@@ -221,7 +243,7 @@ public final class GuabBlocksCommand implements CommandExecutor, TabCompleter {
         boolean applied = plugin.pranks().triggerForced(target, block, entry);
         if (applied) {
             Messages.info(sender, "Forced " + entry.type().id() + " prank on " + target.getName()
-                    + " (chance and cooldowns bypassed).");
+                    + " (chance, cooldowns and activity suppression bypassed).");
         } else {
             Messages.error(sender, "The " + entry.type().id()
                     + " prank could not run (no valid effect or safe swap target).");
@@ -248,10 +270,19 @@ public final class GuabBlocksCommand implements CommandExecutor, TabCompleter {
         if (updated == null) {
             return;
         }
+        boolean amplifierCleared = current.amplifier() != null && updated.amplifier() == null;
         plugin.blocks().put(updated);
+        String note;
+        if (field.equals("amplifier") && updated.amplifier() != null) {
+            note = " (applies to the trip jinx)";
+        } else if (amplifierCleared) {
+            note = " (amplifier cleared; it only applies to trip)";
+        } else {
+            note = "";
+        }
         Messages.info(sender, "Set " + field + " to '" + args[2] + "' at "
                 + block.getWorld().getName() + " " + block.getX() + ", "
-                + block.getY() + ", " + block.getZ() + ".");
+                + block.getY() + ", " + block.getZ() + "." + note);
     }
 
     private PrankBlock update(PrankBlock current, String field, String raw, CommandSender sender) {
@@ -307,11 +338,18 @@ public final class GuabBlocksCommand implements CommandExecutor, TabCompleter {
             case "effect" -> {
                 if (clear) {
                     effect = null;
-                } else if (BlocksConfig.resolveEffect(raw, plugin.getLogger()) == null) {
-                    Messages.error(sender, "Unknown potion effect '" + raw + "'.");
-                    return null;
                 } else {
+                    JinxType jinx = JinxType.resolve(raw);
+                    if (jinx == null) {
+                        Messages.error(sender, "Unknown jinx type '" + raw
+                                + "'. Use shrink, giant, frost or trip.");
+                        return null;
+                    }
                     effect = raw.trim();
+                    if (!jinx.slowness()) {
+                        // The amplifier only means anything to the trip jinx.
+                        amplifier = null;
+                    }
                 }
             }
             case "duration" -> {
@@ -331,6 +369,12 @@ public final class GuabBlocksCommand implements CommandExecutor, TabCompleter {
                 } else {
                     Integer value = parseInteger(sender, raw, 0, 255, "Amplifier");
                     if (value == null) {
+                        return null;
+                    }
+                    JinxType jinx = JinxType.resolve(effect);
+                    if (jinx != null && !jinx.slowness()) {
+                        Messages.error(sender, "Amplifier only affects the trip jinx; this block is set to '"
+                                + jinx.id() + "'. Set its effect to trip (or random) first.");
                         return null;
                     }
                     amplifier = value;
@@ -427,12 +471,23 @@ public final class GuabBlocksCommand implements CommandExecutor, TabCompleter {
                 + block.getX() + ", " + block.getY() + ", " + block.getZ() + ".");
     }
 
+    private void inspect(CommandSender sender) {
+        if (!(sender instanceof Player player)) {
+            Messages.error(sender, "Only players can use the inspector.");
+            return;
+        }
+        boolean on = plugin.inspect().toggle(player);
+        Messages.info(player, on
+                ? "Inspector on: orange fake, purple jinx, cyan swap. Right-click a block to edit."
+                : "Inspector off.");
+    }
+
     private void reload(CommandSender sender) {
         plugin.pranks().restoreAll();
         boolean loaded = plugin.reload();
         if (loaded) {
             Messages.info(sender, "Reloaded config.yml and blocks.yml (" + plugin.blocks().size()
-                    + " blocks, " + plugin.config().potionEffects().size() + " potion effects).");
+                    + " blocks, " + plugin.config().jinxTypes().size() + " jinx types).");
         } else {
             Messages.error(sender, "config.yml reloaded, but blocks.yml was missing or malformed; "
                     + plugin.blocks().size() + " in-memory tag(s) were kept.");
@@ -517,10 +572,11 @@ public final class GuabBlocksCommand implements CommandExecutor, TabCompleter {
     }
 
     private void usage(CommandSender sender) {
-        Messages.info(sender, "/guabblocks add <fake|potion|swap> - tag the block under your feet "
-                + "(or the block you are looking at up to 8 blocks away)");
+        Messages.info(sender, "/guabblocks add <fake|jinx|swap> [radius] - tag the block under your feet "
+                + "(fake radius 1 = one block, 2 = 3x3, default 1)");
         Messages.info(sender, "/guabblocks remove [world] <x> <y> <z> - untag or restore an open fake block");
         Messages.info(sender, "/guabblocks info [world] <x> <y> <z> - show tag and pending restore details");
+        Messages.info(sender, "/guabblocks inspect - colour-coded markers, right-click to edit");
         Messages.info(sender, "/guabblocks test [player] - force the targeted prank, ignoring chance/cooldowns");
         Messages.info(sender, "/guabblocks set <chance|delay|cooldown|effect|duration|amplifier|sound> <value>");
         Messages.info(sender, "/guabblocks list [page] - list tagged blocks with clickable coordinates");
@@ -555,12 +611,15 @@ public final class GuabBlocksCommand implements CommandExecutor, TabCompleter {
                 case "chance" -> List.of("0.5", "0.25", "0.75", "none");
                 case "delay" -> List.of("40", "60", "100", "none");
                 case "cooldown" -> List.of("0", "10", "30", "none");
-                case "effect" -> List.of("nausea", "blindness", "slowness", "none");
-                case "duration" -> List.of("5", "8", "10", "none");
+                case "effect" -> List.of("shrink", "giant", "frost", "trip", "none");
+                case "duration" -> List.of("5", "6", "8", "none");
                 case "amplifier" -> List.of("0", "1", "2", "none");
                 case "sound" -> List.of("block.note_block.hat", "block.glass.break", "none");
                 default -> List.of();
             }, args[2]);
+        }
+        if (args.length == 3 && sub.equals("add")) {
+            return filter(List.of("1", "2", "3"), args[2]);
         }
         if (args.length == 3 && (sub.equals("remove") || sub.equals("info") || sub.equals("tp"))) {
             return filter(worldNames(), args[2]);

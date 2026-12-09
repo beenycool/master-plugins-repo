@@ -18,18 +18,27 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.Consumer;
 import java.util.logging.Logger;
 
 public final class BlockStore {
 
-    private final GuabBlocksPlugin plugin;
     private final File file;
+    private final Logger logger;
+    /** Test seam: when set, saves hand the YAML here instead of rewriting blocks.yml. */
+    private final Consumer<YamlConfiguration> writer;
     private final Map<String, PrankBlock> blocks = new LinkedHashMap<>();
     private final Object writeLock = new Object();
 
     public BlockStore(GuabBlocksPlugin plugin) {
-        this.plugin = plugin;
-        this.file = new File(plugin.getDataFolder(), "blocks.yml");
+        this(new File(plugin.getDataFolder(), "blocks.yml"), plugin.getLogger(), null);
+    }
+
+    /** Package-private so unit tests can use a temp file and a counting save seam. */
+    BlockStore(File file, Logger logger, Consumer<YamlConfiguration> writer) {
+        this.file = file;
+        this.logger = logger;
+        this.writer = writer;
         Map<String, PrankBlock> loaded = parseFile();
         if (loaded != null) {
             blocks.putAll(loaded);
@@ -67,6 +76,38 @@ public final class BlockStore {
      * tile entities would lose their contents.
      */
     public boolean add(Block block, PrankType type) {
+        if (!tag(block, type)) {
+            return false;
+        }
+        save();
+        return true;
+    }
+
+    /**
+     * Batch variant used by {@code /guabblocks add}, where one command can tag
+     * hundreds of blocks. The same eligibility rules apply, but blocks.yml is
+     * written once at the end instead of once per block.
+     *
+     * @return the number of blocks that were tagged
+     */
+    public int addAll(Collection<Block> candidates, PrankType type) {
+        if (candidates == null || candidates.isEmpty()) {
+            return 0;
+        }
+        int tagged = 0;
+        for (Block block : candidates) {
+            if (tag(block, type)) {
+                tagged++;
+            }
+        }
+        if (tagged > 0) {
+            save();
+        }
+        return tagged;
+    }
+
+    /** Adds or retypes one block in memory without touching the disk. */
+    private boolean tag(Block block, PrankType type) {
         if (type == PrankType.FAKE && !isSimpleSolid(block)) {
             return false;
         }
@@ -77,7 +118,6 @@ public final class BlockStore {
                 : new PrankBlock(block.getWorld().getName(), block.getX(), block.getY(), block.getZ(),
                         type, null, null, null, null, null, null, null);
         blocks.put(key, entry);
-        save();
         return true;
     }
 
@@ -117,7 +157,7 @@ public final class BlockStore {
     public boolean reload() {
         Map<String, PrankBlock> loaded = parseFile();
         if (loaded == null) {
-            plugin.getLogger().warning("blocks.yml is missing or malformed; keeping "
+            warn("blocks.yml is missing or malformed; keeping "
                     + blocks.size() + " tagged block(s) in memory instead of wiping them.");
             return false;
         }
@@ -134,7 +174,7 @@ public final class BlockStore {
         try {
             yaml = YamlConfiguration.loadConfiguration(file);
         } catch (RuntimeException exception) {
-            plugin.getLogger().warning("Could not read blocks.yml: " + exception.getMessage());
+            warn("Could not read blocks.yml: " + exception.getMessage());
             return null;
         }
         ConfigurationSection root = yaml.getConfigurationSection("blocks");
@@ -147,7 +187,7 @@ public final class BlockStore {
                     return new LinkedHashMap<>();
                 }
                 if (file.length() > 0) {
-                    plugin.getLogger().warning("blocks.yml has no 'blocks' section; keeping tags in memory.");
+                    warn("blocks.yml has no 'blocks' section; keeping tags in memory.");
                     return null;
                 }
                 return new LinkedHashMap<>();
@@ -156,12 +196,12 @@ public final class BlockStore {
                 // `blocks: {}` can deserialize as an empty section/map.
                 return new LinkedHashMap<>();
             }
-            plugin.getLogger().warning("blocks.yml has a malformed 'blocks' value; keeping tags in memory.");
+            warn("blocks.yml has a malformed 'blocks' value; keeping tags in memory.");
             return null;
         }
         Map<String, PrankBlock> loaded = new LinkedHashMap<>();
         for (String key : root.getKeys(false)) {
-            PrankBlock parsed = parseEntry(key, root.getConfigurationSection(key), plugin.getLogger());
+            PrankBlock parsed = parseEntry(key, root.getConfigurationSection(key), logger);
             if (parsed != null) {
                 loaded.put(parsed.key(), parsed);
             }
@@ -240,11 +280,15 @@ public final class BlockStore {
         }
     }
 
+    private void warn(String message) {
+        warn(logger, message);
+    }
+
     public void save() {
         YamlConfiguration yaml = new YamlConfiguration();
         for (PrankBlock block : blocks.values()) {
             String path = "blocks." + block.key();
-            yaml.set(path + ".type", block.type().id());
+            yaml.set(path + ".type", block.type().storageId());
             if (block.chance() != null) {
                 yaml.set(path + ".chance", block.chance());
             }
@@ -268,6 +312,10 @@ public final class BlockStore {
             }
         }
         synchronized (writeLock) {
+            if (writer != null) {
+                writer.accept(yaml);
+                return;
+            }
             try {
                 Path target = file.toPath();
                 if (target.getParent() != null) {
@@ -282,7 +330,7 @@ public final class BlockStore {
                     Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
                 }
             } catch (IOException exception) {
-                plugin.getLogger().warning("Could not save blocks.yml: " + exception.getMessage());
+                warn("Could not save blocks.yml: " + exception.getMessage());
             }
         }
     }
