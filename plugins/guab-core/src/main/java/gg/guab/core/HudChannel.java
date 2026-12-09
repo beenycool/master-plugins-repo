@@ -9,13 +9,17 @@ import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitTask;
 
+import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Shared action-bar channel with priorities and durations. Higher priorities beat
- * lower ones, and nothing is cleared after a message has already been replaced.
+ * lower ones, but lower messages are kept queued: when a short high-priority flash
+ * ("+50 pts") expires, the bar falls back to the next live slot (a darts checkout
+ * hint, the drunk meter) instead of going blank. The bar is only cleared once every
+ * slot has expired.
  *
  * <p>Other plugins can fetch this through Bukkit's services manager:
  * {@code getServer().getServicesManager().load(HudChannel.class)}.</p>
@@ -36,10 +40,11 @@ public final class HudChannel implements Listener {
     public static final int PRIORITY_CRITICAL = 50;
 
     private static final int DEFAULT_DURATION_TICKS = 40;
+    private static final long MILLIS_PER_TICK = 50L;
 
     private final JavaPlugin plugin;
     private final PlayerPreferencesStore preferences;
-    private final Map<UUID, Active> active = new ConcurrentHashMap<>();
+    private final Map<UUID, Session> sessions = new ConcurrentHashMap<>();
 
     public HudChannel(JavaPlugin plugin, PlayerPreferencesStore preferences) {
         this.plugin = plugin;
@@ -47,7 +52,8 @@ public final class HudChannel implements Listener {
     }
 
     /**
-     * Shows an action-bar message when it outranks the one currently on screen.
+     * Queues an action-bar message. It is shown immediately when it outranks the
+     * current slot; otherwise it waits until the higher slot expires.
      *
      * @param priority     higher wins, see the {@code PRIORITY_*} constants
      * @param durationTicks how long the message owns the bar
@@ -66,16 +72,23 @@ public final class HudChannel implements Listener {
         }
         int duration = Math.max(1, durationTicks <= 0 ? DEFAULT_DURATION_TICKS : durationTicks);
         UUID id = player.getUniqueId();
-        Active previous = active.get(id);
-        if (previous != null && previous.priority > priority) {
-            return;
+        Session session = sessions.computeIfAbsent(id, key -> new Session());
+
+        // One slot per priority: cancel the previous slot's expiry before replacing it.
+        BukkitTask previousTask = session.tasks.remove(priority);
+        if (previousTask != null) {
+            previousTask.cancel();
         }
-        Active current = new Active(priority);
-        active.put(id, current);
-        player.sendActionBar(message);
-        BukkitTask task = plugin.getServer().getScheduler().runTaskLater(plugin,
-                () -> clearIfCurrent(player, current), duration);
-        current.task = task;
+
+        long now = System.currentTimeMillis();
+        HudPriorityStack.Entry<Component> entry =
+                session.stack.put(priority, message, now + duration * MILLIS_PER_TICK);
+        if (session.stack.isTop(entry, now)) {
+            session.displayed = entry;
+            player.sendActionBar(message);
+        }
+        session.tasks.put(priority, plugin.getServer().getScheduler().runTaskLater(plugin,
+                () -> expire(player, session, entry), duration));
     }
 
     /** Convenience overload used by points feedback and other short messages. */
@@ -83,42 +96,49 @@ public final class HudChannel implements Listener {
         send(player, message, priority, DEFAULT_DURATION_TICKS);
     }
 
-    /** Removes all tracking and cancels pending clear tasks. */
+    /** Removes all tracking and cancels pending expiry tasks. */
     public void stop() {
-        for (Active entry : active.values()) {
-            if (entry.task != null) {
-                entry.task.cancel();
-            }
+        for (Session session : sessions.values()) {
+            session.cancelTasks();
         }
-        active.clear();
+        sessions.clear();
     }
 
-    private void clearIfCurrent(Player player, Active expected) {
-        Active current = active.get(player.getUniqueId());
-        if (current != expected) {
+    private void expire(Player player, Session session,
+                        HudPriorityStack.Entry<Component> entry) {
+        session.tasks.remove(entry.priority());
+        session.stack.remove(entry);
+        if (session.displayed != entry) {
             return;
         }
-        active.remove(player.getUniqueId());
-        // Do not send an empty component on expiry: the client fades the old
-        // message out by itself, and blanking the bar here made the ambient
-        // provider's next repaint flicker. Bookkeeping is still cleared, so a
-        // newer message can take over immediately.
+        HudPriorityStack.Entry<Component> next =
+                session.stack.top(System.currentTimeMillis());
+        session.displayed = next;
+        if (!player.isOnline()) {
+            return;
+        }
+        player.sendActionBar(next == null ? Component.empty() : next.payload());
     }
 
     @EventHandler
     public void onQuit(PlayerQuitEvent event) {
-        Active entry = active.remove(event.getPlayer().getUniqueId());
-        if (entry != null && entry.task != null) {
-            entry.task.cancel();
+        Session session = sessions.remove(event.getPlayer().getUniqueId());
+        if (session != null) {
+            session.cancelTasks();
         }
     }
 
-    private static final class Active {
-        private final int priority;
-        private BukkitTask task;
+    private static final class Session {
 
-        private Active(int priority) {
-            this.priority = priority;
+        private final HudPriorityStack<Component> stack = new HudPriorityStack<>();
+        private final Map<Integer, BukkitTask> tasks = new HashMap<>();
+        private HudPriorityStack.Entry<Component> displayed;
+
+        private void cancelTasks() {
+            for (BukkitTask task : tasks.values()) {
+                task.cancel();
+            }
+            tasks.clear();
         }
     }
 }

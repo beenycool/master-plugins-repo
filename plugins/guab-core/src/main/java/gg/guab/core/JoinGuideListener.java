@@ -16,24 +16,16 @@ import java.util.Locale;
 import java.util.UUID;
 
 /**
- * Join welcome guide. Registered independently of the HUD so admins can turn the
- * sidebar off and still keep the "where do I go" message.
+ * One-line welcome for first-time players. Returning players get no join chat at
+ * all, so a relog stays quiet. Registered independently of the HUD so admins can
+ * turn the sidebar off and still keep the "where do I go" hint.
  */
 final class JoinGuideListener implements Listener {
 
     private static final LegacyComponentSerializer LEGACY = LegacyComponentSerializer.legacyAmpersand();
 
-    private static final List<String> DEFAULT_FIRST_JOIN = List.of(
-            "&6&lWelcome to Guab, &f%player%&6!",
-            "&7You start with &6%points% &7points.",
-            "&eMenu &8» &f/guab",
-            "&ePub &8» &f/beer &7· &ePit &8» &f/battlepit join",
-            "&eCasino &8» &f/casino &7· &eDarts &8» &f/darts");
-
-    private static final List<String> DEFAULT_RETURNING = List.of(
-            "&6&lWelcome back, &f%player%&6!",
-            "&7Balance &8» &6%points% &7points",
-            "&eMenu &8» &f/guab");
+    private static final String DEFAULT_FIRST_JOIN =
+            "&6&lWelcome to Guab, &f%player%&6! &7You start with &6%points% &7points.";
 
     private final GuabCorePlugin plugin;
 
@@ -51,33 +43,41 @@ final class JoinGuideListener implements Listener {
                 || !plugin.getConfig().getBoolean("hud.join-message.enabled", true)) {
             return;
         }
-        boolean firstJoin = !player.hasPlayedBefore();
-        String path = firstJoin
-                ? "hud.join-message.first-join.lines"
-                : "hud.join-message.returning.lines";
-        List<String> template = plugin.getConfig().getStringList(path);
-        if (template.isEmpty() && !firstJoin) {
-            template = plugin.getConfig().getStringList("hud.join-message.lines");
+        // Same first-join detection as before, evaluated one tick after the join.
+        if (player.hasPlayedBefore()) {
+            return;
         }
-        if (template.isEmpty()) {
-            template = firstJoin ? DEFAULT_FIRST_JOIN : DEFAULT_RETURNING;
+        String template = firstJoinLine();
+        Component message = LEGACY.deserialize(replace(template, player));
+        if (template.contains("%points%")) {
+            message = GuabGlyphs.withIcon(
+                    plugin.getConfig().getBoolean("hud.font-icons", true),
+                    player, GuabGlyphs.COIN, NamedTextColor.GOLD, message);
         }
-        player.sendMessage(Component.empty());
-        for (String line : template) {
-            Component message = LEGACY.deserialize(replace(line, player));
-            if (line.contains("%points%")) {
-                message = GuabGlyphs.withIcon(
-                        plugin.getConfig().getBoolean("hud.font-icons", true),
-                        player, GuabGlyphs.COIN, NamedTextColor.GOLD, message);
+        if (!template.contains("/guab")) {
+            message = message.append(Component.text("  "))
+                    .append(Component.text("[/guab]", NamedTextColor.GOLD)
+                            .clickEvent(ClickEvent.runCommand("/guab"))
+                            .hoverEvent(HoverEvent.showText(
+                                    Component.text("Open the Guab menu", NamedTextColor.GRAY))));
+        }
+        player.sendMessage(message);
+    }
+
+    /** Prefer the single configured line, then the old multi-line config's first line. */
+    private String firstJoinLine() {
+        String line = plugin.getConfig().getString("hud.join-message.first-join.line", "");
+        if (line != null && !line.isBlank()) {
+            return line;
+        }
+        List<String> lines = plugin.getConfig()
+                .getStringList("hud.join-message.first-join.lines");
+        for (String candidate : lines) {
+            if (candidate != null && !candidate.isBlank()) {
+                return candidate;
             }
-            player.sendMessage(message);
         }
-        player.sendMessage(Component.empty()
-                .append(button("[Open menu]", "/guab", NamedTextColor.GREEN,
-                        "Open the Guab menu"))
-                .append(Component.text("  "))
-                .append(button("[Settings]", "/settings", NamedTextColor.AQUA,
-                        "Choose HUD, sound and title preferences")));
+        return DEFAULT_FIRST_JOIN;
     }
 
     private String replace(String raw, Player player) {
@@ -87,11 +87,5 @@ final class JoinGuideListener implements Listener {
                 .replace("%points%", String.format(Locale.ROOT, "%,d",
                         plugin.points().get(id)))
                 .replace("%online%", String.valueOf(Bukkit.getOnlinePlayers().size()));
-    }
-
-    private Component button(String label, String command, NamedTextColor colour, String hover) {
-        return Component.text(label, colour)
-                .clickEvent(ClickEvent.runCommand(command))
-                .hoverEvent(HoverEvent.showText(Component.text(hover, NamedTextColor.GRAY)));
     }
 }

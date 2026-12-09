@@ -194,6 +194,51 @@ class PointsStoreTest {
     }
 
     @Test
+    void reasonOverloadsKeepThe64BitLedger(@TempDir Path temp) {
+        Path file = temp.resolve("points.yml");
+        PointsStore store = new PointsStore(file);
+        UUID player = UUID.randomUUID();
+
+        store.set(player, 4_000_000_000L);
+        assertEquals(4_294_967_297L, store.add(player, 294_967_297L, "Battle Pit (kill)"));
+        assertTrue(store.take(player, 3_000_000_000L, "Casino bet"));
+        assertEquals(1_294_967_297L, store.get(player));
+
+        store.save();
+        PointsStore reloaded = new PointsStore(file);
+        reloaded.load();
+        assertEquals(1_294_967_297L, reloaded.get(player));
+    }
+
+    @Test
+    void reasonOverloadsStillClampAndDoNotWrap() {
+        PointsStore store = store();
+        UUID player = UUID.randomUUID();
+
+        store.set(player, Long.MAX_VALUE);
+        assertEquals(Long.MAX_VALUE, store.add(player, 1, "overflow"));
+        assertEquals(0L, store.add(player, -Long.MAX_VALUE, "clamped"));
+        assertFalse(store.take(player, Long.MAX_VALUE, "too much"));
+        assertEquals(0L, store.get(player));
+    }
+
+    @Test
+    void transferWithReasonMovesWholeAmountOrNothing(@TempDir Path temp) {
+        PointsStore store = new PointsStore(temp.resolve("points.yml"));
+        UUID alice = UUID.randomUUID();
+        UUID bob = UUID.randomUUID();
+        store.set(alice, 100);
+
+        assertTrue(store.transfer(alice, bob, 40, "Paid Bob"));
+        assertEquals(60L, store.get(alice));
+        assertEquals(40L, store.get(bob));
+
+        assertFalse(store.transfer(alice, bob, 61, "Paid Bob"));
+        assertEquals(60L, store.get(alice));
+        assertEquals(40L, store.get(bob));
+    }
+
+    @Test
     void unreadableLedgerIsPreservedAndNotOverwritten(@TempDir Path temp) throws Exception {
         Path file = temp.resolve("points.yml");
         String corrupt = "players: [this is not valid";

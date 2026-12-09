@@ -11,6 +11,8 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.server.ServiceRegisterEvent;
+import org.bukkit.event.server.ServiceUnregisterEvent;
 import org.bukkit.scheduler.BukkitTask;
 import org.bukkit.scoreboard.Criteria;
 import org.bukkit.scoreboard.DisplaySlot;
@@ -32,7 +34,9 @@ import java.util.UUID;
  * even when they come from a third-party plugin through the Vault bridge.
  *
  * <p>Visibility is driven by {@link PlayerPreferencesStore}; the manager keeps no
- * separate in-memory hidden set, so toggles survive relogs.</p>
+ * separate in-memory hidden set, so toggles survive relogs. A live
+ * {@link ActivityService} lease can additionally hide the sidebar or nametag
+ * points line and can override the {@code %area%} label.</p>
  */
 public final class HudManager implements Listener {
 
@@ -42,19 +46,30 @@ public final class HudManager implements Listener {
     private final PointsService points;
     private final StatsService stats;
     private final PlayerPreferencesStore preferences;
+    /** Optional: HUD visibility and the %area% label follow the player's live lease. */
+    private final ActivityService activity;
     private final Map<UUID, Panel> panels = new HashMap<>();
+    /** Cached, priority-sorted providers; refreshed on service register/unregister. */
+    private volatile List<HudContextService> providerCache = List.of();
     private BukkitTask task;
 
     public HudManager(GuabCorePlugin plugin, PointsService points, StatsService stats,
                       PlayerPreferencesStore preferences) {
+        this(plugin, points, stats, preferences, null);
+    }
+
+    public HudManager(GuabCorePlugin plugin, PointsService points, StatsService stats,
+                      PlayerPreferencesStore preferences, ActivityService activity) {
         this.plugin = plugin;
         this.points = points;
         this.stats = stats;
         this.preferences = preferences;
+        this.activity = activity;
     }
 
     public void start() {
         plugin.getServer().getPluginManager().registerEvents(this, plugin);
+        refreshProviders();
         for (Player player : Bukkit.getOnlinePlayers()) {
             attach(player);
         }
@@ -259,7 +274,7 @@ public final class HudManager implements Listener {
         return GuabGlyphs.withIcon(fontIcons(), player, glyph, colour, body);
     }
 
-    private HudTokens tokens(Player player) {
+    private HudTokens tokens(Player player, ActivityService.ActivityFlags flags) {
         HudTokens tokens = new HudTokens()
                 .put("%player%", player.getName())
                 .put("%points%", formatNumber(points.get(player.getUniqueId())))
@@ -267,7 +282,7 @@ public final class HudManager implements Listener {
                 .put("%voiddeaths%",
                         String.valueOf(stats.get(player.getUniqueId(), StatsService.VOID_DEATHS)))
                 .put("%online%", String.valueOf(Bukkit.getOnlinePlayers().size()))
-                .put("%area%", areaName(player));
+                .put("%area%", areaName(player, flags));
         List<Map.Entry<UUID, Long>> ranking = points.top(3);
         for (int i = 0; i < 3; i++) {
             tokens.put("%top" + (i + 1) + "%", topLine(ranking, i));
@@ -279,28 +294,66 @@ public final class HudManager implements Listener {
         return String.format(Locale.ROOT, "%,d", value);
     }
 
-    private String areaName(Player player) {
+    /** The player's live flags, or {@link ActivityService.ActivityFlags#NONE} without a service. */
+    private ActivityService.ActivityFlags activityFlags(Player player) {
+        if (activity == null || player == null) {
+            return ActivityService.ActivityFlags.NONE;
+        }
+        try {
+            return activity.flags(player.getUniqueId());
+        } catch (RuntimeException exception) {
+            return ActivityService.ActivityFlags.NONE;
+        }
+    }
+
+    private String areaName(Player player, ActivityService.ActivityFlags flags) {
+        String providerArea = null;
         for (HudContextService provider : contextProviders()) {
             try {
                 String area = provider.area(player);
                 if (area != null && !area.isBlank()) {
-                    return area;
+                    providerArea = area;
+                    break;
                 }
             } catch (RuntimeException exception) {
                 plugin.getLogger().warning("HUD area provider "
                         + provider.getClass().getName() + " failed: " + exception.getMessage());
             }
         }
-        String world = player.getWorld().getName();
-        return switch (world) {
-            case "guab_casino" -> "Casino";
-            case "guab_darts" -> "Darts";
-            case "guab_cinema" -> "Cinema";
-            default -> plugin.getConfig().getString("hud.area.default", "Guab");
-        };
+        // Venue labels are config-driven so a renamed world can be mapped without a code change.
+        String configured = plugin.getConfig().getString("hud.areas." + player.getWorld().getName());
+        return HudRules.areaName(flags == null ? null : flags.areaLabel(), providerArea,
+                configured, plugin.getConfig().getString("hud.area.default", "Guab"));
     }
 
     private List<HudContextService> contextProviders() {
+        return providerCache;
+    }
+
+    /** Rebuilds the provider list when a plugin registers or unregisters one. */
+    @EventHandler
+    public void onServiceRegister(ServiceRegisterEvent event) {
+        if (isContextService(event.getProvider().getService())) {
+            refreshProviders();
+        }
+    }
+
+    @EventHandler
+    public void onServiceUnregister(ServiceUnregisterEvent event) {
+        if (isContextService(event.getProvider().getService())) {
+            refreshProviders();
+        }
+    }
+
+    private static boolean isContextService(Class<?> service) {
+        return service != null && HudContextService.class.isAssignableFrom(service);
+    }
+
+    private void refreshProviders() {
+        providerCache = resolveProviders();
+    }
+
+    private List<HudContextService> resolveProviders() {
         var registrations = plugin.getServer().getServicesManager()
                 .getRegistrations(HudContextService.class);
         List<HudContextService> providers = new ArrayList<>(registrations.size());
@@ -326,7 +379,7 @@ public final class HudManager implements Listener {
                 .comparingInt((HudContextService provider) ->
                         priorities.getOrDefault(provider, 0))
                 .reversed());
-        return providers;
+        return List.copyOf(providers);
     }
 
     private List<String> safeLines(HudContextService provider, Player player) {
@@ -410,22 +463,22 @@ public final class HudManager implements Listener {
                 return;
             }
             applyTitles();
-            boolean spectatingOrCinema = player.getGameMode() == GameMode.SPECTATOR
-                    || player.getWorld().getName().equals("guab_cinema");
+            ActivityService.ActivityFlags flags = activityFlags(player);
+            boolean spectator = player.getGameMode() == GameMode.SPECTATOR;
             boolean showNametag = belowName != null
-                    && preferences.nametag(player.getUniqueId())
-                    && !spectatingOrCinema;
+                    && HudRules.showNametag(preferences.nametag(player.getUniqueId()),
+                            spectator, flags);
             if (belowName != null) {
                 belowName.setDisplaySlot(showNametag ? DisplaySlot.BELOW_NAME : null);
             }
 
             boolean showSidebar = plugin.getConfig().getBoolean("hud.scoreboard.enabled", true)
-                    && preferences.sidebar(player.getUniqueId())
-                    && !spectatingOrCinema;
+                    && HudRules.showSidebar(preferences.sidebar(player.getUniqueId()),
+                            spectator, flags);
             boolean showTab = plugin.getConfig().getBoolean("hud.tab.enabled", true)
                     && preferences.tab(player.getUniqueId());
             if (showSidebar || showTab) {
-                HudTokens tokens = tokens(player);
+                HudTokens tokens = tokens(player, flags);
                 if (showSidebar) {
                     refreshSidebar(tokens);
                 } else {

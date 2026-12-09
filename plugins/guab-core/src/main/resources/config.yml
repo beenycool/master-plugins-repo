@@ -29,6 +29,21 @@ hud:
   area:
     default: "Guab"
 
+  # Venue labels for %area% and the arrival title. Add a world here when a
+  # venue folder is renamed; unlisted worlds use the default label above.
+  areas:
+    guab_casino: "Casino"
+    guab_darts: "Darts"
+    guab_cinema: "Cinema"
+
+  # Worlds that get the first-visit arrival title and sound. The title is the
+  # live activity label, then hud.areas.<world>, then the world key.
+  arrival:
+    worlds:
+      - guab_casino
+      - guab_darts
+      - guab_cinema
+
   scoreboard:
     enabled: true
     title: "&6&lGUAB"
@@ -46,24 +61,14 @@ hud:
     header: "&6&lGUAB &8» &f%area%\n&7Casino night"
     footer: "&7Points &8» &6%points% &8| &7Online &f%online%"
 
-  # Welcome guide shown only to the player who just joined. Supports %player%,
-  # %points% and %online%. First-time joiners get the longer guide. Returning
-  # players also get a clickable [Open menu] button. This guide is registered
-  # even when hud.enabled is false; only this enabled flag controls it.
+  # One compact welcome line, shown only to first-time joiners. Returning
+  # players get no join chat at all. Supports %player%, %points% and %online%;
+  # a clickable /guab menu hint is appended unless the line already contains
+  # "/guab". Older configs with first-join.lines use the first non-empty line.
   join-message:
     enabled: true
     first-join:
-      lines:
-        - "&6&lWelcome to Guab, &f%player%&6!"
-        - "&7You start with &6%points% &7points."
-        - "&eMenu &8» &f/guab"
-        - "&ePub &8» &f/beer &7· &ePit &8» &f/battlepit join"
-        - "&eCasino &8» &f/casino &7· &eDarts &8» &f/darts"
-    returning:
-      lines:
-        - "&6&lWelcome back, &f%player%&6!"
-        - "&7Balance &8» &6%points% &7points"
-        - "&eMenu &8» &f/guab"
+      line: "&6&lWelcome to Guab, &f%player%&6! &7You start with &6%points% &7points."
 
   # Balance floating under each player's nametag, right above their head.
   # Uses the vanilla below_name scoreboard slot, so it follows players and works

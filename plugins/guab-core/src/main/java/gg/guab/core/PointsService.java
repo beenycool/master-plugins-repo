@@ -20,8 +20,25 @@ public interface PointsService {
     /** Add points and return the new balance. Negative values clamp at zero. */
     long add(UUID player, long amount);
 
+    /**
+     * Add points and return the new balance, tagging the change with a reason for
+     * history and feedback. Implementations that do not track reasons can use the
+     * default, which delegates to {@link #add(UUID, long)}.
+     */
+    default long add(UUID player, long amount, String reason) {
+        return add(player, amount);
+    }
+
     /** Take points if the balance covers it. Returns false and changes nothing otherwise. */
     boolean take(UUID player, long amount);
+
+    /**
+     * Take points with a reason. Returns false when the balance cannot cover the
+     * amount; implementations without reason support delegate to {@link #take(UUID, long)}.
+     */
+    default boolean take(UUID player, long amount, String reason) {
+        return take(player, amount);
+    }
 
     /** Highest balances first, skipping empty accounts. */
     List<Map.Entry<UUID, Long>> top(int limit);
@@ -32,13 +49,22 @@ public interface PointsService {
      * overrides this with an atomic compare-and-move.
      */
     default boolean transfer(UUID from, UUID to, long amount) {
+        return transfer(from, to, amount, null);
+    }
+
+    /**
+     * Transfers points with a reason. The default implementation is not atomic;
+     * ledger implementations override it with a compare-and-move that also records
+     * the reason on both sides.
+     */
+    default boolean transfer(UUID from, UUID to, long amount, String reason) {
         if (from == null || to == null || from.equals(to) || amount <= 0) {
             return false;
         }
-        if (!take(from, amount)) {
+        if (!take(from, amount, reason)) {
             return false;
         }
-        add(to, amount);
+        add(to, amount, reason);
         return true;
     }
 

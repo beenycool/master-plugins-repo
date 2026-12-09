@@ -16,15 +16,26 @@ public final class GuabPointsChangeEvent extends Event {
     private final UUID player;
     private final long before;
     private final long after;
+    private final String reason;
 
     public GuabPointsChangeEvent(UUID player, long before, long after) {
+        this(player, before, after, null);
+    }
+
+    public GuabPointsChangeEvent(UUID player, long before, long after, String reason) {
         this.player = player;
         this.before = before;
         this.after = after;
+        this.reason = reason == null || reason.isBlank() ? null : reason.trim();
     }
 
     public UUID player() {
         return player;
+    }
+
+    /** Why the balance moved, or null for untagged changes. */
+    public String reason() {
+        return reason;
     }
 
     public long before() {

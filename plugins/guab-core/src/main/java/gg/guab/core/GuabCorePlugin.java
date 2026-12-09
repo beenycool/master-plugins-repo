@@ -10,6 +10,8 @@ public final class GuabCorePlugin extends JavaPlugin {
     private PointsStore points;
     private StatsStore stats;
     private PlayerPreferencesStore preferences;
+    private ActivityService activity;
+    private PointsHistoryLog history;
     private PackStatusService packStatus;
     private PackStatusListener packStatusListener;
     private HudChannel hudChannel;
@@ -25,6 +27,11 @@ public final class GuabCorePlugin extends JavaPlugin {
                 getDataFolder().toPath().resolve("preferences"));
         getServer().getServicesManager().register(PlayerPreferencesStore.class, preferences,
                 this, ServicePriority.Normal);
+
+        // Tracks the activity that currently owns each player (pit, casino, cinema...).
+        this.activity = new ActivityService();
+        getServer().getServicesManager().register(ActivityService.class, activity, this,
+                ServicePriority.Normal);
 
         // Track the server pack handshake before any listener can render HUD glyphs.
         this.packStatus = new PackStatusService();
@@ -44,6 +51,17 @@ public final class GuabCorePlugin extends JavaPlugin {
         getServer().getServicesManager().register(PointsService.class, points, this,
                 ServicePriority.Normal);
 
+        // Recent-change history: the in-memory ring is authoritative and each
+        // player's file is read lazily on first access, so enable never walks the
+        // history directory. A one-second coalescing window keeps async Vault
+        // balance changes off the disk path; onDisable() and /guabcore save
+        // flush synchronously.
+        this.history = new PointsHistoryLog(
+                getDataFolder().toPath().resolve("history"),
+                PointsHistoryLog.DEFAULT_LIMIT,
+                task -> getServer().getScheduler()
+                        .runTaskLaterAsynchronously(this, task, 20L));
+
         this.stats = new StatsStore(getDataFolder().toPath().resolve("stats.yml"));
         this.stats.load();
         getServer().getServicesManager().register(StatsService.class, stats, this,
@@ -57,12 +75,13 @@ public final class GuabCorePlugin extends JavaPlugin {
         getServer().getPluginManager().registerEvents(new StatsListener(stats), this);
         getServer().getPluginManager().registerEvents(
                 new PointsFeedbackListener(this, preferences, hudChannel), this);
-        getServer().getPluginManager().registerEvents(new WorldArrivalListener(preferences), this);
+        getServer().getPluginManager().registerEvents(new WorldArrivalListener(this, preferences,
+                activity), this);
         getServer().getPluginManager().registerEvents(new JoinGuideListener(this), this);
 
         boolean hudEnabled = getConfig().getBoolean("hud.enabled", true);
         if (hudEnabled) {
-            this.hud = new HudManager(this, points, stats, preferences);
+            this.hud = new HudManager(this, points, stats, preferences, activity);
             this.hud.start();
         }
 
@@ -71,7 +90,7 @@ public final class GuabCorePlugin extends JavaPlugin {
         bind("hud", settingsCommand);
         bind("settings", settingsCommand);
 
-        PointsCommand pointsCommand = new PointsCommand(this);
+        PointsCommand pointsCommand = new PointsCommand(this, history);
         getServer().getPluginManager().registerEvents(pointsCommand, this);
         bind("points", pointsCommand);
         bind("top", pointsCommand);
@@ -136,6 +155,16 @@ public final class GuabCorePlugin extends JavaPlugin {
                         + exception.getMessage());
             }
         }
+        if (history != null) {
+            try {
+                // Synchronous final flush: the coalescing task is already cancelled
+                // or about to be, so nothing recorded may be lost on disable.
+                history.flush();
+            } catch (RuntimeException exception) {
+                getLogger().severe("Could not save points history: " + exception.getMessage());
+            }
+            history = null;
+        }
         if (hud != null) {
             try {
                 hud.stop();
@@ -162,6 +191,16 @@ public final class GuabCorePlugin extends JavaPlugin {
             packStatus.clear();
             packStatus = null;
         }
+        if (activity != null) {
+            try {
+                getServer().getServicesManager().unregister(ActivityService.class, activity);
+            } catch (RuntimeException exception) {
+                getLogger().warning("Could not unregister the activity service: "
+                        + exception.getMessage());
+            }
+            activity.clearAll();
+            activity = null;
+        }
         getLogger().info("GuabCore disabled.");
     }
 
@@ -178,9 +217,17 @@ public final class GuabCorePlugin extends JavaPlugin {
 
     /** Flush every core-owned store now; used by /guabcore save and event snapshots. */
     public void saveNow() {
-        points.save();
-        stats.save();
-        preferences.saveAll();
+        try {
+            points.save();
+            stats.save();
+            preferences.saveAll();
+        } finally {
+            // The in-memory history ring is authoritative; always give it the same
+            // synchronous flush, even if one of the stores above failed.
+            if (history != null) {
+                history.flush();
+            }
+        }
     }
 
     /** Reload config values that are read dynamically, plus the save timer. */
@@ -201,6 +248,13 @@ public final class GuabCorePlugin extends JavaPlugin {
             stats.save();
         } catch (RuntimeException exception) {
             getLogger().severe("Could not save stats.yml: " + exception.getMessage());
+        }
+        try {
+            if (history != null) {
+                history.flush();
+            }
+        } catch (RuntimeException exception) {
+            getLogger().severe("Could not save points history: " + exception.getMessage());
         }
         // Preferences write themselves immediately on toggle; no periodic flush needed.
     }
@@ -223,6 +277,14 @@ public final class GuabCorePlugin extends JavaPlugin {
 
     public PlayerPreferencesStore preferences() {
         return preferences;
+    }
+
+    public ActivityService activity() {
+        return activity;
+    }
+
+    PointsHistoryLog historyLog() {
+        return history;
     }
 
     public PackStatusService packStatus() {

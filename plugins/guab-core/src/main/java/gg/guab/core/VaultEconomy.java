@@ -179,7 +179,7 @@ final class VaultEconomy implements Economy {
         if (value <= 0L) {
             return fail(balance, "Amount must be at least 1 point");
         }
-        if (!points.take(id, value)) {
+        if (!points.take(id, value, "Vault withdraw")) {
             return fail(balance, "Insufficient points");
         }
         return new EconomyResponse((double) value, (double) points.get(id),
@@ -211,8 +211,8 @@ final class VaultEconomy implements Economy {
         if (value <= 0L) {
             return fail(points.get(id), "Amount must be at least 1 point");
         }
-        return new EconomyResponse((double) value, (double) points.add(id, value),
-                EconomyResponse.ResponseType.SUCCESS, null);
+        return new EconomyResponse((double) value, (double) points.add(id, value,
+                "Vault deposit"), EconomyResponse.ResponseType.SUCCESS, null);
     }
 
     @Override

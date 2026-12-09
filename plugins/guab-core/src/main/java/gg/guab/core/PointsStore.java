@@ -101,11 +101,16 @@ public final class PointsStore implements PointsService {
         long before = get(player);
         long after = Math.max(0L, amount);
         balances.put(player, after);
-        fireChange(player, before, after);
+        fireChange(player, before, after, null);
     }
 
     @Override
     public long add(UUID player, long amount) {
+        return add(player, amount, null);
+    }
+
+    @Override
+    public long add(UUID player, long amount, String reason) {
         if (amount == 0) {
             return get(player);
         }
@@ -121,12 +126,17 @@ public final class PointsStore implements PointsService {
             }
             return next;
         });
-        fireChange(player, before[0], after);
+        fireChange(player, before[0], after, reason);
         return after;
     }
 
     @Override
     public boolean take(UUID player, long amount) {
+        return take(player, amount, null);
+    }
+
+    @Override
+    public boolean take(UUID player, long amount, String reason) {
         if (amount <= 0) {
             return false;
         }
@@ -142,13 +152,18 @@ public final class PointsStore implements PointsService {
             return balance - amount;
         });
         if (taken[0]) {
-            fireChange(player, before[0], before[0] - amount);
+            fireChange(player, before[0], before[0] - amount, reason);
         }
         return taken[0];
     }
 
     @Override
     public boolean transfer(UUID from, UUID to, long amount) {
+        return transfer(from, to, amount, null);
+    }
+
+    @Override
+    public boolean transfer(UUID from, UUID to, long amount, String reason) {
         if (from == null || to == null || from.equals(to) || amount <= 0) {
             return false;
         }
@@ -173,8 +188,8 @@ public final class PointsStore implements PointsService {
             long next = balance + amount;
             return next < balance ? Long.MAX_VALUE : next;
         });
-        fireChange(from, fromBefore[0], fromAfter);
-        fireChange(to, toBefore[0], toAfter);
+        fireChange(from, fromBefore[0], fromAfter, reason);
+        fireChange(to, toBefore[0], toAfter, reason);
         return true;
     }
 
@@ -183,7 +198,7 @@ public final class PointsStore implements PointsService {
         return Set.copyOf(balances.keySet());
     }
 
-    private static void fireChange(UUID player, long before, long after) {
+    private static void fireChange(UUID player, long before, long after, String reason) {
         if (before == after || Bukkit.getServer() == null) {
             return;
         }
@@ -191,7 +206,7 @@ public final class PointsStore implements PointsService {
         if (manager == null) {
             return;
         }
-        manager.callEvent(new GuabPointsChangeEvent(player, before, after));
+        manager.callEvent(new GuabPointsChangeEvent(player, before, after, reason));
     }
 
     @Override

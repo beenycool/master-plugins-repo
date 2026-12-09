@@ -47,7 +47,7 @@ public final class CoreAdminCommand implements CommandExecutor, TabCompleter {
     private void save(CommandSender sender) {
         try {
             plugin.saveNow();
-            info(sender, "Points, stats and player preferences flushed to disk.");
+            info(sender, "Points, stats, preferences and points history flushed to disk.");
         } catch (RuntimeException exception) {
             error(sender, "Save failed: " + exception.getMessage());
         }

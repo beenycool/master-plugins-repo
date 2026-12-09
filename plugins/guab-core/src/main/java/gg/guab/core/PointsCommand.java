@@ -35,11 +35,16 @@ public final class PointsCommand implements CommandExecutor, TabCompleter, Liste
     private final GuabCorePlugin plugin;
     private final PlayerResolver resolver;
     private final Map<UUID, Long> sessionDeltas = new ConcurrentHashMap<>();
-    private final PointsHistoryLog history = new PointsHistoryLog();
+    private final PointsHistoryLog history;
     private final Map<String, Confirmation> confirmations = new ConcurrentHashMap<>();
 
     public PointsCommand(GuabCorePlugin plugin) {
+        this(plugin, plugin.historyLog());
+    }
+
+    public PointsCommand(GuabCorePlugin plugin, PointsHistoryLog history) {
         this.plugin = plugin;
+        this.history = history;
         this.resolver = new PlayerResolver(plugin.points(), plugin.stats());
     }
 
@@ -143,9 +148,11 @@ public final class PointsCommand implements CommandExecutor, TabCompleter, Liste
                 plugin.points().set(target.id(), amount);
                 after = plugin.points().get(target.id());
             }
-            case "add" -> after = plugin.points().add(target.id(), amount);
+            case "add" -> after = plugin.points().add(target.id(), amount,
+                    "Admin add (" + sender.getName() + ")");
             case "take" -> {
-                if (!plugin.points().take(target.id(), amount)) {
+                if (!plugin.points().take(target.id(), amount,
+                        "Admin take (" + sender.getName() + ")")) {
                     error(sender, target.displayName() + " only has "
                             + formatNumber(before) + " points.");
                     return true;
@@ -194,7 +201,8 @@ public final class PointsCommand implements CommandExecutor, TabCompleter, Liste
             return true;
         }
         long before = plugin.points().get(player.getUniqueId());
-        if (!plugin.points().transfer(player.getUniqueId(), target.id(), requested)) {
+        if (!plugin.points().transfer(player.getUniqueId(), target.id(), requested,
+                "Paid " + target.displayName())) {
             error(sender, "You only have " + formatNumber(before) + " points.");
             return true;
         }
@@ -238,12 +246,17 @@ public final class PointsCommand implements CommandExecutor, TabCompleter, Liste
         }
         info(sender, "Recent points changes for " + targetName + " (newest first):");
         for (PointsHistoryLog.Change change : snapshot) {
-            sender.sendMessage(Component.text("  " + signed(change.delta()), change.delta() >= 0
-                                    ? NamedTextColor.GREEN : NamedTextColor.RED)
-                    .append(Component.text("  " + formatNumber(change.before()) + " -> "
+            Component line = Component.text("  " + signed(change.delta()), change.delta() >= 0
+                    ? NamedTextColor.GREEN : NamedTextColor.RED);
+            if (change.reason() != null) {
+                line = line.append(Component.text("  " + change.reason(),
+                        NamedTextColor.WHITE));
+            }
+            line = line.append(Component.text("  " + formatNumber(change.before()) + " -> "
                             + formatNumber(change.after()), NamedTextColor.GRAY))
                     .append(Component.text("  " + TIME_FORMAT.format(change.at()),
-                            NamedTextColor.DARK_GRAY)));
+                            NamedTextColor.DARK_GRAY));
+            sender.sendMessage(line);
         }
         return true;
     }
@@ -400,7 +413,7 @@ public final class PointsCommand implements CommandExecutor, TabCompleter, Liste
     public void onChange(GuabPointsChangeEvent event) {
         UUID id = event.player();
         sessionDeltas.merge(id, event.delta(), Long::sum);
-        history.record(id, event.before(), event.after(), Instant.now());
+        history.record(id, event.before(), event.after(), Instant.now(), event.reason());
     }
 
     @EventHandler
