@@ -8,11 +8,11 @@ depend: [GuabCore]
 
 commands:
   battlepit:
-    description: Join, leave or manage the battle pit.
-    usage: /battlepit join|leave|quit|status|stats [player]|top [kills|deaths|streak]|kick <player>|purge|setspawn|setexit|reload
+    description: Join, leave or manage the creeper battle pit.
+    usage: /battlepit join|leave|quit|kit|status|stats [player]|top [kills|deaths|streak]|bounty <player> <amount>|reset|setexit|kick <player>|purge|reload
     aliases: [pit, bp]
   kit:
-    description: Take the battle pit PvP kit.
+    description: Take the Creeper Pit PvP kit.
     usage: /kit
   killplane:
     description: Show or change the kill plane.
@@ -23,7 +23,7 @@ permissions:
     description: Join and leave the battle pit, and view session stats.
     default: true
   guab.battlepit.admin:
-    description: Set the pit spawn and exit, kick, purge, and reload its config.
+    description: Reset the arena, set the exit, kick, purge, and reload its config.
     default: op
   guab.battlepit.bounty:
     description: Place a points bounty on another fighter in the battle pit.

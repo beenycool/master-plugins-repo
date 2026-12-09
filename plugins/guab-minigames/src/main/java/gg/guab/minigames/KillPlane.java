@@ -1,5 +1,6 @@
 package gg.guab.minigames;
 
+import gg.guab.core.ActivityService;
 import gg.guab.core.StatsService;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
@@ -59,8 +60,20 @@ public final class KillPlane implements Listener {
             return;
         }
         List<String> worlds = worlds();
+        ActivityService activities = Bukkit.getServicesManager().load(ActivityService.class);
         for (Player player : Bukkit.getOnlinePlayers()) {
             if (player.isDead()) {
+                continue;
+            }
+            if (activities != null && activities.suppresses(player.getUniqueId(),
+                    ActivityService.ActivityFlags::suppressKillPlane)) {
+                // The activity owner asked the kill plane to stand down for this player.
+                continue;
+            }
+            if (plugin.creeperArena() != null
+                    && plugin.creeperArena().isArenaWorld(player.getWorld())) {
+                // Fallback for older cores: craters in the disposable creeper
+                // arena are not void deaths.
                 continue;
             }
             if (player.hasPermission("guab.killplane.bypass")) {
@@ -94,7 +107,7 @@ public final class KillPlane implements Listener {
         }
     }
 
-    @EventHandler(priority = EventPriority.NORMAL)
+    @EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
     public void onDeath(PlayerDeathEvent event) {
         if (!killedByPlane.remove(event.getEntity().getUniqueId())) {
             return;

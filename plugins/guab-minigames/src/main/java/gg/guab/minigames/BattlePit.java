@@ -1,5 +1,7 @@
 package gg.guab.minigames;
 
+import gg.guab.core.ActivityLease;
+import gg.guab.core.ActivityService;
 import gg.guab.core.GuabFx;
 import gg.guab.core.GuabGlyphs;
 import gg.guab.core.HudChannel;
@@ -8,7 +10,6 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
-import net.kyori.adventure.title.Title;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
@@ -17,9 +18,11 @@ import org.bukkit.SoundCategory;
 import org.bukkit.World;
 import org.bukkit.attribute.Attribute;
 import org.bukkit.entity.Arrow;
+import org.bukkit.entity.Creeper;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Projectile;
+import org.bukkit.entity.TNTPrimed;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
@@ -38,7 +41,6 @@ import org.bukkit.potion.PotionEffectType;
 import org.bukkit.scheduler.BukkitTask;
 
 import java.io.File;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -50,28 +52,33 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * A free-for-all pit. Kills pay points, deaths cost points, and
- * the pit respawns you at its own spawn instead of the world spawn.
+ * The Creeper Pit: a free-for-all in the disposable {@code guab_creeper} world.
+ * Kills pay points, deaths cost points, and every respawn is immediate with a
+ * fresh charged-creeper loadout.
  */
 public final class BattlePit implements Listener {
 
     private static final LegacyComponentSerializer LEGACY = LegacyComponentSerializer.legacyAmpersand();
     static final String METADATA_KEY = "guab.battlepit";
+    private static final long KILL_CREDIT_MILLIS = 10_000L;
 
     private final GuabMinigamesPlugin plugin;
+    private final CreeperArena arena;
     private final Set<UUID> fighters = new LinkedHashSet<>();
     private final Map<UUID, Integer> streaks = new HashMap<>();
     private final Map<UUID, SessionStats> sessionStats = new HashMap<>();
     private final Map<UUID, Location> joinLocations = new HashMap<>();
-    private final Map<UUID, Double> lastHitHealth = new HashMap<>();
     private final Map<UUID, Long> protectedUntil = new HashMap<>();
+    private final Map<UUID, AttackCredit> lastAttackers = new HashMap<>();
+    private final Map<UUID, ActivityLease> activityLeases = new HashMap<>();
     private final SavedInventoryStore savedInventories;
     private final PitStatsStore careerStats;
     private BukkitTask task;
     private int autosaveTicks;
 
-    public BattlePit(GuabMinigamesPlugin plugin) {
+    public BattlePit(GuabMinigamesPlugin plugin, CreeperArena arena) {
         this.plugin = plugin;
+        this.arena = arena;
         this.savedInventories = new SavedInventoryStore(
                 new File(plugin.getDataFolder(), "saved-inventories.yml"), plugin.getLogger());
         this.careerStats = new PitStatsStore(plugin);
@@ -102,18 +109,21 @@ public final class BattlePit implements Listener {
                 releaseRespawnHold(player);
                 clearMetadata(player);
                 clearBountyGlow(player);
+                CreeperKit.clearEffects(player);
                 restore(player);
                 if (target != null) {
                     player.teleport(target);
                     player.setFallDistance(0);
                 }
             }
+            releaseActivity(id);
         }
         fighters.clear();
         streaks.clear();
         protectedUntil.clear();
         joinLocations.clear();
-        lastHitHealth.clear();
+        lastAttackers.clear();
+        activityLeases.clear();
     }
 
     public boolean inPit(Player player) {
@@ -189,30 +199,24 @@ public final class BattlePit implements Listener {
         return careerStats.bountyAmount(id);
     }
 
-    /** True when the location is inside the pit's horizontal arena bounds. */
+    /** True when the location is inside the square creeper arena world border. */
     public boolean inArena(Location location) {
-        Location spawn = spawn();
-        if (spawn == null || location.getWorld() == null) {
+        if (location == null || !arena.isArenaWorld(location.getWorld())) {
             return false;
         }
-        if (!location.getWorld().equals(spawn.getWorld())) {
-            return false;
-        }
-        double radius = plugin.getConfig().getDouble("battlepit.arena-radius", 24.0);
-        return withinArena(location.getX() + 0.5, location.getZ() + 0.5,
-                spawn.getX(), spawn.getZ(), radius);
+        return withinArena(location.getX(), location.getZ(), 0.5, 0.5, arena.borderRadius());
     }
 
-    /** Pure arena check, exposed for tests and for callers that only have coordinates. */
-    static boolean withinArena(double x, double z, double spawnX, double spawnZ, double radius) {
+    /** Pure arena check matching the square world border, exposed for tests. */
+    static boolean withinArena(double x, double z, double centreX, double centreZ, double radius) {
         if (!Double.isFinite(x) || !Double.isFinite(z)
-                || !Double.isFinite(spawnX) || !Double.isFinite(spawnZ)
+                || !Double.isFinite(centreX) || !Double.isFinite(centreZ)
                 || !Double.isFinite(radius) || radius < 0.0) {
             return false;
         }
-        double dx = x - spawnX;
-        double dz = z - spawnZ;
-        return dx * dx + dz * dz <= radius * radius;
+        // The border is a square, so the corners are playable. A circular check
+        // used to cut them off even though players are physically inside it.
+        return Math.abs(x - centreX) <= radius && Math.abs(z - centreZ) <= radius;
     }
 
     /**
@@ -221,6 +225,23 @@ public final class BattlePit implements Listener {
      */
     static boolean shouldAnnounceStreak(int streak, int every) {
         return streak > 0 && every > 0 && streak % every == 0;
+    }
+
+    /**
+     * Clearing Speed/Resistance on join is only correct for someone who was in
+     * the kit. An unrelated player's potion effects must be left alone.
+     */
+    static boolean shouldClearKitEffects(boolean savedInventory, boolean pitMarker, boolean pitLease) {
+        return savedInventory || pitMarker || pitLease;
+    }
+
+    /**
+     * Spawn protection swallows every damage cause, not just entity hits and
+     * explosions: fall, fire, void, starvation and the rest are all blocked.
+     */
+    static boolean blocksSpawnDamage(boolean fighter, boolean protectedNow,
+                                     EntityDamageEvent.DamageCause cause) {
+        return fighter && protectedNow && cause != null;
     }
 
     public List<String> fighterNames() {
@@ -236,31 +257,38 @@ public final class BattlePit implements Listener {
 
     public boolean join(Player player) {
         if (!player.hasPermission("guab.battlepit.use")) {
-            msg(player, "&cYou need guab.battlepit.use to join the battle pit.", NamedTextColor.RED);
+            msg(player, "&cYou need guab.battlepit.use to join the pit.", NamedTextColor.RED);
             return false;
         }
         if (!plugin.getConfig().getBoolean("battlepit.enabled", true)) {
             msg(player, "&cThe battle pit is closed.", NamedTextColor.RED);
             return false;
         }
-        Location spawn = spawn();
-        if (spawn == null) {
-            msg(player, "&cThe battle pit spawn is not set. An admin can run &f/battlepit setspawn&c.", NamedTextColor.RED);
-            return false;
-        }
-        if (!fighters.add(player.getUniqueId())) {
-            msg(player, "&eYou are already in the battle pit.", NamedTextColor.YELLOW);
+        World world = arena.ensureWorld();
+        if (world == null) {
+            msg(player, "&cThe creeper arena could not be generated. Ask an admin to run &f/pit reset&c.",
+                    NamedTextColor.RED);
             return false;
         }
         UUID id = player.getUniqueId();
+        if (!fighters.add(id)) {
+            msg(player, "&eYou are already in the battle pit.", NamedTextColor.YELLOW);
+            return false;
+        }
+        Location spawn = arena.randomSpawn(onlineFighters(id));
+        if (spawn == null) {
+            fighters.remove(id);
+            msg(player, "&cNo safe spawn was found in the creeper arena.", NamedTextColor.RED);
+            return false;
+        }
         streaks.put(id, 0);
         sessionStats.put(id, new SessionStats(player.getName()));
         protectedUntil.remove(id);
-        lastHitHealth.remove(id);
+        lastAttackers.remove(id);
         joinLocations.put(id, player.getLocation().clone());
         if (plugin.kitEnabled()) {
             savedInventories.put(id, capture(player));
-            BattleKit.resetAndGive(plugin, player);
+            CreeperKit.resetAndGive(plugin, player);
         }
         player.teleport(spawn);
         player.setFallDistance(0);
@@ -275,17 +303,19 @@ public final class BattlePit implements Listener {
         if (plugin.kit() != null) {
             plugin.kit().resetCooldown(id);
         }
+        leaseActivity(player);
+        arena.markUsed();
         protect(player);
         long bounty = careerStats.bountyAmount(id);
         if (bounty > 0) {
             applyBountyGlow(player);
             msg(player, "&cThere is a &6" + bounty + " point &cbounty on your head.", NamedTextColor.RED);
         }
-        msg(player, "&aWelcome to the battle pit. Kills pay &6"
+        msg(player, "&aWelcome to the creeper pit. Kills pay &6"
                 + plugin.getConfig().getInt("battlepit.kill-reward", 50)
                 + " points&a, deaths cost &6"
                 + plugin.getConfig().getInt("battlepit.death-penalty", 25)
-                + "&a. Use &f/kit &ato refresh your gear, leave with &f/battlepit leave&a.",
+                + "&a. Charged creeper eggs and TNT destroy real terrain. Leave with &f/pit leave&a.",
                 NamedTextColor.GRAY);
         broadcast("&e" + player.getName() + " &7entered the pit.", NamedTextColor.GRAY);
         return true;
@@ -350,10 +380,40 @@ public final class BattlePit implements Listener {
             streaks.remove(id);
             protectedUntil.remove(id);
             joinLocations.remove(id);
-            lastHitHealth.remove(id);
+            lastAttackers.remove(id);
+            releaseActivity(id);
             removed++;
         }
         return removed;
+    }
+
+    /** Regenerates the arena, removing every fighter first. */
+    public boolean resetArena() {
+        purge();
+        return arena.reset();
+    }
+
+    /** Gives the current kit through the shared `/kit` cooldown, used by `/pit kit`. */
+    public boolean giveKit(Player player) {
+        if (!inPit(player)) {
+            msg(player, "&cJoin the pit first: &f/pit join&c.", NamedTextColor.RED);
+            return false;
+        }
+        if (!plugin.kitEnabled()) {
+            msg(player, "&cThe creeper kit is disabled.", NamedTextColor.RED);
+            return false;
+        }
+        if (plugin.kit() != null) {
+            return plugin.kit().take(player);
+        }
+        CreeperKit.resetAndGive(plugin, player);
+        protect(player);
+        msg(player, "&aCreeper kit equipped.", NamedTextColor.GRAY);
+        return true;
+    }
+
+    public CreeperArena arena() {
+        return arena;
     }
 
     private Location exitTarget(UUID id) {
@@ -372,18 +432,45 @@ public final class BattlePit implements Listener {
         streaks.remove(id);
         protectedUntil.remove(id);
         joinLocations.remove(id);
-        lastHitHealth.remove(id);
+        lastAttackers.remove(id);
         releaseRespawnHold(player);
         clearMetadata(player);
         clearBountyGlow(player);
+        CreeperKit.clearEffects(player);
         restore(player);
+        releaseActivity(id);
     }
 
     private void clearMetadata(Player player) {
         player.removeMetadata(METADATA_KEY, plugin);
     }
 
-    @EventHandler(priority = EventPriority.HIGH)
+    /** Records who last damaged a fighter, so explosion kills can be credited. */
+    public void recordAttacker(UUID victim, UUID attacker) {
+        if (victim == null || attacker == null || victim.equals(attacker)) {
+            return;
+        }
+        lastAttackers.put(victim, new AttackCredit(attacker, System.currentTimeMillis()));
+    }
+
+    private UUID creditedAttacker(UUID victim) {
+        AttackCredit credit = lastAttackers.get(victim);
+        if (credit == null) {
+            return null;
+        }
+        if (System.currentTimeMillis() - credit.at() > KILL_CREDIT_MILLIS) {
+            lastAttackers.remove(victim);
+            return null;
+        }
+        return credit.attacker();
+    }
+
+    boolean isProtected(UUID id) {
+        Long until = protectedUntil.get(id);
+        return until != null && until > System.currentTimeMillis();
+    }
+
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onDeath(PlayerDeathEvent event) {
         Player victim = event.getEntity();
         UUID victimId = victim.getUniqueId();
@@ -398,15 +485,13 @@ public final class BattlePit implements Listener {
         }
         event.setDroppedExp(0);
 
-        double victimHealth = lastHitHealth.getOrDefault(victimId, 0.0);
         SessionStats victimStats = statsFor(victim);
-
         PointsService points = points();
         int penalty = Math.max(0, plugin.getConfig().getInt("battlepit.death-penalty", 25));
         long lost = 0L;
         if (points != null && penalty > 0) {
             long before = points.get(victimId);
-            points.take(victimId, penalty);
+            points.take(victimId, penalty, "Battle Pit (death)");
             lost = before - points.get(victimId);
             if (lost > 0) {
                 msg(victim, "&7You lost &c" + lost + " points&7.", NamedTextColor.GRAY);
@@ -423,12 +508,23 @@ public final class BattlePit implements Listener {
         careerStats.recordStreak(victimId, victim.getName(), lostStreak);
         streaks.put(victimId, 0);
 
-        String coords = formatCoordinates(victim.getLocation());
         Player killer = victim.getKiller();
-        if (killer != null && !killer.getUniqueId().equals(victimId) && fighters.contains(killer.getUniqueId())) {
+        if (killer == null || killer.getUniqueId().equals(victimId)
+                || !fighters.contains(killer.getUniqueId())) {
+            UUID credited = creditedAttacker(victimId);
+            Player online = credited == null ? null : Bukkit.getPlayer(credited);
+            if (online != null && fighters.contains(online.getUniqueId())
+                    && !online.getUniqueId().equals(victimId)) {
+                killer = online;
+            } else {
+                killer = null;
+            }
+        }
+
+        if (killer != null) {
             int reward = Math.max(0, plugin.getConfig().getInt("battlepit.kill-reward", 50));
             if (points != null && reward > 0) {
-                points.add(killer.getUniqueId(), reward);
+                points.add(killer.getUniqueId(), reward, "Battle Pit (kill)");
             }
             int streak = streaks.merge(killer.getUniqueId(), 1, Integer::sum);
             SessionStats killerStats = statsFor(killer);
@@ -440,10 +536,8 @@ public final class BattlePit implements Listener {
             long balance = points == null ? 0L : points.get(killer.getUniqueId());
             String weapon = weaponName(killer, victim);
             broadcast("&6" + killer.getName() + " &7[" + weapon + "&7] &7eliminated &f"
-                    + victim.getName() + " &7at &f" + coords
-                    + " &7with the victim on &c" + String.format(Locale.ROOT, "%.1f", Math.max(0.0, victimHealth))
-                    + " HP&7. &a+&6" + reward + " &7(&6" + balance + " pts&7), streak &e" + streak
-                    + "&7.", NamedTextColor.GRAY);
+                    + victim.getName() + "&7. &a+&6" + reward + " &7(&6" + balance
+                    + " pts&7), streak &e" + streak + "&7.", NamedTextColor.GRAY);
             if (plugin.sounds(killer)) {
                 killer.playSound(killer.getLocation(), "guab:pit_kill",
                         SoundCategory.PLAYERS, 0.75f, 1.0f);
@@ -468,13 +562,17 @@ public final class BattlePit implements Listener {
             if (bounty > 0) {
                 killerStats.addPoints((int) Math.min(Integer.MAX_VALUE, bounty));
             }
+            if (plugin.creeperCombat() != null) {
+                plugin.creeperCombat().onKill(killer);
+            }
         } else {
-            broadcast("&7" + victim.getName() + " died in the pit at &f" + coords
+            broadcast("&7" + victim.getName() + " died in the pit"
                     + (lostStreak > 0 ? " and lost a " + lostStreak + " kill streak" : "") + ".",
                     NamedTextColor.GRAY);
             plugin.actionBar(victim, Component.text("You died in the pit", NamedTextColor.RED),
                     HudChannel.PRIORITY_CRITICAL, 40);
         }
+        lastAttackers.remove(victimId);
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
@@ -483,8 +581,15 @@ public final class BattlePit implements Listener {
                 || !fighters.contains(victim.getUniqueId())) {
             return;
         }
-        double remaining = victim.getHealth() - event.getFinalDamage();
-        lastHitHealth.put(victim.getUniqueId(), Math.max(0.0, remaining));
+        // Keep the existing arrow-hit HP indicator; the kill feed itself never
+        // prints health or coordinates.
+        if (!(event instanceof EntityDamageByEntityEvent byEntity)) {
+            return;
+        }
+        Player attacker = attacker(byEntity.getDamager());
+        if (attacker != null) {
+            recordAttacker(victim.getUniqueId(), attacker.getUniqueId());
+        }
     }
 
     @EventHandler(priority = EventPriority.HIGH)
@@ -493,20 +598,36 @@ public final class BattlePit implements Listener {
         if (!fighters.contains(player.getUniqueId())) {
             return;
         }
-        Location spawn = spawn();
+        Location spawn = arena.randomSpawn(onlineFighters(player.getUniqueId()));
         if (spawn == null) {
-            return;
+            spawn = exit();
         }
         event.setRespawnLocation(spawn);
+        Location target = spawn;
         plugin.getServer().getScheduler().runTask(plugin, () -> {
             if (!player.isOnline() || !fighters.contains(player.getUniqueId())) {
                 return;
             }
-            player.teleport(spawn);
+            player.teleport(target);
             player.setFallDistance(0);
-            player.setInvulnerable(true);
+            player.setFireTicks(0);
+            player.setFoodLevel(20);
+            var maxHealth = player.getAttribute(Attribute.MAX_HEALTH);
+            if (maxHealth != null) {
+                player.setHealth(maxHealth.getValue());
+            }
+            player.setInvulnerable(false);
+            if (plugin.kitEnabled()) {
+                CreeperKit.resetAndGive(plugin, player);
+            }
             applyBountyGlow(player);
-            respawnCountdown(player, 3);
+            protect(player);
+            int streak = streaks.getOrDefault(player.getUniqueId(), 0);
+            String call = streak > 0 ? "STREAK " + streak : "FIGHT!";
+            plugin.actionBar(player, Component.text(call, NamedTextColor.RED),
+                    HudChannel.PRIORITY_CRITICAL, 40);
+            GuabFx.arrival(player, call,
+                    NamedTextColor.RED, Sound.ENTITY_ENDERMAN_TELEPORT, 1.2f);
         });
     }
 
@@ -518,6 +639,13 @@ public final class BattlePit implements Listener {
             return;
         }
         clearBountyGlow(player);
+        if (wasKitHolder(player, id)) {
+            CreeperKit.clearEffects(player);
+        }
+        if (arena.isArenaWorld(player.getWorld())) {
+            player.teleport(exit());
+            player.setFallDistance(0);
+        }
         if (!plugin.getConfig().getBoolean("battlepit.restore-saved-on-join", true)) {
             return;
         }
@@ -530,40 +658,20 @@ public final class BattlePit implements Listener {
         msg(player, "&aYour saved battle pit inventory was restored.", NamedTextColor.GRAY);
     }
 
-    private void respawnCountdown(Player player, int seconds) {
-        if (!player.isOnline() || !fighters.contains(player.getUniqueId())) {
-            releaseRespawnHold(player);
-            return;
-        }
-        if (seconds <= 0) {
-            player.setInvulnerable(false);
-            if (plugin.kitEnabled()) {
-                BattleKit.resetAndGive(plugin, player);
-            }
-            protect(player);
-            int streak = streaks.getOrDefault(player.getUniqueId(), 0);
-            String call = streak > 0 ? "STREAK " + streak : "FIGHT!";
-            plugin.actionBar(player, Component.text(call, NamedTextColor.RED),
-                    HudChannel.PRIORITY_CRITICAL, 40);
-            GuabFx.arrival(player, call,
-                    NamedTextColor.RED, Sound.ENTITY_ENDERMAN_TELEPORT, 1.2f);
-            return;
-        }
-        player.showTitle(Title.title(
-                Component.text(String.valueOf(seconds), NamedTextColor.RED),
-                Component.text("RESPAWNING", NamedTextColor.GRAY),
-                Title.Times.times(Duration.ZERO, Duration.ofMillis(400), Duration.ofMillis(100))));
-        plugin.actionBar(player, Component.text("Respawning in " + seconds + "s", NamedTextColor.RED),
-                HudChannel.PRIORITY_CRITICAL, 25);
-        if (plugin.sounds(player)) {
-            player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_HAT,
-                    SoundCategory.PLAYERS, 0.7f, 1.2f);
-        }
-        plugin.getServer().getScheduler().runTaskLater(plugin, () -> respawnCountdown(player, seconds - 1), 20L);
-    }
-
     private void releaseRespawnHold(Player player) {
         player.setInvulnerable(false);
+    }
+
+    /**
+     * True when a joining player still carries kit state from a pit session:
+     * a saved pre-pit inventory, the pit marker, or an active BATTLE_PIT lease.
+     */
+    private boolean wasKitHolder(Player player, UUID id) {
+        ActivityService service = Bukkit.getServicesManager().load(ActivityService.class);
+        return shouldClearKitEffects(
+                savedInventories.contains(id),
+                player.hasMetadata(METADATA_KEY),
+                service != null && service.isActive(id, ActivityService.Activity.BATTLE_PIT));
     }
 
     @EventHandler
@@ -574,6 +682,7 @@ public final class BattlePit implements Listener {
             releaseRespawnHold(player);
             clearMetadata(player);
             clearBountyGlow(player);
+            CreeperKit.clearEffects(player);
             if (player.isDead()) {
                 // Respawning later would apply a stale inventory on top of the death
                 // screen. Keep the saved gear so onJoin restores it once they are alive.
@@ -582,14 +691,29 @@ public final class BattlePit implements Listener {
                 restore(player);
                 broadcast("&7" + player.getName() + " left the pit.", NamedTextColor.DARK_GRAY);
             }
+            releaseActivity(id);
         }
         streaks.remove(id);
         protectedUntil.remove(id);
         joinLocations.remove(id);
-        lastHitHealth.remove(id);
+        lastAttackers.remove(id);
         if (plugin.kit() != null) {
             plugin.kit().forget(id);
         }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onSpawnProtectionDamage(EntityDamageEvent event) {
+        if (!(event.getEntity() instanceof Player victim)) {
+            return;
+        }
+        UUID id = victim.getUniqueId();
+        if (!blocksSpawnDamage(fighters.contains(id), isProtected(id), event.getCause())) {
+            return;
+        }
+        // Covers fall, fire, void, drowning, starvation and every other cause,
+        // not only the entity hits handled below.
+        event.setCancelled(true);
     }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
@@ -612,6 +736,7 @@ public final class BattlePit implements Listener {
             protectedUntil.remove(attacker.getUniqueId());
             msg(attacker, "&7Your spawn protection ended because you attacked.", NamedTextColor.GRAY);
         }
+        recordAttacker(victim.getUniqueId(), attacker.getUniqueId());
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
@@ -651,14 +776,35 @@ public final class BattlePit implements Listener {
         if (damager instanceof Projectile projectile && projectile.getShooter() instanceof Player player) {
             return player;
         }
+        if (plugin.creeperCombat() != null) {
+            UUID owner = plugin.creeperCombat().ownerOf(damager);
+            if (owner != null) {
+                Player player = Bukkit.getPlayer(owner);
+                if (player != null) {
+                    return player;
+                }
+            }
+        }
         return null;
     }
 
     private String weaponName(Player killer, Player victim) {
         EntityDamageEvent last = victim.getLastDamageCause();
-        if (last instanceof EntityDamageByEntityEvent byEntity
-                && byEntity.getDamager() instanceof Arrow) {
-            return "bow";
+        if (last instanceof EntityDamageByEntityEvent byEntity) {
+            Entity damager = byEntity.getDamager();
+            if (damager instanceof Arrow) {
+                return "bow";
+            }
+            if (damager instanceof Creeper) {
+                return "creeper";
+            }
+            if (damager instanceof TNTPrimed) {
+                return "tnt";
+            }
+            if (last.getCause() == EntityDamageEvent.DamageCause.ENTITY_EXPLOSION
+                    || last.getCause() == EntityDamageEvent.DamageCause.BLOCK_EXPLOSION) {
+                return "explosion";
+            }
         }
         return itemName(killer.getInventory().getItemInMainHand());
     }
@@ -680,18 +826,10 @@ public final class BattlePit implements Listener {
     }
 
     private void protect(Player player) {
-        if (!plugin.getConfig().getBoolean("battlepit.spawn-protection.enabled", true)) {
-            return;
-        }
-        int seconds = Math.max(1, plugin.getConfig().getInt("battlepit.spawn-protection.seconds", 5));
+        int seconds = arena.spawnProtectionSeconds();
         protectedUntil.put(player.getUniqueId(), System.currentTimeMillis() + seconds * 1000L);
         player.sendMessage(Component.text("[BattlePit] ", NamedTextColor.GOLD)
                 .append(Component.text("Spawn protection for " + seconds + "s.", NamedTextColor.AQUA)));
-    }
-
-    private boolean isProtected(UUID id) {
-        Long until = protectedUntil.get(id);
-        return until != null && until > System.currentTimeMillis();
     }
 
     private int protectionSeconds(UUID id) {
@@ -708,6 +846,7 @@ public final class BattlePit implements Listener {
             autosaveTicks = 0;
             careerStats.saveIfDirty();
         }
+        arena.tickEmpty(fighters.isEmpty());
         if (fighters.isEmpty()) {
             return;
         }
@@ -736,13 +875,13 @@ public final class BattlePit implements Listener {
                 continue;
             }
             int streak = streaks.getOrDefault(id, 0);
-            Component bar = Component.text("Battle Pit", NamedTextColor.GOLD)
+            Component bar = Component.text("Creeper Pit", NamedTextColor.GOLD)
                     .append(Component.text("  |  ", NamedTextColor.DARK_GRAY))
                     .append(Component.text(fighters.size() + " fighters", NamedTextColor.GRAY))
                     .append(Component.text("  |  ", NamedTextColor.DARK_GRAY))
                     .append(Component.text("Streak " + streak, NamedTextColor.YELLOW))
                     .append(Component.text("  |  ", NamedTextColor.DARK_GRAY))
-                    .append(Component.text("/battlepit leave", NamedTextColor.DARK_GRAY));
+                    .append(Component.text("/pit leave", NamedTextColor.DARK_GRAY));
             int shield = protectionSeconds(id);
             if (shield > 0) {
                 bar = bar.append(Component.text("  |  ", NamedTextColor.DARK_GRAY))
@@ -750,6 +889,20 @@ public final class BattlePit implements Listener {
             }
             plugin.actionBar(player, bar, HudChannel.PRIORITY_HINT, 30);
         }
+    }
+
+    private List<Player> onlineFighters(UUID exclude) {
+        List<Player> online = new ArrayList<>();
+        for (UUID id : fighters) {
+            if (id.equals(exclude)) {
+                continue;
+            }
+            Player player = Bukkit.getPlayer(id);
+            if (player != null && player.isOnline()) {
+                online.add(player);
+            }
+        }
+        return online;
     }
 
     /**
@@ -813,7 +966,7 @@ public final class BattlePit implements Listener {
         victim.removePotionEffect(PotionEffectType.GLOWING);
         PointsService points = points();
         if (points != null) {
-            points.add(killer.getUniqueId(), bounty.amount());
+            points.add(killer.getUniqueId(), bounty.amount(), "Battle Pit (bounty)");
         }
         broadcast("&6" + killer.getName() + " &7claimed the &6" + bounty.amount()
                 + (bounty.amount() == 1 ? " point" : " points") + " &7bounty on &f"
@@ -859,7 +1012,7 @@ public final class BattlePit implements Listener {
             msg(placer, "&cPoints are unavailable right now.", NamedTextColor.RED);
             return false;
         }
-        if (!points.take(placer.getUniqueId(), amount)) {
+        if (!points.take(placer.getUniqueId(), amount, "Battle Pit (bounty)")) {
             msg(placer, "&cYou do not have &6" + amount + " points&c.", NamedTextColor.RED);
             return false;
         }
@@ -874,12 +1027,13 @@ public final class BattlePit implements Listener {
         return true;
     }
 
+    /** A stable location used by status/exit display; spawns themselves are random. */
     public Location spawn() {
-        return location("battlepit.spawn");
-    }
-
-    public void setSpawn(Location location) {
-        writeLocation("battlepit.spawn", location);
+        World world = arena.world();
+        if (world == null) {
+            return null;
+        }
+        return new Location(world, 0.5, world.getHighestBlockYAt(0, 0) + 1.0, 0.5);
     }
 
     public Location exit() {
@@ -988,6 +1142,31 @@ public final class BattlePit implements Listener {
             copy[index] = items[index] == null ? null : items[index].clone();
         }
         return copy;
+    }
+
+    // ---------------------------------------------------------------- activity
+
+    private void leaseActivity(Player player) {
+        ActivityService service = Bukkit.getServicesManager().load(ActivityService.class);
+        if (service == null) {
+            return;
+        }
+        releaseActivity(player.getUniqueId());
+        ActivityService.ActivityFlags flags = new ActivityService.ActivityFlags(
+                true, true, true, true, false, false, "Creeper Pit");
+        ActivityLease lease = service.lease(plugin, player.getUniqueId(),
+                ActivityService.Activity.BATTLE_PIT, flags);
+        activityLeases.put(player.getUniqueId(), lease);
+    }
+
+    private void releaseActivity(UUID id) {
+        ActivityLease lease = activityLeases.remove(id);
+        if (lease != null) {
+            lease.close();
+        }
+    }
+
+    private record AttackCredit(UUID attacker, long at) {
     }
 
     static final class SessionStats {

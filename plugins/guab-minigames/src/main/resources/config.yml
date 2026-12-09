@@ -1,4 +1,4 @@
-# Free-for-all pit. Kills pay points, deaths cost points.
+# Creeper Pit. Kills pay points, deaths cost points.
 battlepit:
   enabled: true
   kill-reward: 50
@@ -8,11 +8,8 @@ battlepit:
   # Announce a kill streak every N kills. Zero or below disables announcements.
   streak-announce-every: 5
 
-  # Horizontal radius from the pit spawn that counts as inside the arena.
-  arena-radius: 24.0
-
-  # Leave the session and restore your inventory if you teleport or walk far
-  # outside the arena. Auto-leave never teleports you back.
+  # Leaving the arena world automatically ends the session and restores the
+  # inventory. Auto-leave never teleports you back.
   auto-leave-outside: true
 
   # Where /battlepit leave sends you:
@@ -34,27 +31,8 @@ battlepit:
     # Maximum total bounty on one target. Zero or below means unlimited.
     max: 10000
 
-  # Brief invulnerability after joining or respawning in the pit.
-  spawn-protection:
-    enabled: true
-    seconds: 5
-
   # Show the victim's remaining HP to the shooter after an arrow hit.
   arrow-hp: true
-
-  # Cobblestone placed by fighters inside the arena crumbles after this many seconds.
-  cobblestone-decay:
-    enabled: true
-    seconds: 15
-
-  # Where /battlepit join drops you.
-  spawn:
-    world: world
-    x: 100.5
-    y: -61.0
-    z: 100.5
-    yaw: 0.0
-    pitch: 0.0
 
   # Where /battlepit leave puts you.
   exit:
@@ -65,8 +43,25 @@ battlepit:
     yaw: 0.0
     pitch: 0.0
 
+# Disposable vanilla-terrain arena. /pit reset unloads it without saving,
+# deletes the folder and generates a new seed; it also regenerates itself after
+# being empty for empty-reset-seconds.
+creeper:
+  world: guab_creeper
+  # Square world border width in blocks, centred on 0.5/0.5.
+  border-size: 180
+  empty-reset-seconds: 120
+  spawn-protection-seconds: 4
+  # Random spawns stay at least this far from every other fighter.
+  min-spawn-distance: 18
+  # Charged creeper fuse from spawn egg (ticks).
+  fuse-ticks: 30
+  # Primed TNT fuse from a placed block (ticks).
+  tnt-fuse-ticks: 40
+
 # Kill players who fall below this Y. The playable floor sits around Y -61,
 # the pit floor is -62 and the world bottom is -64, so -66 catches falls fast.
+# Players in the creeper arena are never killed by the plane; craters are real.
 killplane:
   enabled: true
   worlds:
@@ -87,16 +82,19 @@ respawn-bell:
   volume: 2.0
   pitch: 0.5
 
-# Battle pit PvP kit, taken with /kit.
+# Creeper Pit PvP kit, taken with /kit or /pit kit.
 kit:
   # Master switch for the /kit command and the automatic arena loadout.
   enabled: true
-  # Only allow /kit while in the battle pit.
+  # Only allow /kit while in the battle pit. Always enforced when
+  # clear-inventory is true, so a wipe can never happen outside the pit.
   require-battlepit: true
-  # Clear the player's inventory before giving the kit.
+  # Clear the player's inventory before giving the kit. Requires the pit-only
+  # mode above, so ordinary gear is never wiped without a saved copy.
   clear-inventory: true
   cooldown-seconds: 30
   # Arena gear is tagged in its persistent data container; stop players from
-  # dropping it or placing it in the world.
+  # dropping it or placing it in the world. Cobblestone, TNT, cobwebs and the
+  # water bucket remain placeable.
   prevent-drop: true
   prevent-place: true

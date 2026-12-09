@@ -1,0 +1,308 @@
+package gg.guab.minigames;
+
+import io.papermc.paper.datacomponent.DataComponentTypes;
+import io.papermc.paper.datacomponent.item.UseCooldown;
+import net.kyori.adventure.key.Key;
+import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
+import org.bukkit.attribute.Attribute;
+import org.bukkit.enchantments.Enchantment;
+import org.bukkit.entity.Player;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.PlayerInventory;
+import org.bukkit.inventory.meta.ItemMeta;
+import org.bukkit.inventory.meta.PotionMeta;
+import org.bukkit.persistence.PersistentDataType;
+import org.bukkit.potion.PotionEffect;
+import org.bukkit.potion.PotionEffectType;
+import org.bukkit.potion.PotionType;
+
+import java.util.List;
+import java.util.Set;
+
+/**
+ * The Creeper Pit loadout. Every slot is deliberately laid out so the kit can
+ * be rebuilt identically after a death or a kill restock.
+ */
+final class CreeperKit {
+
+    private static final String TAG = "creeper-kit-item";
+    private static final float COOLDOWN_SECONDS = 0.25f;
+
+    /** Slots that hold one Wind Charged splash potion each. */
+    static final Set<Integer> WIND_SLOTS = Set.of(
+            11, 12, 14, 15, 16, 17,
+            20, 21, 22, 23, 24, 25, 26,
+            29, 34);
+
+    /** Slots that are topped up after a kill. */
+    private static final Set<Integer> RESTOCK_SLOTS = Set.of(
+            1, 3, 7, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
+            20, 21, 22, 23, 24, 25, 26, 28, 29, 32, 34);
+
+    private CreeperKit() {
+    }
+
+    static NamespacedKey tagKey(GuabMinigamesPlugin plugin) {
+        return new NamespacedKey(plugin, TAG);
+    }
+
+    /**
+     * Wipes the inventory, applies the permanent effects and hands out the kit.
+     * Bound wedding rings are carried across the wipe: GuabMarriage restores
+     * them on respawn, and this used to clear them one tick later.
+     */
+    static void resetAndGive(GuabMinigamesPlugin plugin, Player player) {
+        List<KitCarryOver.Carried> carried = KitCarryOver.extract(player.getInventory(),
+                KitCarryOver::isWeddingRing);
+        clear(player);
+        applyEffects(player);
+        fill(plugin, player);
+        KitCarryOver.restore(player, carried);
+    }
+
+    static void clear(Player player) {
+        PlayerInventory inventory = player.getInventory();
+        inventory.clear();
+        inventory.setArmorContents(new ItemStack[4]);
+        inventory.setItemInOffHand(null);
+        player.setItemOnCursor(null);
+        inventory.setHeldItemSlot(0);
+    }
+
+    static void applyEffects(Player player) {
+        // Ambient + particles gives the translucent cyan-looking border swirl.
+        player.addPotionEffect(new PotionEffect(PotionEffectType.SPEED,
+                PotionEffect.INFINITE_DURATION, 1, true, true, true));
+        player.addPotionEffect(new PotionEffect(PotionEffectType.RESISTANCE,
+                PotionEffect.INFINITE_DURATION, 0, true, true, true));
+    }
+
+    static void clearEffects(Player player) {
+        player.removePotionEffect(PotionEffectType.SPEED);
+        player.removePotionEffect(PotionEffectType.RESISTANCE);
+    }
+
+    /** Writes the kit into the inventory without clearing; used by `/kit` when configured. */
+    static void give(GuabMinigamesPlugin plugin, Player player) {
+        List<KitCarryOver.Carried> carried = KitCarryOver.extract(player.getInventory(),
+                KitCarryOver::isWeddingRing);
+        fill(plugin, player);
+        KitCarryOver.restore(player, carried);
+    }
+
+    /** Writes every kit item over the current slots. */
+    private static void fill(GuabMinigamesPlugin plugin, Player player) {
+        PlayerInventory inventory = player.getInventory();
+
+        inventory.setHelmet(tag(plugin, armour(Material.CHAINMAIL_HELMET,
+                new Enchantment[]{Enchantment.PROTECTION},
+                new int[]{4})));
+        inventory.setChestplate(tag(plugin, armour(Material.CHAINMAIL_CHESTPLATE,
+                new Enchantment[]{Enchantment.BLAST_PROTECTION},
+                new int[]{4})));
+        inventory.setLeggings(tag(plugin, armour(Material.CHAINMAIL_LEGGINGS,
+                new Enchantment[]{Enchantment.BLAST_PROTECTION},
+                new int[]{4})));
+        inventory.setBoots(tag(plugin, armour(Material.CHAINMAIL_BOOTS,
+                new Enchantment[]{Enchantment.PROTECTION, Enchantment.FEATHER_FALLING},
+                new int[]{4, 4})));
+        inventory.setItemInOffHand(tag(plugin, new ItemStack(Material.TOTEM_OF_UNDYING)));
+
+        for (int slot = 0; slot <= 35; slot++) {
+            ItemStack item = build(plugin, slot);
+            if (item != null) {
+                inventory.setItem(slot, item);
+            }
+        }
+    }
+
+    private static ItemStack armour(Material material, Enchantment[] enchantments, int[] levels) {
+        ItemStack stack = new ItemStack(material);
+        ItemMeta meta = stack.getItemMeta();
+        if (meta != null) {
+            meta.setUnbreakable(true);
+            meta.addEnchant(Enchantment.UNBREAKING, 3, true);
+            for (int index = 0; index < enchantments.length; index++) {
+                meta.addEnchant(enchantments[index], levels[index], true);
+            }
+            stack.setItemMeta(meta);
+        }
+        return stack;
+    }
+
+    /** Builds the exact item for a slot, or {@code null} for an empty slot. */
+    static ItemStack build(GuabMinigamesPlugin plugin, int slot) {
+        return switch (slot) {
+            case 0 -> tool(plugin, Material.NETHERITE_SWORD, true,
+                    new Enchantment[]{Enchantment.SHARPNESS, Enchantment.SWEEPING_EDGE, Enchantment.UNBREAKING},
+                    new int[]{5, 3, 3});
+            case 1 -> cooldown(tag(plugin, new ItemStack(Material.CREEPER_SPAWN_EGG, 64)), "creeper_egg");
+            case 2 -> cooldown(tag(plugin, new ItemStack(Material.TNT, 32)), "creeper_tnt");
+            case 3 -> tag(plugin, new ItemStack(Material.ENDER_PEARL, 16));
+            case 4 -> tag(plugin, new ItemStack(Material.GOLDEN_APPLE, 64));
+            case 5 -> tag(plugin, new ItemStack(Material.COBBLESTONE, 64));
+            case 6 -> tool(plugin, Material.SHIELD, true,
+                    new Enchantment[0], new int[0]);
+            case 7 -> tag(plugin, new ItemStack(Material.COBWEB, 32));
+            case 8 -> tool(plugin, Material.BOW, true,
+                    new Enchantment[]{Enchantment.POWER, Enchantment.PUNCH, Enchantment.FLAME,
+                            Enchantment.UNBREAKING},
+                    new int[]{5, 2, 1, 3});
+            case 9 -> potion(plugin, Material.TIPPED_ARROW, PotionType.SLOWNESS, 10);
+            case 10 -> cooldown(tag(plugin, new ItemStack(Material.CREEPER_SPAWN_EGG, 64)), "creeper_egg");
+            case 11, 12, 14, 15, 16, 17, 20, 21, 22, 23, 24, 25, 26, 29, 34 ->
+                    potion(plugin, Material.SPLASH_POTION, PotionType.WIND_CHARGED, 1);
+            case 13 -> tag(plugin, new ItemStack(Material.TOTEM_OF_UNDYING));
+            case 18 -> potion(plugin, Material.TIPPED_ARROW, PotionType.STRONG_HARMING, 9);
+            case 19 -> cooldown(tag(plugin, new ItemStack(Material.CREEPER_SPAWN_EGG, 64)), "creeper_egg");
+            case 27 -> tag(plugin, new ItemStack(Material.WATER_BUCKET));
+            case 28 -> cooldown(tag(plugin, new ItemStack(Material.CREEPER_SPAWN_EGG, 64)), "creeper_egg");
+            case 30 -> tool(plugin, Material.GOLDEN_PICKAXE, true,
+                    new Enchantment[]{Enchantment.EFFICIENCY}, new int[]{5});
+            case 31 -> tool(plugin, Material.CROSSBOW, false,
+                    new Enchantment[]{Enchantment.QUICK_CHARGE, Enchantment.MULTISHOT,
+                            Enchantment.UNBREAKING},
+                    new int[]{3, 1, 3});
+            case 32 -> tag(plugin, new ItemStack(Material.ENDER_PEARL, 16));
+            case 33 -> tool(plugin, Material.NETHERITE_AXE, false,
+                    new Enchantment[]{Enchantment.SHARPNESS, Enchantment.EFFICIENCY},
+                    new int[]{5, 5});
+            case 35 -> tag(plugin, new ItemStack(Material.COBBLESTONE, 64));
+            default -> null;
+        };
+    }
+
+    private static ItemStack tool(GuabMinigamesPlugin plugin, Material material, boolean unbreakable,
+                                  Enchantment[] enchantments, int[] levels) {
+        ItemStack stack = new ItemStack(material);
+        ItemMeta meta = stack.getItemMeta();
+        if (meta != null) {
+            meta.setUnbreakable(unbreakable);
+            for (int index = 0; index < enchantments.length; index++) {
+                meta.addEnchant(enchantments[index], levels[index], true);
+            }
+            stack.setItemMeta(meta);
+        }
+        return tag(plugin, stack);
+    }
+
+    private static ItemStack potion(GuabMinigamesPlugin plugin, Material material,
+                                    PotionType type, int amount) {
+        ItemStack stack = new ItemStack(material, amount);
+        ItemMeta meta = stack.getItemMeta();
+        if (meta instanceof PotionMeta potionMeta) {
+            potionMeta.setBasePotionType(type);
+            stack.setItemMeta(potionMeta);
+        }
+        return tag(plugin, stack);
+    }
+
+    private static ItemStack tag(GuabMinigamesPlugin plugin, ItemStack item) {
+        ItemMeta meta = item.getItemMeta();
+        if (meta != null) {
+            meta.getPersistentDataContainer().set(tagKey(plugin), PersistentDataType.BYTE, (byte) 1);
+            item.setItemMeta(meta);
+        }
+        return item;
+    }
+
+    private static ItemStack cooldown(ItemStack item, String group) {
+        item.setData(DataComponentTypes.USE_COOLDOWN,
+                UseCooldown.useCooldown(COOLDOWN_SECONDS)
+                        .cooldownGroup(Key.key("guab", group))
+                        .build());
+        return item;
+    }
+
+    static boolean isKitItem(GuabMinigamesPlugin plugin, ItemStack item) {
+        if (item == null || item.getType().isAir()) {
+            return false;
+        }
+        ItemMeta meta = item.getItemMeta();
+        return meta != null && meta.getPersistentDataContainer()
+                .has(tagKey(plugin), PersistentDataType.BYTE);
+    }
+
+    /**
+     * Tops missing consumables back up to the table amounts after a kill. Items
+     * the player deliberately moved elsewhere are left alone; only the layout
+     * slot is refilled when it is empty or holds the same material.
+     */
+    static void restock(GuabMinigamesPlugin plugin, Player player) {
+        PlayerInventory inventory = player.getInventory();
+        for (int slot : RESTOCK_SLOTS) {
+            Material expected = expectedMaterial(slot);
+            if (expected == null) {
+                continue;
+            }
+            ItemStack current = inventory.getItem(slot);
+            if (current == null || current.getType().isAir()) {
+                inventory.setItem(slot, build(plugin, slot));
+                continue;
+            }
+            if (current.getType() == expected && current.getAmount() < expectedAmount(slot)) {
+                current.setAmount(expectedAmount(slot));
+            }
+        }
+        ItemStack offHand = inventory.getItemInOffHand();
+        if ((offHand == null || offHand.getType() != Material.TOTEM_OF_UNDYING)
+                && !KitCarryOver.isWeddingRing(offHand)) {
+            // Never overwrite a carried wedding ring with the kit totem.
+            inventory.setItemInOffHand(tag(plugin, new ItemStack(Material.TOTEM_OF_UNDYING)));
+        }
+        heal(player, 8.0);
+    }
+
+    static void heal(Player player, double amount) {
+        var maxHealth = player.getAttribute(Attribute.MAX_HEALTH);
+        double max = maxHealth == null ? 20.0 : maxHealth.getValue();
+        player.setHealth(Math.min(max, player.getHealth() + amount));
+    }
+
+    static boolean isKitSlot(int slot) {
+        return slot >= 0 && slot <= 35 && expectedMaterial(slot) != null;
+    }
+
+    static boolean isRestockSlot(int slot) {
+        return RESTOCK_SLOTS.contains(slot);
+    }
+
+    /** Pure slot table used by the kit builder and by unit tests. */
+    static Material expectedMaterial(int slot) {
+        return switch (slot) {
+            case 0 -> Material.NETHERITE_SWORD;
+            case 1, 10, 19, 28 -> Material.CREEPER_SPAWN_EGG;
+            case 2 -> Material.TNT;
+            case 3, 32 -> Material.ENDER_PEARL;
+            case 4 -> Material.GOLDEN_APPLE;
+            case 5, 35 -> Material.COBBLESTONE;
+            case 6 -> Material.SHIELD;
+            case 7 -> Material.COBWEB;
+            case 8 -> Material.BOW;
+            case 9, 18 -> Material.TIPPED_ARROW;
+            case 13 -> Material.TOTEM_OF_UNDYING;
+            case 11, 12, 14, 15, 16, 17, 20, 21, 22, 23, 24, 25, 26, 29, 34 ->
+                    Material.SPLASH_POTION;
+
+            case 27 -> Material.WATER_BUCKET;
+            case 30 -> Material.GOLDEN_PICKAXE;
+            case 31 -> Material.CROSSBOW;
+            case 33 -> Material.NETHERITE_AXE;
+            default -> null;
+        };
+    }
+
+    static int expectedAmount(int slot) {
+        return switch (slot) {
+            case 0, 6, 8, 11, 12, 13, 14, 15, 16, 17, 20, 21, 22, 23, 24, 25, 26,
+                    27, 29, 30, 31, 33, 34 -> 1;
+            case 1, 4, 5, 10, 19, 28, 35 -> 64;
+            case 2, 7 -> 32;
+            case 3, 32 -> 16;
+            case 9 -> 10;
+            case 18 -> 9;
+            default -> 0;
+        };
+    }
+}

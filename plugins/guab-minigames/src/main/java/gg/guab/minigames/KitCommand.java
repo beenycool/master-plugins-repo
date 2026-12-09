@@ -15,7 +15,7 @@ import org.bukkit.event.player.PlayerQuitEvent;
 
 import java.util.UUID;
 
-/** Gives the battle pit PvP kit, with a short cooldown. */
+/** Gives the Creeper Pit PvP kit, with a short cooldown. */
 public final class KitCommand implements CommandExecutor, Listener {
 
     private final GuabMinigamesPlugin plugin;
@@ -33,21 +33,32 @@ public final class KitCommand implements CommandExecutor, Listener {
             error(sender, "Only players can take a kit.");
             return true;
         }
+        take(player);
+        return true;
+    }
+
+    /** Shared by `/kit` and `/pit kit`; returns false when the kit was refused. */
+    public boolean take(Player player) {
         if (!plugin.getConfig().getBoolean("kit.enabled", true)) {
-            error(sender, "The battle pit kit is disabled.");
-            return true;
+            player.sendMessage(GuabMessages.error("Kit", "The creeper kit is disabled."));
+            return false;
         }
         if (!player.hasPermission("guab.kit.use")) {
-            error(sender, "You are not allowed to take a kit.");
-            return true;
+            player.sendMessage(GuabMessages.error("Kit", "You are not allowed to take a kit."));
+            return false;
         }
         if (player.isDead() || player.getHealth() <= 0.0) {
-            error(sender, "You cannot take a kit while dead.");
-            return true;
+            player.sendMessage(GuabMessages.error("Kit", "You cannot take a kit while dead."));
+            return false;
         }
-        if (plugin.getConfig().getBoolean("kit.require-battlepit", true) && !pit.inPit(player)) {
-            error(sender, "Join the battle pit first: /battlepit join");
-            return true;
+        boolean clearInventory = plugin.getConfig().getBoolean("kit.clear-inventory", true);
+        boolean requirePit = requiresBattlePit(
+                plugin.getConfig().getBoolean("kit.require-battlepit", true), clearInventory);
+        if (requirePit && !pit.inPit(player)) {
+            player.sendMessage(GuabMessages.error("Kit", clearInventory
+                    ? "The kit would clear your inventory, so join the battle pit first: /battlepit join"
+                    : "Join the battle pit first: /battlepit join"));
+            return false;
         }
 
         long cooldown = Math.max(0, plugin.getConfig().getLong("kit.cooldown-seconds", 30)) * 1000L;
@@ -56,26 +67,35 @@ public final class KitCommand implements CommandExecutor, Listener {
             String seconds = GuabMessages.seconds(remaining);
             plugin.actionBar(player, Component.text("Kit ready in " + seconds + "s",
                     NamedTextColor.RED), HudChannel.PRIORITY_HINT, 40);
-            error(sender, "Kit ready in " + seconds + "s.");
-            return true;
+            player.sendMessage(GuabMessages.error("Kit", "Kit ready in " + seconds + "s."));
+            return false;
         }
         cooldowns.start(player.getUniqueId(), cooldown);
 
-        if (plugin.getConfig().getBoolean("kit.clear-inventory", true)) {
-            BattleKit.resetAndGive(plugin, player);
+        if (clearInventory) {
+            CreeperKit.resetAndGive(plugin, player);
         } else {
-            BattleKit.give(plugin, player);
+            CreeperKit.applyEffects(player);
+            CreeperKit.give(plugin, player);
         }
         plugin.actionBar(player, Component.text("Kit equipped", NamedTextColor.GREEN),
                 HudChannel.PRIORITY_HINT, 40);
         player.sendMessage(Component.text("[Kit] ", NamedTextColor.GOLD)
-                .append(Component.text("Battle pit PvP kit equipped.", NamedTextColor.WHITE)));
+                .append(Component.text("Creeper Pit PvP kit equipped.", NamedTextColor.WHITE)));
         return true;
     }
 
     /** Called when a fighter joins or leaves so a fresh session starts ready. */
     void resetCooldown(UUID id) {
         cooldowns.clear(id);
+    }
+
+    /**
+     * A clearing kit may only run inside the pit: otherwise the reset would
+     * wipe an ordinary player's inventory with no saved copy to restore.
+     */
+    static boolean requiresBattlePit(boolean configured, boolean clearInventory) {
+        return configured || clearInventory;
     }
 
     void forget(UUID id) {

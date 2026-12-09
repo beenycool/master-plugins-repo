@@ -11,7 +11,9 @@ import org.bukkit.plugin.java.JavaPlugin;
 
 public final class GuabMinigamesPlugin extends JavaPlugin {
 
+    private CreeperArena creeperArena;
     private BattlePit pit;
+    private CreeperCombat creeperCombat;
     private KillPlane killPlane;
     private KitCommand kit;
 
@@ -21,6 +23,14 @@ public final class GuabMinigamesPlugin extends JavaPlugin {
 
     KitCommand kit() {
         return kit;
+    }
+
+    CreeperArena creeperArena() {
+        return creeperArena;
+    }
+
+    CreeperCombat creeperCombat() {
+        return creeperCombat;
     }
 
     /** Whether the shared battle pit loadout feature is enabled. */
@@ -56,13 +66,15 @@ public final class GuabMinigamesPlugin extends JavaPlugin {
     @Override
     public void onEnable() {
         saveDefaultConfig();
-        this.pit = new BattlePit(this);
+        this.creeperArena = new CreeperArena(this);
+        this.pit = new BattlePit(this, creeperArena);
         this.pit.start();
         getServer().getServicesManager().register(HudContextService.class,
                 new PitHudContext(this), this, ServicePriority.Normal);
+        this.creeperCombat = new CreeperCombat(this, pit, creeperArena);
+        this.creeperCombat.start();
         this.killPlane = new KillPlane(this);
         this.killPlane.start();
-        getServer().getPluginManager().registerEvents(new ArenaDecay(this, pit), this);
         getServer().getPluginManager().registerEvents(new KitProtectionListener(this), this);
 
         PluginCommand killPlaneCommand = getCommand("killplane");
@@ -87,8 +99,8 @@ public final class GuabMinigamesPlugin extends JavaPlugin {
             kitCommand.setExecutor(kit);
         }
 
-        getLogger().info("GuabMinigames ready (battle pit spawn "
-                + pit.formatLocation(pit.spawn()) + ").");
+        getLogger().info("GuabMinigames ready (creeper arena '" + creeperArena.worldName()
+                + "' generated on demand).");
     }
 
     @Override
@@ -97,9 +109,17 @@ public final class GuabMinigamesPlugin extends JavaPlugin {
             killPlane.stop();
             killPlane = null;
         }
+        if (creeperCombat != null) {
+            creeperCombat.stop();
+            creeperCombat = null;
+        }
         if (pit != null) {
             pit.stop();
             pit = null;
+        }
+        if (creeperArena != null) {
+            creeperArena.stop();
+            creeperArena = null;
         }
         kit = null;
         getLogger().info("GuabMinigames disabled.");
