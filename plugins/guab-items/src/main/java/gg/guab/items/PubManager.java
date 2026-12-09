@@ -1,5 +1,6 @@
 package gg.guab.items;
 
+import gg.guab.core.ActivityService;
 import gg.guab.core.HudChannel;
 import gg.guab.core.PointsService;
 import net.kyori.adventure.text.Component;
@@ -10,7 +11,6 @@ import org.bukkit.Bukkit;
 import org.bukkit.Color;
 import org.bukkit.Location;
 import org.bukkit.NamespacedKey;
-import org.bukkit.Particle;
 import org.bukkit.Sound;
 import org.bukkit.SoundCategory;
 import org.bukkit.World;
@@ -36,7 +36,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.ThreadLocalRandom;
 
 /**
  * Pints, the weighted drunk meter, hangovers, milestones and the pub
@@ -89,6 +88,12 @@ public final class PubManager {
             saveTask.cancel();
             saveTask = null;
         }
+        // The drunk aura is applied per tick; removing it here stops a disable
+        // from leaving stale potion effects on everyone still online.
+        for (Player player : Bukkit.getOnlinePlayers()) {
+            DrunkEffects.clear(player);
+        }
+        lastTier.clear();
         saveIfDirty();
         removeHologram();
     }
@@ -154,9 +159,25 @@ public final class PubManager {
         return DrunkEffects.forUnits(units).label();
     }
 
-    private static DrunkEffects.Tier nextTier(DrunkEffects.Tier tier) {
-        DrunkEffects.Tier[] tiers = DrunkEffects.Tier.values();
-        return tier.ordinal() + 1 < tiers.length ? tiers[tier.ordinal() + 1] : null;
+    private static Component pill(DrunkEffects.Tier tier, double units) {
+        return Component.text(tier.label(), tier.colour())
+                .append(Component.text(" · ", NamedTextColor.DARK_GRAY))
+                .append(Component.text(String.format(Locale.ROOT, "%.1f", units) + "u",
+                        NamedTextColor.AQUA));
+    }
+
+    /** One-off hint above the meter lane; used for the rare stumble. */
+    private void sendHint(Player player, Component message) {
+        HudChannel channel = plugin.hudChannel();
+        if (channel != null) {
+            channel.send(player, message, HudChannel.PRIORITY_HINT, 40);
+            return;
+        }
+        if (plugin.preferences() != null
+                && !plugin.preferences().actionbar(player.getUniqueId())) {
+            return;
+        }
+        player.sendActionBar(message);
     }
 
     private static void playTierChime(Player player) {
@@ -206,21 +227,40 @@ public final class PubManager {
     }
 
     /**
-     * Applies the happy-hour discount to a pub price. {@link BeerService} charges
-     * whatever unit price its caller passes in, so commands and menus should price
-     * through this method instead of reading {@link BeerStyle#price()} directly.
+     * Applies the happy-hour discount to a base pub price for display or a
+     * direct charge. Purchases through {@link BeerService} pass the base
+     * {@link BeerStyle#price()} and let the service apply this exactly once.
      */
     public int pubPrice(int basePrice) {
+        return discountedPrice(basePrice, happyHourActive(),
+                plugin.getConfig().getInt("pub.happy-hour.price-divisor", 2));
+    }
+
+    /**
+     * Pure discount maths, shared by the live price and the unit tests. The base
+     * price is discounted once; callers must never feed an already-discounted
+     * price back in.
+     */
+    static int discountedPrice(int basePrice, boolean happyHourActive, int divisor) {
         int price = Math.max(0, basePrice);
-        if (price == 0 || !happyHourActive()) {
+        if (price == 0 || !happyHourActive) {
             return price;
         }
-        int divisor = Math.max(2, plugin.getConfig().getInt("pub.happy-hour.price-divisor", 2));
-        return Math.max(1, price / divisor);
+        return Math.max(1, price / Math.max(2, divisor));
     }
 
     private static boolean inBattlePit(Player player) {
         return player.hasMetadata("guab.battlepit") || player.hasMetadata("battlepit");
+    }
+
+    /**
+     * Activities lease themselves to {@link ActivityService}; when the lease says
+     * pranks/ambience are suppressed (pit, darts, cinema), the drunk aura stays off.
+     */
+    private static boolean activitySuppresses(Player player) {
+        ActivityService activity = Bukkit.getServicesManager().load(ActivityService.class);
+        return activity != null && activity.suppresses(player.getUniqueId(),
+                ActivityService.ActivityFlags::suppressPranks);
     }
 
     private boolean dartsPlaying(UUID player) {
@@ -398,34 +438,21 @@ public final class PubManager {
             if (previous != null && tier.level() < previous.level()) {
                 playTierChime(player);
             }
-            if (plugin.darts() == null || !plugin.darts().isPlaying(id)) {
-                // The passive meter must never sit on top of BattlePit's hint lane,
-                // and while darts owns the bar it stays out of the way too. Outside
-                // those states only a tier change or standing in the pub is worth a
-                // repaint, instead of blocking the bar every second.
-                boolean tierChanged = previous == null || previous != tier;
-                if (!suppressed && (tierChanged || inPub(player))) {
-                    Component bar = Component.text("Pints ", NamedTextColor.GOLD)
-                            .append(Component.text(pints(id), NamedTextColor.WHITE))
-                            .append(Component.text("  ·  ", NamedTextColor.DARK_GRAY))
-                            .append(Component.text(String.format(Locale.ROOT, "%.1f", units) + " units",
-                                    NamedTextColor.AQUA))
-                            .append(Component.text("  ·  ", NamedTextColor.DARK_GRAY))
-                            .append(Component.text(tier.label(), tier.colour()));
-                    DrunkEffects.Tier next = nextTier(tier);
-                    if (next != null) {
-                        bar = bar.append(Component.text("  ·  ", NamedTextColor.DARK_GRAY))
-                                .append(Component.text(String.format(Locale.ROOT, "%.1f", next.minimumUnits())
-                                        + " to " + next.label(), NamedTextColor.GRAY));
-                    }
-                    sendMeter(player, bar);
-                }
+            // The passive meter is a compact pill, and only on a tier change or
+            // while the player is actually in the pub. BattlePit and darts keep
+            // their own hint lane.
+            boolean tierChanged = previous == null || previous != tier;
+            if (!suppressed && (tierChanged || inPub(player))) {
+                sendMeter(player, pill(tier, units));
             }
-            if (tier.level() >= 3 && ThreadLocalRandom.current().nextInt(100) < 8) {
-                player.getWorld().spawnParticle(Particle.NOTE,
-                        player.getLocation().add(0, 2.2, 0), 1, 0.35, 0.4, 0.35, 0.0);
+            if (!suppressed && DrunkEffects.maybeStumble(player, tier)) {
+                sendHint(player, Component.text("You stumble.", NamedTextColor.GOLD));
             }
-            DrunkEffects.ambient(player, tier, tickCounter);
+            // The amber ring is pub ambience: never draw it over the pit, darts
+            // room or cinema, even when the drunk tier is high.
+            if (!suppressed && !activitySuppresses(player)) {
+                DrunkEffects.ambient(player, tier, tickCounter);
+            }
         }
         if (hologramDirty) {
             updateHologram();
@@ -474,7 +501,7 @@ public final class PubManager {
                 int reward = milestone.getValue();
                 PointsService points = points();
                 if (points != null && reward > 0) {
-                    points.add(player.getUniqueId(), reward);
+                    points.add(player.getUniqueId(), reward, "Pub (milestone)");
                 }
                 Bukkit.broadcast(prefix().append(Component.text(
                         player.getName() + " has drunk their " + ordinal(threshold) + " pint!  (+"

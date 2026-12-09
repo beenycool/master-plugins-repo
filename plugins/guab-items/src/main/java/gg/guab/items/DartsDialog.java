@@ -32,8 +32,8 @@ public final class DartsDialog {
 
         List<DialogBody> body = List.of(
                 DialogBody.plainMessage(Component.text(
-                        "We'll teleport you to the darts room with a bow. "
-                                + "Aim at the target and shoot; three arrows per visit, finish on a double.",
+                        "We'll send you to the darts room with a dart. "
+                                + "Right-click to throw; three darts per visit, finish on a double.",
                         NamedTextColor.GRAY), 280),
                 DialogBody.plainMessage(Component.text(
                         "Balance " + balance + " points   ·   Legs won " + stats.legsWon()
@@ -43,32 +43,17 @@ public final class DartsDialog {
 
         List<ActionButton> actions = new ArrayList<>();
         for (int mode : new int[]{101, 301, 501}) {
-            actions.add(ActionButton.builder(Component.text(mode + " · " + modeName(mode), modeColour(mode)))
-                    .tooltip(Component.text("Start a " + mode + " leg. Three arrows per visit, double out."))
-                    .width(110)
-                    .action(DialogAction.customClick(
-                            (DialogResponseView response, Audience audience) -> {
-                                if (audience instanceof Player clicker) {
-                                    plugin.getServer().getScheduler().runTask(plugin,
-                                            () -> plugin.darts().startGame(clicker, mode,
-                                                    plugin.darts().config().legsToWin()));
-                                }
-                            },
-                            options()))
-                    .build());
+            actions.add(GuabDialogFactory.button(plugin,
+                    Component.text(mode + " · " + modeName(mode), modeColour(mode)),
+                    Component.text("Start a " + mode + " leg. Three darts per visit, double out."),
+                    110,
+                    clicker -> plugin.darts().startGame(clicker, mode,
+                            plugin.darts().config().legsToWin())));
         }
-        actions.add(ActionButton.builder(Component.text("My darts stats", NamedTextColor.AQUA))
-                .tooltip(Component.text("Career legs, 180s, checkouts and best leg."))
-                .width(150)
-                .action(DialogAction.customClick(
-                        (DialogResponseView response, Audience audience) -> {
-                            if (audience instanceof Player clicker) {
-                                plugin.getServer().getScheduler().runTask(plugin,
-                                        () -> openStats(plugin, clicker));
-                            }
-                        },
-                        options()))
-                .build());
+        actions.add(GuabDialogFactory.button(plugin,
+                Component.text("My darts stats", NamedTextColor.AQUA),
+                Component.text("Career legs, 180s, checkouts and best leg."), 150,
+                clicker -> openStats(plugin, clicker)));
         actions.add(backToHub(plugin));
 
         player.showDialog(build(
@@ -141,17 +126,10 @@ public final class DartsDialog {
                         NamedTextColor.GOLD), 280));
 
         List<ActionButton> actions = new ArrayList<>();
-        actions.add(ActionButton.builder(Component.text("Back to the board", NamedTextColor.YELLOW))
-                .width(160)
-                .action(DialogAction.customClick(
-                        (DialogResponseView response, Audience audience) -> {
-                            if (audience instanceof Player clicker) {
-                                plugin.getServer().getScheduler().runTask(plugin,
-                                        () -> openMenu(plugin, clicker));
-                            }
-                        },
-                        options()))
-                .build());
+        actions.add(GuabDialogFactory.button(plugin,
+                Component.text("Back to the board", NamedTextColor.YELLOW),
+                Component.text("Return to the dartboard menu."), 160,
+                clicker -> openMenu(plugin, clicker)));
         actions.add(backToHub(plugin));
 
         player.showDialog(build(

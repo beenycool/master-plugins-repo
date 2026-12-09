@@ -61,7 +61,27 @@ public final class ItemFactory {
         applyModel(meta, type.itemModel());
         meta.getPersistentDataContainer().set(typeKey, PersistentDataType.STRING, type.id());
         stack.setItemMeta(meta);
+        applyGadgetCooldown(stack, type);
         return stack;
+    }
+
+    /**
+     * Native 26.3 cooldown metadata for the gadgets, so the hotbar sweep is the
+     * client's own instead of a custom bar. Beer has its own component.
+     */
+    private void applyGadgetCooldown(ItemStack stack, ItemType type) {
+        int seconds = switch (type) {
+            case WIND_CHARGE -> plugin.config().windChargeCooldownSeconds();
+            case JUMP_BOOST -> plugin.config().cloudStepCooldownSeconds();
+            default -> 0;
+        };
+        if (seconds <= 0) {
+            return;
+        }
+        stack.setData(DataComponentTypes.USE_COOLDOWN, UseCooldown
+                .useCooldown((float) seconds)
+                .cooldownGroup(Key.key("guab", type.id()))
+                .build());
     }
 
     public ItemStack createMilk() {
@@ -288,6 +308,7 @@ public final class ItemFactory {
         applyModel(meta, type.itemModel());
         meta.getPersistentDataContainer().set(typeKey, PersistentDataType.STRING, type.id());
         copy.setItemMeta(meta);
+        applyGadgetCooldown(copy, type);
         return copy;
     }
 }

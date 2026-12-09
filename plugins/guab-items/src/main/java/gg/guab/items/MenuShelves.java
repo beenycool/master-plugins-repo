@@ -102,6 +102,11 @@ public final class MenuShelves implements Listener {
         }
     }
 
+    /** Remove the cosmetic bottle displays on shutdown; enable/reload restocks them. */
+    public void stop() {
+        removeStaleDisplays();
+    }
+
     private void spawnBottle(Location location, BeerBrand brand) {
         ItemStack bottle = plugin.items().createBeer(brand, 1);
         try {

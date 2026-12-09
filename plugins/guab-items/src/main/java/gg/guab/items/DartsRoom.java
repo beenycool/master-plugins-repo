@@ -1,5 +1,7 @@
 package gg.guab.items;
 
+import gg.guab.core.ActivityLease;
+import gg.guab.core.ActivityService;
 import gg.guab.core.HudChannel;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
@@ -16,36 +18,33 @@ import org.bukkit.WorldCreator;
 import org.bukkit.WorldType;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
-import org.bukkit.enchantments.Enchantment;
-import org.bukkit.entity.Arrow;
 import org.bukkit.entity.Display;
 import org.bukkit.entity.ItemDisplay;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.TextDisplay;
 import org.bukkit.event.EventHandler;
-import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
-import org.bukkit.event.entity.ProjectileHitEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
-import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.PlayerInventory;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.util.Transformation;
-import org.bukkit.util.Vector;
 import org.joml.AxisAngle4f;
 import org.joml.Vector3f;
 
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /**
- * The dedicated darts room. Players are teleported to an oche, given a bow, and
- * shoot arrows at the target block. The arrow impact is scored by the same
- * {@link DartsGeometry} as the old pub board.
+ * The dedicated darts room. Players are teleported to a railed oche, handed a
+ * physical dart and throw it at the target block. The throw, flight and impact
+ * visuals live in {@link DartsThrows}; scoring is still the shared
+ * {@link DartsGeometry}.
  */
 public final class DartsRoom implements Listener {
 
@@ -54,8 +53,6 @@ public final class DartsRoom implements Listener {
     private static final int TARGET_Y = 67;
     private static final int TARGET_Z = -6;
     public static final double BOARD_RADIUS = 1.5;
-    /** How far a player may shuffle around their oche while a leg is live. */
-    private static final double OCHE_RADIUS = 0.6;
     private static final int[] GLASS_LIGHTS = {-3, 0, 3};
     private static final double[][] OCHES = {
             {0.5, 6.5}, {-2.5, 6.5}, {3.5, 6.5}, {0.5, 4.5}
@@ -69,6 +66,7 @@ public final class DartsRoom implements Listener {
     private final NamespacedKey liveKey;
     private final Map<UUID, ReturnState> returns = new HashMap<>();
     private final Map<UUID, Integer> slots = new HashMap<>();
+    private final Map<UUID, ActivityLease> leases = new HashMap<>();
     private World world;
     private ItemDisplay boardDisplay;
     private TextDisplay liveBoard;
@@ -93,31 +91,40 @@ public final class DartsRoom implements Listener {
         if (returns.containsKey(player.getUniqueId()) && isInRoom(player)) {
             return true;
         }
+        // A world change without endGame leaves slots/leases behind. Never let
+        // that stale state pin an oche or overwrite the real return point.
+        release(player);
         int slot = nextSlot();
+        if (slot == DartsSlots.NO_SLOT) {
+            player.sendMessage(Component.text("[Darts] ", NamedTextColor.GOLD)
+                    .append(Component.text("The darts room is full (4 players).",
+                            NamedTextColor.YELLOW)));
+            return false;
+        }
         slots.put(player.getUniqueId(), slot);
         returns.put(player.getUniqueId(), new ReturnState(player.getLocation().clone(), player.getGameMode()));
         player.teleport(oche(roomWorld, slot));
         player.setGameMode(GameMode.ADVENTURE);
         giveKit(player);
+        lease(player);
         boolean beginner = plugin.darts().config().beginnerAssist();
         player.showTitle(net.kyori.adventure.title.Title.title(
                 Component.text("DARTS", NamedTextColor.GOLD),
-                Component.text("Aim at the target · 3 darts · "
+                Component.text("Throw the dart · 3 darts · "
                         + (beginner ? "beginner assist" : "double out"), NamedTextColor.GRAY),
                 net.kyori.adventure.title.Title.Times.times(
                         java.time.Duration.ofMillis(150),
                         java.time.Duration.ofMillis(1100),
                         java.time.Duration.ofMillis(350))));
         player.sendMessage(Component.text("[Darts] ", NamedTextColor.GOLD)
-                .append(Component.text("You are locked on the oche. Shoot the target with the bow. /darts quit to leave.",
+                .append(Component.text("Right-click the dart to throw. /darts quit to leave.",
                         NamedTextColor.GRAY)));
         return true;
     }
 
     public void exit(Player player) {
-        ReturnState state = returns.remove(player.getUniqueId());
-        slots.remove(player.getUniqueId());
-        removeKit(player);
+        ReturnState state = returns.get(player.getUniqueId());
+        release(player);
         if (state != null) {
             player.teleport(state.location());
             player.setGameMode(state.gameMode());
@@ -131,10 +138,78 @@ public final class DartsRoom implements Listener {
                 .append(Component.text("Back to the pub.", NamedTextColor.GRAY)));
     }
 
+    /**
+     * Drop every trace of the room for a player without teleporting them. Safe
+     * to call after a world change, when {@link #exit(Player)} would drag the
+     * player back to an oche they have already left.
+     */
+    public void release(Player player) {
+        releaseState(player.getUniqueId());
+        removeKit(player);
+    }
+
+    private void releaseState(UUID player) {
+        returns.remove(player);
+        slots.remove(player);
+        releaseLease(player);
+    }
+
+    /**
+     * Release every tracked player, including those who left the room world
+     * before their leg ended. Used as the shutdown backstop: no oche, return
+     * point or {@link ActivityLease} may survive disable.
+     */
+    public void releaseAll() {
+        for (UUID player : trackedPlayers(slots.keySet(), returns.keySet(), leases.keySet())) {
+            releaseState(player);
+            Player online = Bukkit.getPlayer(player);
+            if (online != null) {
+                removeKit(online);
+            }
+        }
+        slots.clear();
+        returns.clear();
+        leases.clear();
+    }
+
+    /** Union of every map an occupant can appear in; package-private for tests. */
+    static Set<UUID> trackedPlayers(Collection<UUID> slots,
+                                    Collection<UUID> returns,
+                                    Collection<UUID> leases) {
+        Set<UUID> tracked = new HashSet<>(slots);
+        tracked.addAll(returns);
+        tracked.addAll(leases);
+        return tracked;
+    }
+
     /** Called on disconnect: keep the return point for the next login. */
     public void handleQuit(Player player) {
-        slots.remove(player.getUniqueId());
-        removeKit(player);
+        release(player);
+    }
+
+    /**
+     * Claim the player for the darts activity so the pub quiz, pranks and other
+     * ambient chatter stay out of the room.
+     */
+    private void lease(Player player) {
+        releaseLease(player.getUniqueId());
+        ActivityService service = Bukkit.getServicesManager().load(ActivityService.class);
+        if (service == null) {
+            return;
+        }
+        // A dart leg must stay uninterrupted: no prank, no natural rickroll and
+        // no kill-plane rescue while the player is on the oche.
+        ActivityService.ActivityFlags flags = new ActivityService.ActivityFlags(
+                true, true, true, false, false, false, "Darts");
+        leases.put(player.getUniqueId(), service.lease(plugin, player.getUniqueId(),
+                ActivityService.Activity.DARTS, flags));
+    }
+
+    private void releaseLease(UUID player) {
+        ActivityLease lease = leases.remove(player);
+        if (lease != null) {
+            lease.close();
+        }
     }
 
     public boolean isInRoom(Player player) {
@@ -149,113 +224,12 @@ public final class DartsRoom implements Listener {
         return DartsGeometry.centre(new Location(roomWorld, TARGET_X, TARGET_Y, TARGET_Z), BlockFace.SOUTH);
     }
 
-    private boolean isTarget(Block block) {
+    boolean isTarget(Block block) {
         return block.getWorld().getName().equals(WORLD_NAME)
                 && block.getX() >= TARGET_X - 1 && block.getX() <= TARGET_X + 1
                 && block.getY() >= TARGET_Y - 1 && block.getY() <= TARGET_Y + 1
                 && block.getZ() == TARGET_Z
                 && block.getType() == Material.TARGET;
-    }
-
-    /**
-     * The wall immediately behind and around the 3x3 target. Arrows landing
-     * here are clear misses rather than shots that vanish without using a dart.
-     */
-    private boolean isTargetWall(Block block) {
-        return block.getWorld().getName().equals(WORLD_NAME)
-                && block.getZ() == TARGET_Z - 1
-                && Math.abs(block.getX() - TARGET_X) <= 2
-                && Math.abs(block.getY() - TARGET_Y) <= 2;
-    }
-
-    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
-    public void onArrowHit(ProjectileHitEvent event) {
-        if (!(event.getEntity() instanceof Arrow arrow)
-                || !(arrow.getShooter() instanceof Player player)
-                || event.getHitBlock() == null
-                || !plugin.darts().isPlaying(player.getUniqueId())
-                || !isInRoom(player)) {
-            return;
-        }
-        Block hitBlock = event.getHitBlock();
-        boolean onTarget = event.getHitBlockFace() == BlockFace.SOUTH && isTarget(hitBlock);
-        if (!onTarget && !isTargetWall(hitBlock)) {
-            return;
-        }
-        Location point = arrow.getLocation().clone();
-        arrow.setPickupStatus(Arrow.PickupStatus.DISALLOWED);
-        arrow.setPersistent(false);
-        Bukkit.getScheduler().runTaskLater(plugin, arrow::remove, 100L);
-        if (onTarget) {
-            player.getWorld().playSound(point, "guab:dart_thud", 0.8f, 1.0f);
-            stickDart(point);
-            plugin.darts().scoreArrow(player, point);
-        } else {
-            player.getWorld().playSound(point, "guab:dart_miss", 0.8f, 0.9f);
-            plugin.darts().scoreMiss(player);
-        }
-    }
-
-    /** A short-lived 3D dart stuck in the board, so the impact reads physically. */
-    private void stickDart(Location point) {
-        World roomWorld = point.getWorld();
-        if (roomWorld == null) {
-            return;
-        }
-        ItemDisplay display = roomWorld.spawn(point, ItemDisplay.class, entity -> {
-            ItemStack dart = new ItemStack(Material.ARROW);
-            ItemMeta meta = dart.getItemMeta();
-            NamespacedKey model = NamespacedKey.fromString("guab:dart");
-            if (model != null) {
-                meta.setItemModel(model);
-            }
-            dart.setItemMeta(meta);
-            entity.setItemStack(dart);
-            entity.setItemDisplayTransform(ItemDisplay.ItemDisplayTransform.FIXED);
-            entity.setBillboard(Display.Billboard.FIXED);
-            entity.setPersistent(false);
-            entity.setViewRange(1.0f);
-        });
-        Bukkit.getScheduler().runTaskLater(plugin, display::remove, 100L);
-    }
-
-    /**
-     * Keep the player near their oche while a leg is live, but allow a small
-     * amount of natural movement instead of snapping them every tick. Looking
-     * and vertical motion are always free.
-     */
-    @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
-    public void onMove(PlayerMoveEvent event) {
-        Player player = event.getPlayer();
-        if (!isInRoom(player) || !plugin.darts().isPlaying(player.getUniqueId())) {
-            return;
-        }
-        Location from = event.getFrom();
-        Location to = event.getTo();
-        if (from.getWorld() == null || to.getWorld() == null
-                || !from.getWorld().equals(to.getWorld())
-                || from.distanceSquared(to) > 4.0) {
-            return;
-        }
-        Integer slot = slots.get(player.getUniqueId());
-        if (slot == null) {
-            return;
-        }
-        Location oche = oche(to.getWorld(), slot);
-        double dx = to.getX() - oche.getX();
-        double dz = to.getZ() - oche.getZ();
-        double distanceSquared = dx * dx + dz * dz;
-        if (distanceSquared <= OCHE_RADIUS * OCHE_RADIUS) {
-            return;
-        }
-        double scale = OCHE_RADIUS / Math.sqrt(distanceSquared);
-        Location fixed = to.clone();
-        fixed.setX(oche.getX() + dx * scale);
-        fixed.setZ(oche.getZ() + dz * scale);
-        fixed.setY(to.getY());
-        fixed.setYaw(to.getYaw());
-        fixed.setPitch(to.getPitch());
-        event.setTo(fixed);
     }
 
     @EventHandler
@@ -271,8 +245,8 @@ public final class DartsRoom implements Listener {
             giveKit(player);
             return;
         }
-        ReturnState state = returns.remove(player.getUniqueId());
-        slots.remove(player.getUniqueId());
+        ReturnState state = returns.get(player.getUniqueId());
+        release(player);
         Location destination = state == null ? fallback() : state.location();
         if (destination != null) {
             Bukkit.getScheduler().runTask(plugin, () -> {
@@ -290,8 +264,8 @@ public final class DartsRoom implements Listener {
         World roomWorld = Bukkit.getWorld(WORLD_NAME);
         if (roomWorld != null) {
             for (Player player : new java.util.ArrayList<>(roomWorld.getPlayers())) {
-                removeKit(player);
-                ReturnState state = returns.remove(player.getUniqueId());
+                ReturnState state = returns.get(player.getUniqueId());
+                release(player);
                 Location destination = state == null ? fallback() : state.location();
                 if (destination != null) {
                     player.teleport(destination);
@@ -356,7 +330,8 @@ public final class DartsRoom implements Listener {
 
     private Location oche(World roomWorld, int slot) {
         double[] point = OCHES[Math.floorMod(slot, OCHES.length)];
-        return new Location(roomWorld, point[0], 65.0, point[1], 180.0f, 0.0f);
+        // Floor blocks sit at y=65, so players stand on y=66.
+        return new Location(roomWorld, point[0], 66.0, point[1], 180.0f, 0.0f);
     }
 
     private Location fallback() {
@@ -396,13 +371,17 @@ public final class DartsRoom implements Listener {
                 roomWorld.getBlockAt(x, y, TARGET_Z).setType(Material.TARGET, false);
             }
         }
+        // One low physical rail per oche instead of teleporting players back.
+        for (int slot = OCHES.length - 1; slot >= 0; slot--) {
+            buildOche(roomWorld, slot);
+        }
         cleanupSigns(roomWorld);
         spawnBoardDisplay(roomWorld);
         spawnLiveBoard(roomWorld);
         sign(roomWorld, new Location(roomWorld, 0.5, 68.0, 6.0),
                 Component.text("DARTS", NamedTextColor.GOLD)
                         .append(Component.newline())
-                        .append(Component.text("Aim at the target", NamedTextColor.WHITE))
+                        .append(Component.text("Right-click to throw", NamedTextColor.WHITE))
                         .append(Component.newline())
                         .append(Component.text("3 darts · double out", NamedTextColor.GRAY))
                         .append(Component.newline())
@@ -411,6 +390,26 @@ public final class DartsRoom implements Listener {
                 Component.text("WETHERSPOONS DARTS", NamedTextColor.GOLD));
         roomWorld.getChunkAt(0, 0).load();
         roomWorld.getChunkAt(TARGET_X >> 4, TARGET_Z >> 4).load();
+    }
+
+    /**
+     * A one-block oak rail around an oche. It replaces the old
+     * PlayerMoveEvent cage with real blocks: the eye line sits just above the
+     * rail, so the board stays clear while the player cannot wander off the
+     * throwing spot. The rail is part of the room build, set once.
+     */
+    private void buildOche(World roomWorld, int slot) {
+        double[] point = OCHES[Math.floorMod(slot, OCHES.length)];
+        int x = (int) Math.floor(point[0]);
+        int z = (int) Math.floor(point[1]);
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                if (dx == 0 && dz == 0) {
+                    continue;
+                }
+                roomWorld.getBlockAt(x + dx, 66, z + dz).setType(Material.OAK_FENCE, false);
+            }
+        }
     }
 
     private void sign(World roomWorld, Location location, Component text) {
@@ -523,51 +522,34 @@ public final class DartsRoom implements Listener {
 
     private void giveKit(Player player) {
         removeKit(player);
-        PlayerInventory inventory = player.getInventory();
-
-        ItemStack bow = new ItemStack(Material.BOW);
-        ItemMeta bowMeta = bow.getItemMeta();
-        bowMeta.displayName(Component.text("Darts Bow", NamedTextColor.GOLD));
-        bowMeta.setUnbreakable(true);
-        NamespacedKey handModel = NamespacedKey.fromString("guab:dart_hand");
-        if (handModel != null) {
-            bowMeta.setItemModel(handModel);
-        }
-        // Infinity keeps a long 501 match from running out of darts between legs.
-        bowMeta.addEnchant(Enchantment.INFINITY, 1, true);
-        bowMeta.getPersistentDataContainer().set(bowKey, PersistentDataType.BYTE, (byte) 1);
-        bow.setItemMeta(bowMeta);
-        inventory.addItem(bow).values()
-                .forEach(leftover -> player.getWorld().dropItemNaturally(player.getLocation(), leftover));
-
-        ItemStack arrows = new ItemStack(Material.ARROW, 1);
-        ItemMeta arrowMeta = arrows.getItemMeta();
-        arrowMeta.displayName(Component.text("Darts Arrows", NamedTextColor.GRAY));
-        arrowMeta.getPersistentDataContainer().set(arrowKey, PersistentDataType.BYTE, (byte) 1);
-        arrows.setItemMeta(arrowMeta);
-        inventory.addItem(arrows).values()
+        ItemStack dart = plugin.dartThrows().createThrower();
+        player.getInventory().addItem(dart).values()
                 .forEach(leftover -> player.getWorld().dropItemNaturally(player.getLocation(), leftover));
     }
 
     private void removeKit(Player player) {
         PlayerInventory inventory = player.getInventory();
+        DartsThrows darts = plugin.dartThrows();
         ItemStack[] contents = inventory.getContents();
         for (int slot = 0; slot < contents.length; slot++) {
             ItemStack item = contents[slot];
             if (item == null) {
                 continue;
             }
-            if (isDartsBow(item)
-                    || item.getItemMeta().getPersistentDataContainer().has(arrowKey, PersistentDataType.BYTE)) {
+            if ((darts != null && darts.isThrower(item)) || isLegacyKit(item)) {
                 inventory.setItem(slot, null);
             }
         }
     }
 
-    /** True when the stack is the darts-room bow handed out at the oche. */
-    public boolean isDartsBow(ItemStack stack) {
-        return stack != null
-                && stack.getItemMeta().getPersistentDataContainer().has(bowKey, PersistentDataType.BYTE);
+    /** Cleans up the pre-Cloud-Step bow/arrow kit from an older build. */
+    private boolean isLegacyKit(ItemStack stack) {
+        if (stack == null || !stack.hasItemMeta()) {
+            return false;
+        }
+        var data = stack.getItemMeta().getPersistentDataContainer();
+        return data.has(bowKey, PersistentDataType.BYTE)
+                || data.has(arrowKey, PersistentDataType.BYTE);
     }
 
     private record ReturnState(Location location, GameMode gameMode) {

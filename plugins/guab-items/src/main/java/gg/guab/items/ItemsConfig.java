@@ -22,8 +22,10 @@ public record ItemsConfig(
         double windChargeKnockbackVertical,
         boolean windChargeConsume,
         int windChargeCooldownSeconds,
-        int jumpBoostAmplifier,
-        int jumpBoostCooldownSeconds,
+        int cloudStepCharges,
+        double cloudStepJumpVelocity,
+        int cloudStepCooldownSeconds,
+        int cloudStepSoftLandingSeconds,
         int beerCooldownSeconds,
         int beerTapCooldownSeconds,
         double beerConsumeSeconds,
@@ -44,8 +46,11 @@ public record ItemsConfig(
                 Math.clamp(cfg.getDouble("wind-charge.knockback-vertical", 0.35), -2.0, 5.0),
                 cfg.getBoolean("wind-charge.consume", true),
                 Math.max(0, cfg.getInt("wind-charge.cooldown-seconds", 8)),
-                Math.clamp(cfg.getInt("jump-boost.amplifier", 2), 0, 255),
-                Math.max(0, cfg.getInt("jump-boost.cooldown-seconds", 30)),
+                Math.clamp(cfg.getInt("cloud-step.charges", 3), 1, CloudStep.MAX_CHARGES),
+                Math.clamp(cfg.getDouble("cloud-step.jump-velocity", 0.72), 0.3, 1.6),
+                Math.max(0, cfg.getInt("cloud-step.cooldown-seconds",
+                        cfg.getInt("jump-boost.cooldown-seconds", 30))),
+                Math.max(0, cfg.getInt("cloud-step.soft-landing-seconds", 4)),
                 Math.max(0, cfg.getInt("beer.cooldown-seconds", 2)),
                 Math.max(0, cfg.getInt("beer.tap-cooldown-seconds", 1)),
                 Math.clamp(cfg.getDouble("beer.consume-seconds", 1.1), 0.2, 5.0),
@@ -120,7 +125,11 @@ public record ItemsConfig(
         return windChargeCooldownSeconds * 1000L;
     }
 
-    public long jumpBoostCooldownMillis() {
-        return jumpBoostCooldownSeconds * 1000L;
+    public long cloudStepCooldownMillis() {
+        return cloudStepCooldownSeconds * 1000L;
+    }
+
+    public long cloudStepSoftLandingMillis() {
+        return cloudStepSoftLandingSeconds * 1000L;
     }
 }

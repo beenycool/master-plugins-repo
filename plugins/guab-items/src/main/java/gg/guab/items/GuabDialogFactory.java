@@ -77,7 +77,13 @@ public final class GuabDialogFactory {
                         (DialogResponseView response, Audience audience) -> {
                             if (audience instanceof Player player) {
                                 plugin.getServer().getScheduler().runTask(plugin,
-                                        () -> action.accept(player, response));
+                                        () -> {
+                                            // The one-tick delay is enough for a
+                                            // click to outlive a disconnect.
+                                            if (plugin.isEnabled() && player.isOnline()) {
+                                                action.accept(player, response);
+                                            }
+                                        });
                             }
                         },
                         options()))

@@ -15,8 +15,8 @@ import org.bukkit.inventory.EquipmentSlot;
 
 /**
  * The pub dartboard is the entry point. Right-clicking it opens the mode dialog
- * and sends the player to the dedicated bow-and-target room. Scoring happens on
- * arrow impact in {@link DartsRoom}.
+ * and sends the player to the dedicated darts room. Scoring happens on dart
+ * impact in {@link DartsRoom}.
  */
 public final class DartsBoard implements Listener {
 

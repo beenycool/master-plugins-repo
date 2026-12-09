@@ -29,11 +29,11 @@ public enum ItemType {
     JUMP_BOOST(
             "jump_boost",
             Material.FEATHER,
-            "Jump Boost Feather",
+            "Cloud Step",
             NamedTextColor.GREEN,
             List.of(
-                    "Right-click for permanent Jump Boost.",
-                    "Consumed on use."),
+                    "Right-click to bank 3 mid-air jumps.",
+                    "Jump again in the air to spend one."),
             "guab:jump_feather"),
 
     BEER(
@@ -103,6 +103,11 @@ public enum ItemType {
             if (type.id.equalsIgnoreCase(id)) {
                 return type;
             }
+        }
+        // Friendly aliases: the feather became Cloud Step but old commands and
+        // saved items still use jump_boost.
+        if (id.equalsIgnoreCase("cloud_step") || id.equalsIgnoreCase("cloudstep")) {
+            return JUMP_BOOST;
         }
         return null;
     }

@@ -1,5 +1,6 @@
 package gg.guab.items;
 
+import gg.guab.core.ActivityService;
 import gg.guab.core.HudChannel;
 import gg.guab.core.HudContextService;
 import gg.guab.core.PlayerPreferencesStore;
@@ -19,9 +20,12 @@ public final class GuabItemsPlugin extends JavaPlugin {
     private PubManager pub;
     private PubQuiz quiz;
     private DartsManager darts;
+    private DartsThrows dartThrows;
     private MenuShelves menuShelves;
     private BeerTapListener beerTap;
     private Bartender bartender;
+    private BeerDrinkListener beerDrink;
+    private ItemListener itemListener;
 
     @Override
     public void onEnable() {
@@ -38,8 +42,10 @@ public final class GuabItemsPlugin extends JavaPlugin {
         this.pub.start();
         this.quiz = new PubQuiz(this);
         this.quiz.start();
+        this.dartThrows = new DartsThrows(this);
         this.darts = new DartsManager(this);
         this.darts.start();
+        this.dartThrows.start();
         getServer().getServicesManager().register(
                 HudContextService.class, new PubHudContext(this), this, ServicePriority.Normal);
         this.menuShelves = new MenuShelves(this);
@@ -47,13 +53,16 @@ public final class GuabItemsPlugin extends JavaPlugin {
         this.bartender.start();
 
         this.beerTap = new BeerTapListener(this);
-        getServer().getPluginManager().registerEvents(new ItemListener(this), this);
+        this.beerDrink = new BeerDrinkListener(this);
+        this.itemListener = new ItemListener(this);
+        getServer().getPluginManager().registerEvents(itemListener, this);
         getServer().getPluginManager().registerEvents(beerTap, this);
-        getServer().getPluginManager().registerEvents(new BeerDrinkListener(this), this);
+        getServer().getPluginManager().registerEvents(beerDrink, this);
+        getServer().getPluginManager().registerEvents(beerService, this);
         getServer().getPluginManager().registerEvents(new DartsBoard(this), this);
         getServer().getPluginManager().registerEvents(darts, this);
         getServer().getPluginManager().registerEvents(darts.room(), this);
-        getServer().getPluginManager().registerEvents(new DartsShotListener(this), this);
+        getServer().getPluginManager().registerEvents(dartThrows, this);
         getServer().getPluginManager().registerEvents(menuShelves, this);
         getServer().getPluginManager().registerEvents(new PubProtection(this), this);
 
@@ -85,7 +94,7 @@ public final class GuabItemsPlugin extends JavaPlugin {
         }
 
         getLogger().info("GuabItems ready (wind charge power=" + config.windChargePower()
-                + ", jump boost amplifier=" + config.jumpBoostAmplifier()
+                + ", cloud step charges=" + config.cloudStepCharges()
                 + ", " + pub.totalPints() + " pints served, "
                 + beer.all().size() + " beers on the menu).");
     }
@@ -112,6 +121,11 @@ public final class GuabItemsPlugin extends JavaPlugin {
 
     public DartsManager darts() {
         return darts;
+    }
+
+    /** The physical dart: thrower item, projectile flight and impact visuals. */
+    public DartsThrows dartThrows() {
+        return dartThrows;
     }
 
     public GuabMenuDialog menu() {
@@ -172,6 +186,25 @@ public final class GuabItemsPlugin extends JavaPlugin {
             darts.stop();
             darts = null;
         }
+        if (dartThrows != null) {
+            dartThrows.stop();
+            dartThrows = null;
+        }
+        if (beerDrink != null) {
+            beerDrink.stop();
+            beerDrink = null;
+        }
+        if (itemListener != null) {
+            itemListener.stop();
+            itemListener = null;
+        }
+        if (beerService != null) {
+            beerService.stop();
+        }
+        if (menuShelves != null) {
+            menuShelves.stop();
+            menuShelves = null;
+        }
         if (quiz != null) {
             quiz.stop();
             quiz = null;
@@ -179,6 +212,11 @@ public final class GuabItemsPlugin extends JavaPlugin {
         if (pub != null) {
             pub.stop();
             pub = null;
+        }
+        // Backstop for any lease a crash or an unexpected exit path left open.
+        ActivityService activity = getServer().getServicesManager().load(ActivityService.class);
+        if (activity != null) {
+            activity.clear(this);
         }
         getLogger().info("GuabItems disabled.");
     }

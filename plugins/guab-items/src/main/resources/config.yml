@@ -15,12 +15,23 @@ wind-charge:
   # Per-player cooldown between activations, in seconds.
   cooldown-seconds: 8
 
-# Jump Boost Feather: permanent Jump Boost, always consumed on use.
+# Cloud Step: right-click the feather to bank mid-air jumps. Each jump spends
+# one charge, needs a fresh jump press while airborne, and lands softly.
+cloud-step:
+  # Charges banked per feather.
+  charges: 3
+  # Upward velocity of each mid-air jump.
+  jump-velocity: 0.72
+  # Per-player cooldown between banking another feather, in seconds.
+  cooldown-seconds: 30
+  # Seconds of fall-damage immunity after a cloud jump.
+  soft-landing-seconds: 4
+
+# Legacy Jump Boost feather config, still read so older configs keep loading.
 jump-boost:
-  # 0 = Jump Boost I, 1 = II, 2 = III, ...
-  # If the player already has a stronger level, that level is kept (never downgraded).
+  # Unused by Cloud Step; kept for older configs.
   amplifier: 2
-  # Per-player cooldown between uses, in seconds.
+  # Fallback cooldown when cloud-step.cooldown-seconds is absent.
   cooldown-seconds: 30
 
 # Beer from the Wetherspoons tap in the casino.
@@ -33,6 +44,13 @@ beer:
   cooldown-seconds: 2
   # Per-player cooldown between pulls of the tap, in seconds.
   tap-cooldown-seconds: 1
+  # The tactile pour: the 3D pint that appears on the bar counter before it
+  # reaches the hand.
+  pour:
+    # How long the pint sits on the counter, in ticks. 0 delivers immediately.
+    display-ticks: 10
+    # Height above the bartender's feet for the display.
+    height: 1.15
   # How long the DRINK animation takes. Written into the CONSUMABLE component.
   consume-seconds: 1.1
   # If true, drinking leaves an empty glass bottle in the inventory.
@@ -146,6 +164,8 @@ pub:
     pitch: 0.0
     name: "&6Wetherspoons Bartender"
     menu: true
+    # The bartender turns to watch the closest player inside this radius.
+    look-radius: 5.0
     messages:
       - "What can I get you?"
       - "The Guinness is off. It isn't, but it's tradition."
@@ -218,6 +238,16 @@ pub:
       radius: 0.5
     # Minimum time between throws, in seconds.
     cooldown-seconds: 0.35
+    # The thrown dart: a low-gravity projectile that pins itself in the board.
+    throw:
+      # Launch speed in blocks per tick.
+      speed: 2.35
+      # Downward drift per tick. Keep it small: a dart is not a balloon.
+      drop: 0.014
+      # Flight time before the dart counts as a miss, in ticks.
+      timeout-ticks: 40
+      # Refuse point-blank throws closer than this to the board, in blocks.
+      min-distance: 3.0
     # The player must be this close to the board.
     max-distance: 8.0
     # Largest stake accepted by /darts challenge <player> [bet].

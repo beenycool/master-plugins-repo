@@ -7,6 +7,7 @@ import org.bukkit.Particle;
 import org.bukkit.entity.Player;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
+import org.bukkit.util.Vector;
 
 import java.util.HashMap;
 import java.util.HashSet;
@@ -104,15 +105,13 @@ final class DrunkEffects {
     /** Only the effects this plugin actually applied, per player. */
     private static final Map<UUID, Set<PotionEffectType>> APPLIED = new HashMap<>();
 
-    /** When each player is next due a short tier 4+ blink, in epoch millis. */
-    private static final Map<UUID, Long> NEXT_BLINK = new HashMap<>();
+    /** When each player is next allowed to stumble, in epoch millis. */
+    private static final Map<UUID, Long> NEXT_STUMBLE = new HashMap<>();
 
-    private static final List<String> BLINK_MESSAGES = List.of(
-            "The room blinks. Try to stay upright.",
-            "You hiccup. The floor sways politely.",
-            "Everything goes dark for a second. Probably fine.",
-            "The carpet is definitely moving.",
-            "You forget which pint you are on.");
+    /** A stumble can only happen this often. */
+    private static final long STUMBLE_COOLDOWN_MILLIS = 12_000L;
+    /** Chance per one-second check once the cooldown has expired. */
+    private static final int STUMBLE_CHANCE = 8;
 
     static Tier forUnits(double units) {
         Tier[] tiers = Tier.values();
@@ -140,15 +139,12 @@ final class DrunkEffects {
                 applyEffect(player, signature);
             }
         }
-        if (tier.level() >= Tier.WRECKED.level()) {
-            maybeHiccup(player, tier);
-        }
     }
 
     /**
-     * The tier 4+ signature look: a warm amber glow around the player and a
-     * slow horizontal dust wave at head height. It is purely visual, so the
-     * player can still aim at darts, read the bar and walk home.
+     * The tier 4+ look: a slow amber ring at the player's feet. It is subtle on
+     * purpose and never sits at eye level, so the dartboard and the bar stay
+     * readable.
      */
     static void ambient(Player player, Tier tier, int tickCounter) {
         if (tier.level() < Tier.WRECKED.level() || player.getWorld() == null) {
@@ -160,42 +156,46 @@ final class DrunkEffects {
         long phase = tickCounter / 2L;
         var world = player.getWorld();
         var base = player.getLocation();
-        int points = tier.level() >= Tier.ABSOLUTELY_WETHERSPOONS.level() ? 10 : 7;
-        double radius = tier.level() >= Tier.ABSOLUTELY_WETHERSPOONS.level() ? 2.2 : 1.7;
+        int points = tier.level() >= Tier.ABSOLUTELY_WETHERSPOONS.level() ? 8 : 6;
+        double radius = tier.level() >= Tier.ABSOLUTELY_WETHERSPOONS.level() ? 1.9 : 1.5;
         for (int index = 0; index < points; index++) {
-            double angle = phase * 0.18 + (Math.PI * 2.0 * index / points);
+            double angle = phase * 0.16 + (Math.PI * 2.0 * index / points);
             double x = Math.cos(angle) * radius;
             double z = Math.sin(angle) * radius;
-            double y = 1.05 + Math.sin(angle * 2.0 + phase * 0.12) * 0.42;
+            double y = 0.12 + Math.sin(angle * 2.0 + phase * 0.12) * 0.06;
             world.spawnParticle(Particle.DUST, base.clone().add(x, y, z), 1,
-                    0.05, 0.05, 0.05, 0.0,
-                    new Particle.DustOptions(Color.fromRGB(0xF2A93B), 0.85f));
-        }
-        // A soft amber aura at eye level: enough to tint the player's view with
-        // motes without a blindness/darkness effect.
-        world.spawnParticle(Particle.DUST, base.clone().add(0, 1.55, 0), 2,
-                0.55, 0.35, 0.55, 0.0,
-                new Particle.DustOptions(Color.fromRGB(0xFFC46B), 1.15f));
-        if (tickCounter % 160 == 0) {
-            world.spawnParticle(Particle.END_ROD, base.clone().add(0, 1.8, 0), 2,
-                    0.25, 0.15, 0.25, 0.01);
+                    0.04, 0.02, 0.04, 0.0,
+                    new Particle.DustOptions(Color.fromRGB(0xF2A93B), 0.8f));
         }
     }
 
-    /** Occasional flavour, not a screen blackout. */
-    private static void maybeHiccup(Player player, Tier tier) {
+    /**
+     * A rare stagger at tier 3+: a short screen lurch and a nudge, no more than
+     * once every twelve seconds.
+     *
+     * @return true when a stumble happened and the caller should toast it
+     */
+    static boolean maybeStumble(Player player, Tier tier) {
+        if (tier.level() < Tier.DRUNK.level() || player.getWorld() == null) {
+            return false;
+        }
         UUID id = player.getUniqueId();
         long now = System.currentTimeMillis();
-        if (now < NEXT_BLINK.getOrDefault(id, 0L)) {
-            return;
+        if (now < NEXT_STUMBLE.getOrDefault(id, 0L)) {
+            return false;
         }
-        boolean worst = tier.level() >= Tier.ABSOLUTELY_WETHERSPOONS.level();
-        NEXT_BLINK.put(id, now + (worst ? 11_000L : 15_000L));
-        if (ThreadLocalRandom.current().nextInt(100) < 80) {
-            player.sendMessage(Component.text(
-                    BLINK_MESSAGES.get(ThreadLocalRandom.current().nextInt(BLINK_MESSAGES.size())),
-                    NamedTextColor.GOLD));
+        if (ThreadLocalRandom.current().nextInt(100) >= STUMBLE_CHANCE) {
+            return false;
         }
+        NEXT_STUMBLE.put(id, now + STUMBLE_COOLDOWN_MILLIS);
+        double angle = ThreadLocalRandom.current().nextDouble(Math.PI * 2.0);
+        Vector velocity = player.getVelocity();
+        player.setVelocity(velocity.add(new Vector(
+                Math.cos(angle) * 0.16, 0.02, Math.sin(angle) * 0.16)));
+        player.addPotionEffect(new PotionEffect(PotionEffectType.NAUSEA, 40, 1,
+                false, true, true));
+        GuabSounds.play(player, GuabSounds.HICCUP, 0.6f, 0.9f);
+        return true;
     }
 
     static void applyHangover(Player player) {
@@ -215,7 +215,7 @@ final class DrunkEffects {
      * source is left alone unless the pub itself handed out Speed.
      */
     static void clear(Player player) {
-        NEXT_BLINK.remove(player.getUniqueId());
+        NEXT_STUMBLE.remove(player.getUniqueId());
         Set<PotionEffectType> applied = APPLIED.remove(player.getUniqueId());
         if (applied == null) {
             return;
@@ -227,6 +227,6 @@ final class DrunkEffects {
 
     static void forget(UUID player) {
         APPLIED.remove(player);
-        NEXT_BLINK.remove(player);
+        NEXT_STUMBLE.remove(player);
     }
 }

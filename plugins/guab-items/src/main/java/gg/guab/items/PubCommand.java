@@ -178,7 +178,7 @@ public final class PubCommand implements CommandExecutor, TabCompleter {
         long total = (long) pending.costEach() * drinkers.size();
         PointsService points = points();
         if (total > 0) {
-            if (points == null || !points.take(player.getUniqueId(), total)) {
+            if (points == null || !points.take(player.getUniqueId(), total, "Pub (round)")) {
                 error(player, "A round costs " + total + " points and you cannot cover it.");
                 return;
             }
@@ -389,8 +389,7 @@ public final class PubCommand implements CommandExecutor, TabCompleter {
                 return;
             }
         }
-        plugin.beerService().purchase(player, brand, amount,
-                plugin.pub().pubPrice(brand.style().price()), true);
+        plugin.beerService().purchase(player, brand, amount, brand.style().price(), true);
     }
 
     // ------------------------------------------------------------------

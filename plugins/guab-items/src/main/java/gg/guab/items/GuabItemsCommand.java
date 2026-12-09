@@ -99,7 +99,7 @@ public final class GuabItemsCommand implements CommandExecutor, TabCompleter {
 
         ItemType type = ItemType.byId(rawType);
         if (type == null) {
-            error(sender, "Unknown item: " + args[2] + " (use wind_charge, jump_boost, beer, beer:<brand|style> or milk).");
+            error(sender, "Unknown item: " + args[2] + " (use wind_charge, cloud_step, beer, beer:<brand|style> or milk).");
             return;
         }
         BeerBrand beerBrand = null;
@@ -142,7 +142,7 @@ public final class GuabItemsCommand implements CommandExecutor, TabCompleter {
         plugin.reload();
         info(sender, "Reloaded. Wind charge power=" + plugin.config().windChargePower()
                 + ", radius=" + plugin.config().windChargeRadius()
-                + ", jump boost amplifier=" + plugin.config().jumpBoostAmplifier() + ".");
+                + ", cloud step charges=" + plugin.config().cloudStepCharges() + ".");
     }
 
     private void tapInfo(CommandSender sender) {
@@ -230,7 +230,7 @@ public final class GuabItemsCommand implements CommandExecutor, TabCompleter {
 
     private void usage(CommandSender sender, String label) {
         sender.sendMessage(Component.text(
-                "/" + label + " give <player> <wind_charge|jump_boost|beer[:brand|style]|milk> [amount]",
+                "/" + label + " give <player> <wind_charge|cloud_step|beer[:brand|style]|milk> [amount]",
                 NamedTextColor.GRAY));
         sender.sendMessage(Component.text("/" + label + " reload | tapinfo | status", NamedTextColor.GRAY));
         sender.sendMessage(Component.text("/" + label + " shelf <add|remove> (at the targeted block)",
@@ -275,6 +275,7 @@ public final class GuabItemsCommand implements CommandExecutor, TabCompleter {
             for (ItemType type : ItemType.values()) {
                 types.add(type.id());
             }
+            types.add("cloud_step");
             types.add("milk");
             for (BeerBrand brand : plugin.beer().allBrands()) {
                 types.add("beer:" + brand.id());

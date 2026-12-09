@@ -2,14 +2,14 @@ name: GuabItems
 version: '${version}'
 main: gg.guab.items.GuabItemsPlugin
 api-version: '26.3'
-description: Wind charges, jump boost feathers, the Wetherspoons beer menu and darts.
+description: Wind charges, Cloud Step, the Wetherspoons beer menu and darts.
 authors: [Guab]
 depend: [GuabCore]
 
 commands:
   guabitems:
     description: Give or reload the Guab prank items, and inspect the pub setup.
-    usage: /guabitems give <player> <wind_charge|jump_boost|beer[:brand|style]|milk> [amount] | /guabitems reload | /guabitems tapinfo|status | /guabitems shelf <add|remove>
+    usage: /guabitems give <player> <wind_charge|cloud_step|beer[:brand|style]|milk> [amount] | /guabitems reload | /guabitems tapinfo|status | /guabitems shelf <add|remove>
     permission: guab.items.admin
     aliases: [gi]
   round:

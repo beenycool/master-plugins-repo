@@ -266,11 +266,11 @@ public final class DartsCommand implements CommandExecutor, TabCompleter {
         sender.sendMessage(Component.text("  2. Pick 101, 301 or 501 (default " + config.defaultMode()
                 + "). First to " + config.legsToWin() + " leg(s). You'll be teleported to the darts room.",
                 NamedTextColor.GRAY));
-        sender.sendMessage(Component.text("  3. Hold right-click to draw the bow, release to shoot the target.",
+        sender.sendMessage(Component.text("  3. Right-click the dart to throw it at the target.",
                 NamedTextColor.GRAY));
-        sender.sendMessage(Component.text("  4. Three arrows per visit. " + (beginner
+        sender.sendMessage(Component.text("  4. Three darts per visit. " + (beginner
                 ? "Beginner assist is on: no busts, and any dart can finish on exactly 0."
-                : "Double out: the last arrow must be a double (bullseye 50 counts)."),
+                : "Double out: the last dart must be a double (bullseye 50 counts)."),
                 NamedTextColor.GRAY));
         sender.sendMessage(Component.text("  5. Challenge someone with /darts challenge <player> [bet]; they accept with "
                 + "/darts accept <you>. A bet can be up to " + config.maxStake() + " points.",

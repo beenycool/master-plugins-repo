@@ -24,13 +24,16 @@ final class DartsSlots {
         return currentGames >= 0 && currentGames + MATCH_PLAYERS <= MAX_PLAYERS;
     }
 
-    /** First unused oche, or oche 0 when every slot is taken. */
+    /** Returned when every oche is taken; enter() must refuse rather than reuse 0. */
+    static final int NO_SLOT = -1;
+
+    /** First unused oche, or {@link #NO_SLOT} when every slot is taken. */
     static int nextFreeSlot(Collection<Integer> used, int slotCount) {
         for (int slot = 0; slot < slotCount; slot++) {
             if (!used.contains(slot)) {
                 return slot;
             }
         }
-        return 0;
+        return NO_SLOT;
     }
 }

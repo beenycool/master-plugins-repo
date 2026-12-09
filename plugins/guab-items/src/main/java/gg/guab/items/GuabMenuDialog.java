@@ -17,7 +17,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 import java.util.function.Consumer;
-import java.util.function.Predicate;
 
 /**
  * The native 26.3 "Dialog OS" hub. Everything is read live from the existing
@@ -26,8 +25,6 @@ import java.util.function.Predicate;
 public final class GuabMenuDialog {
 
     private static final String TARGET_INPUT = "darts_target";
-    private static final String RICKROLL_INPUT = "rickroll_target";
-    private static final String MARRIAGE_INPUT = "marriage_target";
 
     private final GuabItemsPlugin plugin;
 
@@ -54,7 +51,7 @@ public final class GuabMenuDialog {
                 page("Darts", NamedTextColor.YELLOW,
                         "Beginner-friendly 101 and 1v1 challenges.", 160, this::openDarts),
                 page("Marriage", NamedTextColor.LIGHT_PURPLE,
-                        "Propose, check your partner or visit your shared home.", 160,
+                        "Buy an Engagement Ring and use bound wedding rings.", 160,
                         this::openMarriage),
                 page("Battle Pit", NamedTextColor.RED,
                         "Join, leave, check the pit or see the top streak.", 160,
@@ -69,82 +66,36 @@ public final class GuabMenuDialog {
                 body, actions, Component.text("Close", NamedTextColor.GRAY), 2));
     }
 
+    /**
+     * The pub page is the two-step bar: four taps, then the branded pints on
+     * that tap. Delegating keeps /guab pub, /guab beer and /beer menu on the
+     * same dialog and avoids a second flat brand wall.
+     */
     public void openPub(Player player) {
-        UUID id = player.getUniqueId();
-        long balance = balance(player);
-        double units = plugin.pub().drunkUnits(id);
-        String tier = plugin.pub().tierLabel(units);
-
-        boolean menuEnabled = plugin.getConfig().getBoolean("beer.menu.enabled", true);
-        List<DialogBody> body = List.of(
-                plain("Charging is delegated to BeerService, so prices and points stay "
-                        + "in one place.", NamedTextColor.GRAY),
-                plain("Balance " + balance + " points   ·   Lifetime pints "
-                        + plugin.pub().pints(id), NamedTextColor.GOLD),
-                plain("Drunk meter: " + fmt(units) + " units   ·   " + tier, NamedTextColor.AQUA),
-                plain(menuEnabled
-                        ? "Branded pints show name · price · ABV · units. "
-                                + "The house pint is a random cheap tap pint. "
-                                + "Milk clears the meter and the effects."
-                        : "The beer menu is chalked off tonight. Shift-right-click the barrel for a house pint.",
-                        NamedTextColor.WHITE));
-
-        List<ActionButton> actions = new ArrayList<>();
-        List<DialogInput> inputs = List.of();
-        if (menuEnabled) {
-            int houseCost = Math.max(0, plugin.getConfig().getInt("beer.cost", 1));
-            actions.add(GuabDialogFactory.button(plugin,
-                    Component.text("House pint · " + houseCost + " pt", NamedTextColor.YELLOW),
-                    Component.text("A random cheap pint from the tap."), 280,
-                    reopenAfter(clicker -> plugin.beerService().purchase(clicker,
-                            plugin.beer().randomHouseBrand(), 1, houseCost, true))));
-            for (BeerBrand brand : plugin.beer().allBrands()) {
-                BeerStyle style = brand.style();
-                Component label = Component.text(brand.displayName() + " · " + style.price() + " pt · "
-                        + fmt(brand.abv()) + "% · " + brand.unitsLabel() + "u", style.colour());
-                Component tooltip = Component.text(style.displayName() + ", " + brand.unitsLabel()
-                        + " units, " + fmt(brand.abv()) + "% ABV"
-                        + (style.lethal() ? " · ☠ Kills you." : ""));
-                actions.add(GuabDialogFactory.button(plugin, label, tooltip, 280,
-                        reopenAfter(clicker -> plugin.beerService().purchase(clicker, brand, 1, style.price(), true))));
-            }
-
-            int goldenCost = Math.max(0,
-                    plugin.getConfig().getInt("pub.golden-round.cost", 500));
-            actions.add(GuabDialogFactory.button(plugin,
-                    Component.text("Golden round · " + goldenCost + " pt", NamedTextColor.GOLD),
-                    Component.text("Buys every eligible player online a random house pint, "
-                            + "with fireworks."), 280,
-                    reopenAfter(clicker -> plugin.beerService().buyGoldenRound(clicker, goldenCost))));
-
-            int rickrollCost = Math.max(0, plugin.getConfig().getInt("pub.rickroll.cost", 1500));
-            inputs = List.of(DialogInput.text(RICKROLL_INPUT,
-                            Component.text("Rickroll target (online player name)"))
-                    .maxLength(16)
-                    .build());
-            actions.add(GuabDialogFactory.button(plugin,
-                    Component.text("Rickroll contract · " + rickrollCost + " pt",
-                            NamedTextColor.LIGHT_PURPLE),
-                    Component.text("Pay to rickroll the named online player. "
-                            + "Five-minute buyer cooldown."), 280,
-                    (clicker, response) -> {
-                        boolean hired = plugin.beerService().hireRickroll(clicker,
-                                response.getText(RICKROLL_INPUT), rickrollCost);
-                        if (hired && clicker.isOnline() && menuEnabled) {
-                            Bukkit.getScheduler().runTask(plugin, () -> openPub(clicker));
-                        }
-                    }));
+        if (plugin.getConfig().getBoolean("beer.menu.enabled", true)) {
+            plugin.beerMenu().open(player);
+            return;
         }
 
+        UUID id = player.getUniqueId();
+        double units = plugin.pub().drunkUnits(id);
+        List<DialogBody> body = List.of(
+                plain("The beer menu is chalked off tonight.", NamedTextColor.GRAY),
+                plain("Balance " + balance(player) + " points   ·   Lifetime pints "
+                        + plugin.pub().pints(id), NamedTextColor.GOLD),
+                plain("Drunk meter: " + fmt(units) + " units   ·   "
+                        + plugin.pub().tierLabel(units), NamedTextColor.AQUA),
+                plain("Shift-right-click the barrel for a house pint.", NamedTextColor.WHITE));
+
+        List<ActionButton> actions = new ArrayList<>();
         if (plugin.getConfig().getBoolean("beer.milk.enabled", true)) {
             int milkCost = Math.max(0, plugin.getConfig().getInt("beer.milk.cost", 5));
             actions.add(GuabDialogFactory.button(plugin,
                     Component.text("Milk · " + milkCost + " pt · Sober up", NamedTextColor.WHITE),
                     Component.text("Clears the drunk meter and all nausea/slowness effects."),
                     280,
-                    reopenAfter(clicker -> plugin.beerService().buyMilk(clicker, true))));
+                    clicker -> plugin.beerService().buyMilk(clicker, true)));
         }
-
         actions.add(GuabDialogFactory.button(plugin,
                 Component.text("Drinking record", NamedTextColor.AQUA),
                 Component.text("Lifetime pints, rank, units and your current tier."), 280,
@@ -154,40 +105,33 @@ public final class GuabMenuDialog {
 
         player.showDialog(GuabDialogFactory.build(
                 Component.text("The Wetherspoons Bar", NamedTextColor.GOLD),
-                body, inputs, actions, Component.text("Close", NamedTextColor.GRAY), 2));
-    }
-
-    /** Mirrors /beer: after a successful purchase, reopen the pub page so the balance updates. */
-    private Consumer<Player> reopenAfter(Predicate<Player> purchase) {
-        return clicker -> {
-            boolean bought = purchase.test(clicker);
-            if (bought && clicker.isOnline()
-                    && plugin.getConfig().getBoolean("beer.menu.enabled", true)) {
-                Bukkit.getScheduler().runTask(plugin, () -> openPub(clicker));
-            }
-        };
+                body, actions, Component.text("Close", NamedTextColor.GRAY), 2));
     }
 
     public void openCasino(Player player) {
         List<DialogBody> body = List.of(
-                plain("The casino next door runs on the shared Guab points ledger.", NamedTextColor.GRAY),
+                plain("The casino is next door to the pub, on the same Guab points.",
+                        NamedTextColor.GRAY),
                 plain("Balance: " + balance(player) + " points", NamedTextColor.GOLD),
-                plain("This page only launches the existing casino commands. "
-                        + "Betting logic and payouts stay in GuabGambling.", NamedTextColor.WHITE),
-                plain("Blackjack is chat-driven: start with /bj <bet>, then use "
-                        + "/bj hit, /bj stand or /bj double.", NamedTextColor.AQUA));
+                plain("Right-click the dealer or a seat to open the bet dialog: Last bet, "
+                        + "Min, All in, then Deal.", NamedTextColor.WHITE),
+                plain("At the felt table, hotbar 1 / 2 / 3 is HIT / STAND / DOUBLE; 9 deals "
+                        + "another hand. The HIT, STAND and DOUBLE tokens on the felt do the same.",
+                        NamedTextColor.AQUA));
 
-        List<ActionButton> actions = List.of(
-                page("Enter the casino", NamedTextColor.GOLD,
-                        "Run /casino and teleport to the casino.", 200,
-                        clicker -> clicker.performCommand("casino")),
-                page("Casino status", NamedTextColor.YELLOW,
-                        "Run /casino status.", 200,
-                        clicker -> clicker.performCommand("casino status")),
-                page("Blackjack · /bj", NamedTextColor.LIGHT_PURPLE,
-                        "How the blackjack table works.", 200, this::openBlackjack),
-                page("Back to the hub", NamedTextColor.YELLOW,
-                        "Return to the main menu.", 200, this::openHome));
+        List<ActionButton> actions = new ArrayList<>();
+        actions.add(page("Enter the casino", NamedTextColor.GOLD,
+                "Run /casino and teleport to the casino.", 200,
+                clicker -> clicker.performCommand("casino")));
+        if (player.hasPermission("guab.casino.admin")) {
+            actions.add(page("Casino status", NamedTextColor.YELLOW,
+                    "Staff: inspect the casino venue and table state.", 200,
+                    clicker -> clicker.performCommand("casino status")));
+        }
+        actions.add(page("Blackjack · /bj", NamedTextColor.LIGHT_PURPLE,
+                "How the blackjack table works.", 200, this::openBlackjack));
+        actions.add(page("Back to the hub", NamedTextColor.YELLOW,
+                "Return to the main menu.", 200, this::openHome));
 
         player.showDialog(GuabDialogFactory.build(
                 Component.text("The Guab Casino", NamedTextColor.GOLD),
@@ -196,17 +140,24 @@ public final class GuabMenuDialog {
 
     public void openBlackjack(Player player) {
         List<DialogBody> body = List.of(
-                plain("The dealer stands on 17 and blackjack pays 3:2.", NamedTextColor.GRAY),
-                plain("Start a hand with /bj <bet>. The dealer will show your cards and "
-                        + "give you Hit, Stand and Double buttons in chat.", NamedTextColor.WHITE),
-                plain("The table rejects bets outside its configured range and will not "
-                        + "start a second hand while one is open.", NamedTextColor.AQUA),
+                plain("Blackjack pays 3:2 and the dealer stands on 17.", NamedTextColor.GRAY),
+                plain("Right-click the dealer or a seat. The bet dialog has a slider, Last bet, "
+                        + "Min, All in and Deal; the hand then plays on the felt table.",
+                        NamedTextColor.WHITE),
+                plain("Hotbar 1 = HIT, 2 = STAND, 3 = DOUBLE, 9 = deal again after a hand. "
+                        + "The HIT, STAND and DOUBLE tokens on the felt do the same.",
+                        NamedTextColor.AQUA),
+                plain("/bj gui opens the chest table; /bj <bet> also starts a hand from chat.",
+                        NamedTextColor.GRAY),
                 plain("Balance: " + balance(player) + " points", NamedTextColor.GOLD));
 
         List<ActionButton> actions = List.of(
                 page("Enter the casino", NamedTextColor.GOLD,
                         "Run /casino and walk to the table.", 200,
                         clicker -> clicker.performCommand("casino")),
+                page("Chest table · /bj gui", NamedTextColor.LIGHT_PURPLE,
+                        "Open the chest blackjack table.", 200,
+                        clicker -> clicker.performCommand("bj gui")),
                 page("Back to the casino page", NamedTextColor.YELLOW,
                         "Return to the casino hub.", 220, this::openCasino));
 
@@ -271,63 +222,25 @@ public final class GuabMenuDialog {
                 body, inputs, actions, Component.text("Close", NamedTextColor.GRAY), 2));
     }
 
-    /** Marriage runs in GuabMarriage; every button here is a real /marry command. */
+    /** Marriage is item-only in GuabMarriage: rings, not commands. */
     public void openMarriage(Player player) {
         List<DialogBody> body = List.of(
-                plain("GuabMarriage keeps proposals, weddings, shared homes and couple chat.",
-                        NamedTextColor.GRAY),
-                plain("Propose with /marry <player>. The other player clicks Accept, "
-                        + "or denies you in front of everyone.", NamedTextColor.WHITE),
-                plain("The wedding and divorce fees are paid in Guab points. "
-                        + "/marry info shows the paperwork.", NamedTextColor.GOLD));
+                plain("Marriage is an item: buy an Engagement Ring from the shop, "
+                        + "then right-click a player with it.", NamedTextColor.WHITE),
+                plain("Accept gives you both a Bound Wedding Ring. Right-click each other "
+                        + "to kiss; right-click air to travel; sneak + right-click for the ring menu.",
+                        NamedTextColor.GRAY));
 
-        List<ActionButton> actions = new ArrayList<>();
-        actions.add(page("Open marriage menu · /marry menu", NamedTextColor.LIGHT_PURPLE,
-                "The full dashboard: partner, home, teleport, kiss, ring, PvP and divorce.",
-                260, clicker -> clicker.performCommand("marry menu")));
-        actions.add(page("Marriage info · /marry info", NamedTextColor.LIGHT_PURPLE,
-                "Partner, wedding date, days together, home and PvP state.", 260,
-                clicker -> clicker.performCommand("marry info")));
-        actions.add(page("Couples · /marry list", NamedTextColor.YELLOW,
-                "List the couples on the server.", 260,
-                clicker -> clicker.performCommand("marry list")));
-        actions.add(page("Couple home · /marry home", NamedTextColor.AQUA,
-                "Teleport to the home you set with /marry sethome.", 260,
-                clicker -> clicker.performCommand("marry home")));
-        actions.add(page("Wedding ring · /marry ring", NamedTextColor.GOLD,
-                "Claim the cosmetic wedding ring from the resource pack.", 260,
-                clicker -> clicker.performCommand("marry ring")));
-
-        List<DialogInput> inputs = List.of();
-        List<SingleOptionDialogInput.OptionEntry> targets = new ArrayList<>();
-        for (Player online : Bukkit.getOnlinePlayers()) {
-            if (!online.getUniqueId().equals(player.getUniqueId())) {
-                targets.add(SingleOptionDialogInput.OptionEntry.create(
-                        online.getName(), Component.text(online.getName()), targets.isEmpty()));
-            }
-        }
-        if (!targets.isEmpty()) {
-            inputs = List.of(DialogInput.singleOption(MARRIAGE_INPUT, 220, targets,
-                    Component.text("Propose to an online player"), true));
-            actions.add(GuabDialogFactory.button(plugin,
-                    Component.text("Propose", NamedTextColor.GREEN),
-                    Component.text("Send a marriage proposal to the selected player."), 200,
-                    (clicker, response) -> {
-                        String targetName = response.getText(MARRIAGE_INPUT);
-                        if (targetName == null || targetName.isBlank()) {
-                            message(clicker, "Pick a player first.", NamedTextColor.RED);
-                            return;
-                        }
-                        clicker.performCommand("marry " + targetName);
-                    }));
-        }
-
-        actions.add(page("Back to the hub", NamedTextColor.YELLOW,
-                "Return to the main menu.", 200, this::openHome));
+        List<ActionButton> actions = List.of(
+                page("Buy a ring · /shop", NamedTextColor.GREEN,
+                        "Open the server shop and buy an Engagement Ring.", 260,
+                        clicker -> clicker.performCommand("shop")),
+                page("Back to the hub", NamedTextColor.YELLOW,
+                        "Return to the main menu.", 200, this::openHome));
 
         player.showDialog(GuabDialogFactory.build(
                 Component.text("Guab Marriage", NamedTextColor.LIGHT_PURPLE),
-                body, inputs, actions, Component.text("Close", NamedTextColor.GRAY), 2));
+                body, List.of(), actions, Component.text("Close", NamedTextColor.GRAY), 2));
     }
 
     public void openStats(Player player) {
@@ -364,7 +277,7 @@ public final class GuabMenuDialog {
                         NamedTextColor.GRAY),
                 plain("Pub · /guab pub        Beer · /beer menu        Darts · /darts menu",
                         NamedTextColor.WHITE),
-                plain("Marriage · /marry info        Battle Pit · /guab battlepit     "
+                plain("Marriage · rings        Battle Pit · /guab battlepit     "
                         + "Stats · /guab stats", NamedTextColor.WHITE),
                 plain("Points · /points     Casino · /guab casino", NamedTextColor.WHITE),
                 plain("Balance: " + balance(player) + " points", NamedTextColor.GOLD));
@@ -379,8 +292,8 @@ public final class GuabMenuDialog {
                 page("Darts · /darts menu", NamedTextColor.AQUA,
                         "Open the dartboard menu.", 220,
                         clicker -> clicker.performCommand("darts menu")),
-                page("Marriage · /marry info", NamedTextColor.LIGHT_PURPLE,
-                        "Open the marriage page and check your partner.", 220,
+                page("Marriage · Rings", NamedTextColor.LIGHT_PURPLE,
+                        "Buy an Engagement Ring and right-click a player.", 220,
                         this::openMarriage),
                 page("Battle Pit · /guab battlepit", NamedTextColor.RED,
                         "Join, leave or inspect the battle pit.", 220,

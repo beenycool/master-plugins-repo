@@ -10,7 +10,6 @@ import org.bukkit.Bukkit;
 import org.bukkit.Color;
 import org.bukkit.FireworkEffect;
 import org.bukkit.Location;
-import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
@@ -20,22 +19,18 @@ import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.entity.Display;
 import org.bukkit.entity.Firework;
-import org.bukkit.entity.ItemDisplay;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.TextDisplay;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
-import org.bukkit.event.block.Action;
-import org.bukkit.event.entity.EntityShootBowEvent;
-import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.event.player.PlayerChangedWorldEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
-import org.bukkit.inventory.EquipmentSlot;
-import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.FireworkMeta;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.scheduler.BukkitTask;
 import org.bukkit.util.Transformation;
+import org.bukkit.util.Vector;
 import org.joml.AxisAngle4f;
 import org.joml.Vector3f;
 
@@ -64,22 +59,19 @@ public final class DartsManager implements Listener {
     private final Map<UUID, Long> cooldowns = new HashMap<>();
     private final Map<UUID, Preset> presets = new HashMap<>();
     private final Map<UUID, BossBar> bossBars = new HashMap<>();
-    private final Map<UUID, BukkitTask> drawTasks = new HashMap<>();
-    private final Map<UUID, Long> drawStarted = new HashMap<>();
     private final NamespacedKey displayKey;
-    private final NamespacedKey dartKey;
 
     private DartsConfig config;
     private TextDisplay display;
     private BukkitTask hudTask;
     private BukkitTask saveTask;
+    private boolean stopping;
 
     public DartsManager(GuabItemsPlugin plugin) {
         this.plugin = plugin;
         this.store = new DartsStatsStore(plugin);
         this.room = new DartsRoom(plugin);
         this.displayKey = new NamespacedKey(plugin, "darts_board_display");
-        this.dartKey = new NamespacedKey(plugin, "darts_throw_display");
         this.config = DartsConfig.load(plugin);
     }
 
@@ -96,6 +88,7 @@ public final class DartsManager implements Listener {
     }
 
     public void stop() {
+        stopping = true;
         if (hudTask != null) {
             hudTask.cancel();
             hudTask = null;
@@ -104,13 +97,18 @@ public final class DartsManager implements Listener {
             saveTask.cancel();
             saveTask = null;
         }
-        cancelAllDraws();
         clearBossBars();
         store.save();
         // Eject both players and any visitors left in the darts world, and take
-        // the bow/arrows back so shutdown cannot leak the kit into the pub.
+        // the dart back so shutdown cannot leak the kit into the pub.
         room.ejectVisitors();
+        // Players who changed world earlier are no longer in guab_darts but may
+        // still hold an oche slot or an activity lease.
+        room.releaseAll();
         room.removeLiveBoard();
+        if (plugin.dartThrows() != null) {
+            plugin.dartThrows().clearAll();
+        }
         refundMatches();
         games.clear();
         matches.clear();
@@ -310,21 +308,25 @@ public final class DartsManager implements Listener {
         Player second = Bukkit.getPlayer(secondId);
         if (first != null) {
             removeBossBar(first);
-            cancelDraw(first);
         }
         if (second != null) {
             removeBossBar(second);
-            cancelDraw(second);
         }
         games.remove(firstId);
         games.remove(secondId);
         matches.remove(firstId);
         matches.remove(secondId);
-        if (first != null && room.isInRoom(first)) {
-            room.exit(first);
+        if (plugin.dartThrows() != null) {
+            plugin.dartThrows().clearVisit(firstId);
+            plugin.dartThrows().clearVisit(secondId);
+            plugin.dartThrows().clearLabels(firstId);
+            plugin.dartThrows().clearLabels(secondId);
         }
-        if (second != null && room.isInRoom(second)) {
-            room.exit(second);
+        if (first != null) {
+            leaveRoom(first);
+        }
+        if (second != null) {
+            leaveRoom(second);
         }
         if (winner != null) {
             String loser = winner.getUniqueId().equals(firstId)
@@ -353,7 +355,7 @@ public final class DartsManager implements Listener {
                     NamedTextColor.RED));
             return false;
         }
-        if (!points.take(player.getUniqueId(), stake)) {
+        if (!points.take(player.getUniqueId(), stake, "Darts (wager)")) {
             actionBar(player, Component.text("You cannot cover the " + stake + " point wager.",
                     NamedTextColor.RED));
             return false;
@@ -367,7 +369,7 @@ public final class DartsManager implements Listener {
         }
         PointsService points = points();
         if (points != null) {
-            points.add(player, stake);
+            points.add(player, stake, "Darts (refund)");
         }
     }
 
@@ -405,7 +407,7 @@ public final class DartsManager implements Listener {
             return;
         }
         long payout = match.stake() > Long.MAX_VALUE / 2 ? Long.MAX_VALUE : match.stake() * 2L;
-        points.add(winnerId, payout);
+        points.add(winnerId, payout, "Darts (payout)");
         Player winner = Bukkit.getPlayer(winnerId);
         if (winner != null) {
             send(winner, "Wager won: " + payout + " points (" + match.stake()
@@ -447,6 +449,9 @@ public final class DartsManager implements Listener {
      * career stats, rewards and announcements.
      */
     public boolean startGame(Player player, int mode, int legsToWin, boolean practice) {
+        if (!player.isOnline()) {
+            return false;
+        }
         if (!config.enabled()) {
             actionBar(player, Component.text("The dartboard is closed.", NamedTextColor.RED));
             return false;
@@ -491,7 +496,7 @@ public final class DartsManager implements Listener {
                 Title.Times.times(Duration.ofMillis(200), Duration.ofMillis(900), Duration.ofMillis(400))));
         GuabSounds.play(player, Sound.BLOCK_NOTE_BLOCK_PLING, SoundCategory.PLAYERS, 0.8f, 1.4f);
         send(player, (practice ? "Practice leg: " : "Leg on: ") + normalisedMode
-                + ". Take the bow, aim at the target. "
+                + ". Throw the dart at the target. "
                 + (beginner ? "Three darts, no busts, any dart can finish. Good luck."
                             : "Three darts, double out. Good luck.")
                 + (practice ? " This leg will not count on your record." : ""), NamedTextColor.GOLD);
@@ -503,19 +508,19 @@ public final class DartsManager implements Listener {
         games.remove(player.getUniqueId());
         matches.remove(player.getUniqueId());
         removeBossBar(player);
-        cancelDraw(player);
         clearBar(player);
         if (recordedStats) {
             store.rollbackLegStart(player.getUniqueId());
         }
-        if (room.isInRoom(player)) {
-            room.exit(player);
-        }
+        leaveRoom(player);
         updateDisplay();
     }
 
     /** Resume a leg after re-opening the board dialog. */
     public void resume(Player player) {
+        if (!player.isOnline()) {
+            return;
+        }
         DartsGame game = games.get(player.getUniqueId());
         if (game == null) {
             send(player, "You are not in a leg. Start one with /darts start.", NamedTextColor.GRAY);
@@ -559,42 +564,73 @@ public final class DartsManager implements Listener {
         return lines;
     }
 
-    /** Arrow impact in the dedicated darts room. */
+    /** Dart impact in the dedicated darts room. */
     public void scoreArrow(Player player, Location point) {
         DartsGame game = games.get(player.getUniqueId());
         Location centre = room.targetCentre();
         if (game == null || centre == null || point == null) {
             return;
         }
-        // The arrow itself was perturbed on release, so the visual impact is
+        // The throw itself was perturbed on release, so the visual impact is
         // scored exactly as it landed.
         resolveThrow(player, game, point, centre, BlockFace.SOUTH, DartsRoom.BOARD_RADIUS, 0.0);
     }
 
-    /** Legacy pub-board throw, kept as a fallback if the room is unavailable. */
-    public void throwDart(Player player, Location point) {
-        DartsGame game = games.get(player.getUniqueId());
-        if (game == null) {
-            openMenu(player);
-            return;
+    /**
+     * Gate a physical throw: the player must be on the board, it must be their
+     * visit and the throw cooldown must be ready. The cooldown only starts when
+     * the dart is actually released.
+     */
+    public boolean readyToThrow(Player player) {
+        if (!games.containsKey(player.getUniqueId())) {
+            return false;
         }
-        if (point == null) {
-            actionBar(player, Component.text("Aim at the target and shoot again.", NamedTextColor.GRAY));
-            return;
+        long now = System.currentTimeMillis();
+        long remaining = cooldowns.getOrDefault(player.getUniqueId(), 0L) - now;
+        if (remaining > 0L) {
+            actionBar(player, Component.text("Steady... " + remaining + "ms", NamedTextColor.GRAY));
+            return false;
         }
-        Location centre = boardCentre();
-        if (centre == null || point.getWorld() == null || !point.getWorld().equals(centre.getWorld())) {
-            actionBar(player, Component.text("The board is not in this world.", NamedTextColor.RED));
-            return;
+        DartsMatch match = matches.get(player.getUniqueId());
+        if (match != null && !match.active().equals(player.getUniqueId())) {
+            actionBar(player, Component.text("Wait for " + nameOf(match.active()) + "'s visit.",
+                    NamedTextColor.GRAY));
+            return false;
         }
-        if (!player.getWorld().equals(centre.getWorld())
-                || player.getLocation().distanceSquared(centre)
-                > config.maxDistance() * config.maxDistance()) {
-            actionBar(player, Component.text("Stand closer to the oche.", NamedTextColor.RED));
-            return;
+        cooldowns.put(player.getUniqueId(), now + config.cooldownMillis());
+        return true;
+    }
+
+    /** Short action-bar hint from another component (e.g. the dart thrower). */
+    public void hint(Player player, Component message) {
+        actionBar(player, message);
+    }
+
+    /**
+     * Drunk aim: the throw direction is nudged by a Gaussian in board radii.
+     * Shared with {@link DartsThrows} so the visible dart and the score agree.
+     */
+    public Vector perturb(Player player, Vector direction, double sigma) {
+        Location centre = room.targetCentre();
+        double distance = centre == null
+                ? 10.0
+                : Math.max(1.0, player.getEyeLocation().distance(centre));
+        if (sigma <= 0.0) {
+            return direction;
         }
-        resolveThrow(player, game, point, centre, config.face(), config.boardRadius(),
-                wobbleSigma(player.getUniqueId()));
+        Vector forward = direction.clone().normalize();
+        Vector right = new Vector(0, 1, 0).crossProduct(forward);
+        if (right.lengthSquared() < 1.0E-8) {
+            right = new Vector(1, 0, 0);
+        }
+        right.normalize();
+        Vector up = forward.clone().crossProduct(right).normalize();
+        double scale = sigma * DartsRoom.BOARD_RADIUS / distance;
+        double sideNoise = java.util.concurrent.ThreadLocalRandom.current().nextGaussian() * scale;
+        double upNoise = java.util.concurrent.ThreadLocalRandom.current().nextGaussian() * scale;
+        return forward.add(right.multiply(sideNoise))
+                .add(up.multiply(upNoise))
+                .normalize();
     }
 
     /** Current Gaussian aim error for a player, in board radii. */
@@ -605,19 +641,12 @@ public final class DartsManager implements Listener {
 
     private void resolveThrow(Player player, DartsGame game, Location point,
                               Location centre, BlockFace face, double radius, double wobbleSigma) {
-        long now = System.currentTimeMillis();
-        long remaining = cooldowns.getOrDefault(player.getUniqueId(), 0L) - now;
-        if (remaining > 0L) {
-            actionBar(player, Component.text("Steady... " + remaining + "ms", NamedTextColor.GRAY));
-            return;
-        }
         DartsMatch match = matches.get(player.getUniqueId());
         if (match != null && !match.active().equals(player.getUniqueId())) {
             actionBar(player, Component.text("Wait for " + nameOf(match.active()) + "'s visit.",
                     NamedTextColor.GRAY));
             return;
         }
-        cooldowns.put(player.getUniqueId(), now + config.cooldownMillis());
 
         DartsGeometry.Hit hit = DartsGeometry.score(centre, face, radius, point, config, wobbleSigma);
 
@@ -626,27 +655,26 @@ public final class DartsManager implements Listener {
     }
 
     /**
-     * Consumes a dart for an arrow that hit the wall around the target. Uses the
+     * Consumes a dart for a throw that hit the wall around the target. Uses the
      * normal {@link DartsGame#throwDart} path with an explicit miss hit so turn
      * ends, busts and match state stay consistent with a regular missed dart.
      */
     public void scoreMiss(Player player) {
+        scoreMiss(player, null);
+    }
+
+    /** A miss with a known impact point, so the wall gets a floating MISS. */
+    public void scoreMiss(Player player, Location point) {
         DartsGame game = games.get(player.getUniqueId());
         if (game == null) {
-            return;
-        }
-        long now = System.currentTimeMillis();
-        long remaining = cooldowns.getOrDefault(player.getUniqueId(), 0L) - now;
-        if (remaining > 0L) {
             return;
         }
         DartsMatch match = matches.get(player.getUniqueId());
         if (match != null && !match.active().equals(player.getUniqueId())) {
             return;
         }
-        cooldowns.put(player.getUniqueId(), now + config.cooldownMillis());
         DartsGame.Result result = game.throwDart(DartsGeometry.Hit.miss());
-        finishThrow(player, game, result, null, match, true);
+        finishThrow(player, game, result, point, match, true);
     }
 
     private void finishThrow(Player player, DartsGame game, DartsGame.Result result,
@@ -667,18 +695,13 @@ public final class DartsManager implements Listener {
 
         showHud(player, game);
         present(player, game, result, point, wallMiss);
-        if (result.kind() != DartsGame.Kind.BUST) {
-            if (result.hit().score() > 0 && result.scoreAfter() == result.scoreBefore()) {
-                send(player, "No score — that would have bust. "
-                        + result.scoreAfter() + " left", NamedTextColor.GRAY);
-            } else {
-                String hitText = wallMiss
-                        ? "Thud — off the wall"
-                        : result.hit().score() == 0
-                                ? "Missed"
-                                : "Hit " + result.hit().label() + " for " + result.hit().score();
-                send(player, hitText + " · " + result.scoreAfter() + " left", NamedTextColor.WHITE);
-            }
+
+        // The pinned darts belong to one visit; a new visit starts with a clear board.
+        boolean visitOver = result.kind() == DartsGame.Kind.CHECKOUT
+                || result.kind() == DartsGame.Kind.BUST
+                || result.kind() == DartsGame.Kind.TURN_END;
+        if (visitOver && plugin.dartThrows() != null) {
+            plugin.dartThrows().clearVisit(player.getUniqueId());
         }
 
         if (result.kind() == DartsGame.Kind.CHECKOUT) {
@@ -714,13 +737,13 @@ public final class DartsManager implements Listener {
             } else if (result.matchWon()) {
                 games.remove(player.getUniqueId());
                 removeBossBar(player);
-                cancelDraw(player);
                 updateDisplay();
                 send(player, "Match won " + result.legsWon() + "–0. The bar is impressed.", NamedTextColor.GOLD);
                 GuabSounds.play(player, Sound.UI_TOAST_CHALLENGE_COMPLETE, SoundCategory.PLAYERS, 1.0f, 1.0f);
-                if (room.isInRoom(player)) {
-                    room.exit(player);
+                if (plugin.dartThrows() != null) {
+                    plugin.dartThrows().clearLabels(player.getUniqueId());
                 }
+                leaveRoom(player);
             } else {
                 if (!practice) {
                     store.recordLegStart(player.getUniqueId(), player.getName());
@@ -728,20 +751,16 @@ public final class DartsManager implements Listener {
                 send(player, (practice ? "Practice leg won. " : "Leg won. ")
                         + "Next leg: " + game.mode() + ". Stay on the oche.", NamedTextColor.GREEN);
             }
-        } else if (result.kind() == DartsGame.Kind.BUST) {
-            send(player, "Bust. Back to " + result.scoreAfter() + ".", NamedTextColor.RED);
-        } else if (result.oneEighty() && !practice) {
-            announce(player, player.getName() + " hit ONE HUNDRED AND EIGHTY!");
         }
 
         if (match != null && (result.kind() == DartsGame.Kind.TURN_END
                 || result.kind() == DartsGame.Kind.BUST)) {
             UUID opponentId = match.other(player.getUniqueId());
             match.setActive(opponentId);
-            send(player, "Visit over. " + nameOf(opponentId) + "'s throw.", NamedTextColor.GRAY);
             Player other = Bukkit.getPlayer(opponentId);
-            if (other != null) {
-                send(other, "Your turn.", NamedTextColor.GREEN);
+            DartsGame opponentGame = games.get(opponentId);
+            if (other != null && opponentGame != null) {
+                showHud(other, opponentGame);
             }
         }
 
@@ -750,12 +769,19 @@ public final class DartsManager implements Listener {
 
     public void endGame(Player player, String reason) {
         removeBossBar(player);
-        cancelDraw(player);
+        if (plugin.dartThrows() != null) {
+            plugin.dartThrows().clearVisit(player.getUniqueId());
+            plugin.dartThrows().clearLabels(player.getUniqueId());
+        }
         DartsMatch match = matches.get(player.getUniqueId());
         if (match != null) {
             // Leaving a 1v1 is a forfeit, exactly like disconnecting.
             UUID opponentId = match.other(player.getUniqueId());
             Player other = Bukkit.getPlayer(opponentId);
+            if (plugin.dartThrows() != null) {
+                plugin.dartThrows().clearVisit(opponentId);
+                plugin.dartThrows().clearLabels(opponentId);
+            }
             store.recordForfeitWin(opponentId);
             payWinner(match, opponentId);
             send(player, reason, NamedTextColor.GRAY);
@@ -768,36 +794,57 @@ public final class DartsManager implements Listener {
         }
         if (games.remove(player.getUniqueId()) != null) {
             send(player, reason, NamedTextColor.GRAY);
-            if (room.isInRoom(player)) {
-                room.exit(player);
-            }
+            leaveRoom(player);
             updateDisplay();
+        } else {
+            // Even a leg already dropped by the offline sweep can leave a slot,
+            // return point or lease behind.
+            room.release(player);
         }
     }
 
     public void endAll(String reason) {
-        cancelAllDraws();
         clearBossBars();
         if (games.isEmpty()) {
             refundMatches();
             matches.clear();
             invites.clear();
+            room.releaseAll();
             return;
         }
-        for (UUID id : new ArrayList<>(games.keySet())) {
-            Player player = Bukkit.getPlayer(id);
-            if (player != null) {
-                send(player, reason, NamedTextColor.GRAY);
-                if (room.isInRoom(player)) {
-                    room.exit(player);
-                }
-            }
-        }
+        List<UUID> ids = new ArrayList<>(games.keySet());
+        // Refund and forget every leg before anyone is teleported out: the world
+        // change must not look like a forfeit while the room exit is in flight.
         refundMatches();
         games.clear();
         matches.clear();
         invites.clear();
+        for (UUID id : ids) {
+            Player player = Bukkit.getPlayer(id);
+            if (player != null) {
+                send(player, reason, NamedTextColor.GRAY);
+                leaveRoom(player);
+            }
+            if (plugin.dartThrows() != null) {
+                plugin.dartThrows().clearVisit(id);
+                plugin.dartThrows().clearLabels(id);
+            }
+        }
+        // Offline players have no Player to exit; release their oche and lease.
+        room.releaseAll();
         updateDisplay();
+    }
+
+    /**
+     * Return to the pub when the player is still seated; when they already left
+     * the darts world (world change, kick) only drop the lease/slot/return state.
+     */
+    private void leaveRoom(Player player) {
+        if (room.isInRoom(player)) {
+            room.exit(player);
+        } else {
+            room.release(player);
+        }
     }
 
     public boolean isBoard(Block block, Location point) {
@@ -964,8 +1011,14 @@ public final class DartsManager implements Listener {
             effectWorld.spawnParticle(Particle.DUST, point, 18, 0.18, 0.18, 0.18, 0.0,
                     new Particle.DustOptions(Color.fromRGB(0xF4C542), 0.9f));
             effectWorld.spawnParticle(Particle.CRIT, point, 10, 0.12, 0.12, 0.12, 0.02);
-            if (!inRoom) {
-                spawnDart(point);
+            DartsThrows darts = plugin.dartThrows();
+            if (darts != null) {
+                if (inRoom && !wallMiss && result.hit().score() > 0) {
+                    // The dart stays in the board until this visit is over.
+                    darts.pinDart(player.getUniqueId(), point);
+                }
+                String label = DartImpact.label(result.hit(), result.kind());
+                darts.floatLabel(player.getUniqueId(), point, label, DartImpact.colour(label));
             }
         }
 
@@ -1026,27 +1079,6 @@ public final class DartsManager implements Listener {
         }
     }
 
-    private void spawnDart(Location point) {
-        if (point.getWorld() == null) {
-            return;
-        }
-        Location location = point.clone().add(config.face().getDirection().clone().multiply(0.08));
-        ItemDisplay dart = point.getWorld().spawn(location, ItemDisplay.class, entity -> {
-            entity.setItemStack(new ItemStack(Material.ARROW));
-            entity.setItemDisplayTransform(ItemDisplay.ItemDisplayTransform.FIXED);
-            entity.setBillboard(Display.Billboard.CENTER);
-            entity.setPersistent(false);
-            entity.setGravity(false);
-            entity.setViewRange(0.8f);
-            entity.setBrightness(new Display.Brightness(15, 15));
-            entity.setTransformation(new Transformation(
-                    new Vector3f(), new AxisAngle4f(),
-                    new Vector3f(0.65f, 0.65f, 0.65f), new AxisAngle4f()));
-            entity.getPersistentDataContainer().set(dartKey, PersistentDataType.BYTE, (byte) 1);
-        });
-        Bukkit.getScheduler().runTaskLater(plugin, dart::remove, 60L);
-    }
-
     private void celebration(Location centre, int rockets) {
         if (centre == null || centre.getWorld() == null) {
             return;
@@ -1092,7 +1124,7 @@ public final class DartsManager implements Listener {
         if (total > 0) {
             PointsService points = points();
             if (points != null) {
-                points.add(player.getUniqueId(), total);
+                points.add(player.getUniqueId(), total, "Darts (reward)");
             }
         }
         return total;
@@ -1184,10 +1216,6 @@ public final class DartsManager implements Listener {
                     && text.getPersistentDataContainer().has(displayKey, PersistentDataType.BYTE)) {
                 text.remove();
             }
-            if (entity instanceof ItemDisplay item
-                    && item.getPersistentDataContainer().has(dartKey, PersistentDataType.BYTE)) {
-                item.remove();
-            }
         }
         display = null;
     }
@@ -1227,75 +1255,20 @@ public final class DartsManager implements Listener {
         actionBar(player, Component.empty(), HudChannel.PRIORITY_HINT, 2);
     }
 
-    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
-    public void onDrawStart(PlayerInteractEvent event) {
-        Action action = event.getAction();
-        if (action != Action.RIGHT_CLICK_AIR && action != Action.RIGHT_CLICK_BLOCK) {
-            return;
-        }
-        if (event.getHand() != EquipmentSlot.HAND) {
+    /**
+     * Leaving the darts world ends the player's live leg. In a 1v1 this is a
+     * forfeit, so the opponent is paid and released instead of waiting forever.
+     */
+    @EventHandler
+    public void onWorldChange(PlayerChangedWorldEvent event) {
+        if (stopping) {
             return;
         }
         Player player = event.getPlayer();
-        if (!games.containsKey(player.getUniqueId())) {
+        if (!games.containsKey(player.getUniqueId()) || room.isInRoom(player)) {
             return;
         }
-        if (!room.isDartsBow(player.getInventory().getItemInMainHand())) {
-            return;
-        }
-        cancelDraw(player);
-        drawStarted.put(player.getUniqueId(), System.currentTimeMillis());
-        BukkitTask task = Bukkit.getScheduler().runTaskTimer(plugin,
-                () -> showDraw(player), 0L, 2L);
-        drawTasks.put(player.getUniqueId(), task);
-    }
-
-    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
-    public void onShoot(EntityShootBowEvent event) {
-        if (!(event.getEntity() instanceof Player player)
-                || !games.containsKey(player.getUniqueId())) {
-            return;
-        }
-        cancelDraw(player);
-        actionBar(player, Component.text("RELEASE!", NamedTextColor.GREEN),
-                HudChannel.PRIORITY_POINTS, 20);
-    }
-
-    private void showDraw(Player player) {
-        UUID id = player.getUniqueId();
-        Long started = drawStarted.get(id);
-        if (!player.isOnline() || !games.containsKey(id) || started == null
-                || !room.isDartsBow(player.getInventory().getItemInMainHand())) {
-            cancelDraw(player);
-            return;
-        }
-        long elapsed = (System.currentTimeMillis() - started) / 50L;
-        if (elapsed > 60L) {
-            cancelDraw(player);
-            return;
-        }
-        int filled = Math.clamp((elapsed * 10L) / 20L, 0, 10);
-        Component line = Component.text("DRAW ", NamedTextColor.GRAY)
-                .append(Component.text("▮".repeat(filled),
-                        filled >= 10 ? NamedTextColor.GREEN : NamedTextColor.AQUA))
-                .append(Component.text("▯".repeat(10 - filled), NamedTextColor.DARK_GRAY));
-        actionBar(player, line, HudChannel.PRIORITY_HINT, 6);
-    }
-
-    private void cancelDraw(Player player) {
-        BukkitTask task = drawTasks.remove(player.getUniqueId());
-        if (task != null) {
-            task.cancel();
-        }
-        drawStarted.remove(player.getUniqueId());
-    }
-
-    private void cancelAllDraws() {
-        for (BukkitTask task : new ArrayList<>(drawTasks.values())) {
-            task.cancel();
-        }
-        drawTasks.clear();
-        drawStarted.clear();
+        endGame(player, "You left the darts room. Your leg is over.");
     }
 
     @EventHandler
@@ -1303,29 +1276,37 @@ public final class DartsManager implements Listener {
         UUID id = event.getPlayer().getUniqueId();
         cooldowns.remove(id);
         removeBossBar(event.getPlayer());
-        cancelDraw(event.getPlayer());
+        if (plugin.dartThrows() != null) {
+            plugin.dartThrows().clearVisit(id);
+            plugin.dartThrows().clearLabels(id);
+        }
         DartsMatch match = matches.get(id);
         if (match != null) {
             UUID otherId = match.other(id);
             Player other = Bukkit.getPlayer(otherId);
             payWinner(match, otherId);
-            if (other != null) {
-                removeBossBar(other);
-                cancelDraw(other);
-                send(other, event.getPlayer().getName() + " left the 1v1.", NamedTextColor.GRAY);
-                store.recordForfeitWin(otherId);
-                if (room.isInRoom(other)) {
-                    room.exit(other);
-                }
-            }
+            // Forget the match before the opponent is teleported out so the
+            // world-change handler cannot treat our own exit as a forfeit.
             games.remove(otherId);
             matches.remove(otherId);
             matches.remove(id);
+            if (other != null) {
+                removeBossBar(other);
+                send(other, event.getPlayer().getName() + " left the 1v1.", NamedTextColor.GRAY);
+                store.recordForfeitWin(otherId);
+                leaveRoom(other);
+            }
+            if (plugin.dartThrows() != null) {
+                plugin.dartThrows().clearVisit(otherId);
+                plugin.dartThrows().clearLabels(otherId);
+            }
         }
         if (games.remove(id) != null) {
-            room.handleQuit(event.getPlayer());
             updateDisplay();
         }
+        // Unconditional: a stale slot/lease must never survive a disconnect even
+        // if the leg was already dropped by the offline sweep in tick().
+        room.handleQuit(event.getPlayer());
     }
 
     private static final class DartsMatch {

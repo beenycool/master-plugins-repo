@@ -1,10 +1,18 @@
 package gg.guab.items;
 
 import gg.guab.core.HudChannel;
-import io.papermc.paper.datacomponent.DataComponentTypes;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
+import org.bukkit.Bukkit;
 import org.bukkit.GameMode;
+import org.bukkit.Material;
+import org.bukkit.NamespacedKey;
+import org.bukkit.Particle;
+import org.bukkit.Sound;
+import org.bukkit.SoundCategory;
+import org.bukkit.attribute.Attribute;
+import org.bukkit.attribute.AttributeInstance;
+import org.bukkit.attribute.AttributeModifier;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -13,30 +21,50 @@ import org.bukkit.event.block.Action;
 import org.bukkit.event.inventory.CraftItemEvent;
 import org.bukkit.event.inventory.PrepareAnvilEvent;
 import org.bukkit.event.inventory.PrepareItemCraftEvent;
+import org.bukkit.event.player.PlayerInputEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.PlayerInventory;
-import org.bukkit.potion.PotionEffect;
-import org.bukkit.potion.PotionEffectType;
+import org.bukkit.scheduler.BukkitTask;
 import org.bukkit.util.Vector;
 
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 
 /**
  * Right-click behaviour and the guards that keep renamed/crafted lookalikes inert.
  * Beer is deliberately not handled here: vanilla consumption drives it through
  * {@link BeerDrinkListener}, so block interactions still work and the 1.1s
  * CONSUMABLE animation plays.
+ *
+ * <p>Gadgets are physical: the Gale Charge throws real wind, and Cloud Step is a
+ * banked mid-air jump read from {@link PlayerInputEvent} rather than a potion.</p>
  */
 public final class ItemListener implements Listener {
 
+    /** The Gale Charge keeps the fall-damage multiplier at 0.25 for this long. */
+    private static final long WIND_SOFT_LANDING_TICKS = 80L;
+
     private final GuabItemsPlugin plugin;
+    private final CloudStep cloudStep = new CloudStep();
+    private final NamespacedKey windFallKey;
+    private final NamespacedKey cloudFallKey;
+    private final Map<UUID, Long> windFallUntil = new HashMap<>();
+    private final Map<UUID, Long> cloudFallUntil = new HashMap<>();
+    private final Set<BukkitTask> fallTasks = new HashSet<>();
 
     public ItemListener(GuabItemsPlugin plugin) {
         this.plugin = plugin;
+        this.windFallKey = new NamespacedKey(plugin, "wind_charge_soft_landing");
+        this.cloudFallKey = new NamespacedKey(plugin, "cloud_step_soft_landing");
     }
 
     @EventHandler(priority = EventPriority.LOWEST)
@@ -97,12 +125,12 @@ public final class ItemListener implements Listener {
 
         switch (type) {
             case WIND_CHARGE -> useWindCharge(player);
-            case JUMP_BOOST -> useJumpBoost(player);
+            case JUMP_BOOST -> bankCloudStep(player);
         }
 
         long cooldown = type == ItemType.WIND_CHARGE
                 ? plugin.config().windChargeCooldownMillis()
-                : plugin.config().jumpBoostCooldownMillis();
+                : plugin.config().cloudStepCooldownMillis();
         plugin.cooldowns().start(player.getUniqueId(), type, cooldown);
 
         boolean consume = type != ItemType.WIND_CHARGE || plugin.config().windChargeConsume();
@@ -139,27 +167,125 @@ public final class ItemListener implements Listener {
             nearby.setFallDistance(0.0f);
         }
 
-        actionBar(player, Component.text("Wind Charge!", NamedTextColor.AQUA));
+        // A real gale: the wind burst particles and the charge's own burst sound.
+        player.getWorld().spawnParticle(Particle.GUST_EMITTER_SMALL,
+                player.getLocation(), 1, 0.0, 0.0, 0.0, 0.0);
+        player.getWorld().spawnParticle(Particle.GUST,
+                player.getLocation().add(0, 0.9, 0), 3, 0.4, 0.3, 0.4, 0.02);
+        GuabSounds.play(player, Sound.ENTITY_WIND_CHARGE_WIND_BURST,
+                SoundCategory.PLAYERS, 1.0f, 1.0f);
+        softLanding(player, windFallKey, windFallUntil, 0.25, WIND_SOFT_LANDING_TICKS);
+        player.setCooldown(Material.WIND_CHARGE,
+                (int) Math.min(Integer.MAX_VALUE / 50, config.windChargeCooldownMillis() / 50L));
+        actionBar(player, Component.text("Gale Charge!", NamedTextColor.AQUA));
     }
 
-    private void useJumpBoost(Player player) {
-        int configured = plugin.config().jumpBoostAmplifier();
-        PotionEffect current = player.getPotionEffect(PotionEffectType.JUMP_BOOST);
-
-        // Never downgrade a stronger Jump Boost the player already has; just make
-        // the current level permanent. The feather is still consumed.
-        int amplifier = current == null ? configured : Math.max(configured, current.getAmplifier());
-        PotionEffect effect = new PotionEffect(
-                PotionEffectType.JUMP_BOOST,
-                PotionEffect.INFINITE_DURATION,
-                amplifier,
-                false,
-                true,
-                true);
-        player.addPotionEffect(effect);
-        actionBar(player, Component.text(
-                current == null ? "Permanent Jump Boost!" : "Jump Boost refreshed!",
+    private void bankCloudStep(Player player) {
+        UUID id = player.getUniqueId();
+        int charges = plugin.config().cloudStepCharges();
+        cloudStep.grant(id, charges);
+        GuabSounds.play(player, Sound.BLOCK_AMETHYST_BLOCK_CHIME,
+                SoundCategory.PLAYERS, 0.7f, 1.4f);
+        actionBar(player, Component.text("Cloud Step · " + cloudStep.charges(id)
+                + " jump" + (cloudStep.charges(id) == 1 ? "" : "s") + " banked",
                 NamedTextColor.GREEN));
+    }
+
+    /**
+     * A fresh jump press while airborne spends a banked charge. Holding the key
+     * only ever spends one, and flying/spectating never spends any.
+     */
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onInput(PlayerInputEvent event) {
+        Player player = event.getPlayer();
+        UUID id = player.getUniqueId();
+        boolean pressed = cloudStep.jumpPressed(id,
+                event.getInput().isJump(), player.isOnGround());
+        if (!pressed || cloudStep.charges(id) <= 0) {
+            return;
+        }
+        if (player.getGameMode() == GameMode.SPECTATOR || player.isFlying()
+                || player.isGliding() || player.isInsideVehicle()) {
+            return;
+        }
+        if (!cloudStep.consume(id)) {
+            return;
+        }
+        double lift = plugin.config().cloudStepJumpVelocity();
+        Vector velocity = player.getVelocity();
+        player.setVelocity(new Vector(velocity.getX(), lift, velocity.getZ()));
+        player.setFallDistance(0.0f);
+        player.getWorld().spawnParticle(Particle.CLOUD,
+                player.getLocation(), 12, 0.3, 0.05, 0.3, 0.02);
+        GuabSounds.play(player, Sound.ENTITY_BREEZE_JUMP, SoundCategory.PLAYERS, 0.8f, 1.2f);
+        softLanding(player, cloudFallKey, cloudFallUntil, 0.0,
+                plugin.config().cloudStepSoftLandingMillis() / 50L);
+        int left = cloudStep.charges(id);
+        actionBar(player, Component.text("Cloud Step · " + left
+                + (left == 1 ? " jump left" : " jumps left"), NamedTextColor.AQUA));
+    }
+
+    /**
+     * Writes a temporary {@link Attribute#FALL_DAMAGE_MULTIPLIER} modifier and
+     * removes it when the window expires. A second use extends the window rather
+     * than letting the first timer cut the new one short.
+     */
+    private void softLanding(Player player, NamespacedKey key, Map<UUID, Long> expiries,
+                             double multiplier, long ticks) {
+        AttributeInstance attribute = player.getAttribute(Attribute.FALL_DAMAGE_MULTIPLIER);
+        if (attribute == null || ticks <= 0L) {
+            return;
+        }
+        UUID id = player.getUniqueId();
+        expiries.put(id, System.currentTimeMillis() + ticks * 50L);
+        attribute.removeModifier(key);
+        attribute.addTransientModifier(new AttributeModifier(
+                key, multiplier - 1.0, AttributeModifier.Operation.ADD_NUMBER));
+        runFallCleanup(ticks, () -> {
+            Long expiry = expiries.get(id);
+            if (expiry != null && expiry > System.currentTimeMillis()) {
+                return; // superseded by a newer use
+            }
+            expiries.remove(id);
+            removeModifier(player, key);
+        });
+    }
+
+    /** Track the fall-damage expiry so disable can clear every transient modifier. */
+    private void runFallCleanup(long delay, Runnable action) {
+        BukkitTask[] holder = new BukkitTask[1];
+        holder[0] = Bukkit.getScheduler().runTaskLater(plugin, () -> {
+            fallTasks.remove(holder[0]);
+            action.run();
+        }, delay);
+        fallTasks.add(holder[0]);
+    }
+
+    private void removeModifier(Player player, NamespacedKey key) {
+        AttributeInstance current = player.getAttribute(Attribute.FALL_DAMAGE_MULTIPLIER);
+        if (current != null) {
+            current.removeModifier(key);
+        }
+    }
+
+    /** Cancel timers and strip every soft-landing modifier still active. */
+    public void stop() {
+        for (BukkitTask task : new ArrayList<>(fallTasks)) {
+            task.cancel();
+        }
+        fallTasks.clear();
+        Set<UUID> tracked = new HashSet<>(windFallUntil.keySet());
+        tracked.addAll(cloudFallUntil.keySet());
+        for (UUID id : tracked) {
+            Player player = Bukkit.getPlayer(id);
+            if (player == null) {
+                continue;
+            }
+            removeModifier(player, windFallKey);
+            removeModifier(player, cloudFallKey);
+        }
+        windFallUntil.clear();
+        cloudFallUntil.clear();
     }
 
     private void consumeOne(Player player, EquipmentSlot hand) {
@@ -206,7 +332,13 @@ public final class ItemListener implements Listener {
 
     @EventHandler
     public void onQuit(PlayerQuitEvent event) {
-        plugin.cooldowns().clear(event.getPlayer().getUniqueId());
+        UUID id = event.getPlayer().getUniqueId();
+        removeModifier(event.getPlayer(), windFallKey);
+        removeModifier(event.getPlayer(), cloudFallKey);
+        plugin.cooldowns().clear(id);
+        cloudStep.clear(id);
+        windFallUntil.remove(id);
+        cloudFallUntil.remove(id);
     }
 
     @EventHandler(priority = EventPriority.HIGH)

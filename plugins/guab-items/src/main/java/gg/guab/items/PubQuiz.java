@@ -1,5 +1,6 @@
 package gg.guab.items;
 
+import gg.guab.core.ActivityService;
 import gg.guab.core.PointsService;
 import io.papermc.paper.event.player.AsyncChatEvent;
 import net.kyori.adventure.text.Component;
@@ -33,7 +34,6 @@ public final class PubQuiz implements Listener {
     private volatile long lastFinishedAt;
     private String lastQuestion;
     private boolean warnedThirty;
-    private boolean warnedFive;
 
     public PubQuiz(GuabItemsPlugin plugin) {
         this.plugin = plugin;
@@ -44,7 +44,6 @@ public final class PubQuiz implements Listener {
         plugin.getServer().getPluginManager().registerEvents(this, plugin);
         lastFinishedAt = System.currentTimeMillis();
         warnedThirty = false;
-        warnedFive = false;
         task = plugin.getServer().getScheduler().runTaskTimer(plugin, this::tick, 20L, 20L);
     }
 
@@ -80,13 +79,12 @@ public final class PubQuiz implements Listener {
                     NamedTextColor.RED)));
             return;
         }
-        ask();
+        ask(true);
     }
 
     /** {@code /quiz stop}: cancel the current question without replacing it. */
     public void stopBy(CommandSender sender, String sourceName) {
         warnedThirty = false;
-        warnedFive = false;
         QuizQuestion question = active.getAndSet(null);
         if (question == null) {
             sender.sendMessage(prefix().append(Component.text("No question is running.",
@@ -117,7 +115,7 @@ public final class PubQuiz implements Listener {
                     NamedTextColor.RED)));
             return;
         }
-        ask();
+        ask(true);
     }
 
     /** {@code /quiz status}: report the live question or the countdown to the next one. */
@@ -152,8 +150,8 @@ public final class PubQuiz implements Listener {
         if (question != null) {
             if (now - startedAt > timeoutSeconds() * 1000L && active.compareAndSet(question, null)) {
                 lastFinishedAt = now;
-                Bukkit.broadcast(prefix().append(Component.text(
-                        "Time! The answer was " + question.displayAnswer() + ".", NamedTextColor.GRAY)));
+                autoBroadcast(prefix().append(Component.text(
+                        "Time! The answer was " + question.displayAnswer() + ".", NamedTextColor.GRAY)), false);
             }
             return;
         }
@@ -165,44 +163,78 @@ public final class PubQuiz implements Listener {
         }
         long due = lastFinishedAt + intervalSeconds() * 1000L;
         if (now >= due) {
-            // Never fire the 30s and 5s warnings in the same tick for an
-            // already-overdue question; just ask it.
-            ask();
+            if (!ask(false)) {
+                // Everyone online is in a battle pit, darts leg or the cinema;
+                // try again next interval instead of shouting into the void.
+                lastFinishedAt = now;
+            }
             return;
         }
-        if (now >= due - 5_000L) {
-            if (!warnedFive) {
-                warnedFive = true;
-                Bukkit.broadcast(prefix().append(Component.text("5 seconds.", NamedTextColor.GOLD)));
-                for (Player player : Bukkit.getOnlinePlayers()) {
-                    GuabSounds.play(player, Sound.BLOCK_NOTE_BLOCK_BELL, SoundCategory.PLAYERS, 0.7f, 1.0f);
-                }
-            }
-        } else if (now >= due - 30_000L && !warnedThirty) {
+        if (now >= due - 30_000L && !warnedThirty) {
             warnedThirty = true;
-            Bukkit.broadcast(prefix().append(Component.text(
+            autoBroadcast(prefix().append(Component.text(
                     "First correct answer wins " + reward() + " points in 30 seconds.",
-                    NamedTextColor.GOLD)));
+                    NamedTextColor.GOLD)), true);
         }
     }
 
-    private void ask() {
+    /**
+     * Asks a question. Automatic questions only reach players who are not in a
+     * battle pit, darts leg or cinema showing; a manual /quiz start still uses
+     * server chat for everyone.
+     *
+     * @return false when an automatic question had no eligible audience
+     */
+    private boolean ask(boolean manual) {
         warnedThirty = false;
-        warnedFive = false;
         QuizQuestion question = pick();
         if (question == null) {
-            return;
+            return false;
         }
-        active.set(question);
-        startedAt = System.currentTimeMillis();
-        lastQuestion = question.question();
-        Bukkit.broadcast(prefix()
+        Component line = prefix()
                 .append(Component.text("Question: ", NamedTextColor.GOLD))
                 .append(Component.text(question.question(), NamedTextColor.WHITE))
                 .append(Component.text("  (", NamedTextColor.DARK_GRAY))
                 .append(Component.text("first correct answer wins " + reward() + " points",
                         NamedTextColor.GRAY))
-                .append(Component.text(")", NamedTextColor.DARK_GRAY)));
+                .append(Component.text(")", NamedTextColor.DARK_GRAY));
+        if (manual) {
+            Bukkit.broadcast(line);
+        } else if (!autoBroadcast(line, false)) {
+            return false;
+        }
+        active.set(question);
+        startedAt = System.currentTimeMillis();
+        lastQuestion = question.question();
+        return true;
+    }
+
+    /**
+     * Sends an automatic quiz line only to players whose activity does not
+     * suppress ambient pub chatter.
+     *
+     * @return true when at least one player received it
+     */
+    private boolean autoBroadcast(Component line, boolean chime) {
+        ActivityService activity = activity();
+        boolean sent = false;
+        for (Player player : Bukkit.getOnlinePlayers()) {
+            if (activity != null && activity.suppresses(player.getUniqueId(),
+                    ActivityService.ActivityFlags::suppressPranks)) {
+                continue;
+            }
+            player.sendMessage(line);
+            if (chime) {
+                GuabSounds.play(player, Sound.BLOCK_NOTE_BLOCK_BELL,
+                        SoundCategory.PLAYERS, 0.7f, 1.0f);
+            }
+            sent = true;
+        }
+        return sent;
+    }
+
+    private ActivityService activity() {
+        return Bukkit.getServicesManager().load(ActivityService.class);
     }
 
     private QuizQuestion pick() {
@@ -242,7 +274,7 @@ public final class PubQuiz implements Listener {
         plugin.getServer().getScheduler().runTask(plugin, () -> {
             PointsService points = points();
             if (points != null) {
-                points.add(winner.getUniqueId(), reward);
+                points.add(winner.getUniqueId(), reward, "Quiz (reward)");
             }
             if (winner.isOnline()) {
                 GuabSounds.play(winner, GuabSounds.QUIZ_CORRECT, 1.0f, 1.0f);
