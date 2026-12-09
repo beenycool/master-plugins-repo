@@ -11,6 +11,7 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class MarriageStoreTest {
@@ -105,6 +106,31 @@ class MarriageStoreTest {
         assertNotNull(store.remove(LOW));
         assertEquals(0, store.size());
         assertEquals(0, new MarriageStore(file).size());
+    }
+
+    @Test
+    void marryingSomeoneElseReplacesTheOldCouple(@TempDir Path temp) {
+        Path file = temp.resolve("marriages.yml");
+        MarriageStore store = new MarriageStore(file);
+        UUID third = UUID.fromString("11111111-1111-1111-1111-111111111111");
+
+        store.put(record());
+        store.put(new MarriageRecord(LOW, third, "Low", "Third", 1_700_000_000_000L, false, null));
+
+        assertEquals(1, store.size());
+        assertEquals(null, store.find(HIGH));
+        assertEquals(third, store.find(LOW).other(LOW));
+        assertNull(new MarriageStore(file).find(HIGH));
+    }
+
+    @Test
+    void findByNameMatchesEitherPartner(@TempDir Path temp) {
+        MarriageStore store = new MarriageStore(temp.resolve("marriages.yml"));
+        store.put(record());
+
+        assertNotNull(store.findByName("high"));
+        assertNotNull(store.findByName("LOW"));
+        assertEquals(null, store.findByName("nobody"));
     }
 
     @Test

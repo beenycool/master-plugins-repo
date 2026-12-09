@@ -1,49 +1,85 @@
-# Master switch. Set to false and restart to unregister commands/listeners.
+# Schema version. Do not lower it: the plugin migrates older files on load.
+# 2: teleport.warmup-seconds defaults to 3; command-era keys were removed.
+config-version: 2
+
+# Master switch. Set to false and restart to unregister the item listeners.
 enabled: true
 
 wedding:
-  # Points taken from the proposer when the proposal is accepted. 0 disables the fee.
-  cost: 250
+  # Points taken from the proposer when a proposal is accepted. 0 disables the fee.
+  # The Engagement Ring itself is sold by SShop, so the shipped default is free.
+  cost: 0
   # Broadcast the wedding to the whole server.
   announce: true
+  # The optional ceremony scene. It is kept for the wedding scene classes and is
+  # not started by the item-only flow; the rings and bell are the celebration.
+  scene:
+    enabled: false
+    # Freeze the couple in place for the ceremony. Restored afterwards and on rejoin.
+    freeze-players: true
+    # Cancel damage to the couple while the ceremony is playing.
+    protect-couple: true
+    # Launch the final firework display.
+    fireworks: true
+    # Teleport the couple back to where they proposed after a venue ceremony.
+    return-after: true
+    # Players within this many blocks see the ceremony chat and effects.
+    announce-radius: 24
+    # How long each player has to pick a vow before the default is used.
+    vow-timeout-seconds: 15
+    default-vow: "I do."
+    # Three short vow choices shown to both players during the ceremony.
+    vows:
+      - "I do. For better, for worse, and for last orders."
+      - "I do. Even when you steal the duvet."
+      - "I do. But I'm keeping the dog."
+    # Temporary villager guests. They are silent, non-collidable and removed afterwards.
+    crowd:
+      enabled: true
+      count: 10
+      radius: 4.5
+      baby-chance: 0.2
+    # Optional fixed ceremony spot. x/y/z is the centre point; the couple stands
+    # partner-offset blocks apart, facing yaw toward the officiant and the crowd.
+    venue:
+      enabled: false
+      world: guab_casino
+      x: -20.5
+      y: 65.0
+      z: -13.5
+      yaw: 90.0
+      pitch: 0.0
+      partner-offset: 2.0
 
 proposal:
-  # How long a pending proposal stays valid, in seconds.
+  # How long the Accept/Decline dialog and the pending proposal stay valid.
   timeout-seconds: 60
-  # Cooldown between proposals from the same player, in seconds.
-  cooldown-seconds: 30
 
 divorce:
-  # How long /marry divorce confirm stays valid after the first call.
-  confirm-seconds: 30
   # Points taken from the player who confirms the divorce. 0 disables the fee.
-  cost: 100
+  cost: 0
 
 teleport:
-  # Cooldown for /marry tp, in seconds.
+  # Cooldown written to the ring's native USE_COOLDOWN component.
   cooldown-seconds: 60
-  # 0 = instant; otherwise cancel if the player moves more than 1 block.
-  warmup-seconds: 0
+  # Stand-still warmup before the teleport, in seconds. Movement cancels it.
+  # Pre-v2 configs migrate a missing key or an explicit 0 to 3; any other
+  # non-zero value, such as 10, is kept.
+  warmup-seconds: 3
 
 home:
-  # Cooldown for /marry home, in seconds.
+  # Cooldown for the Couple Home teleport button, in seconds.
   cooldown-seconds: 60
 
 kiss:
+  # Cooldown written to the ring's native USE_COOLDOWN component when kissing.
   cooldown-seconds: 30
   # Maximum distance between partners, in blocks.
   range: 4.0
 
-gift:
-  cooldown-seconds: 10
-  # Maximum distance between partners, in blocks.
-  range: 5.0
-
-pvp:
-  # true means spouses can damage each other by default; /marry pvp off opts out.
-  default: true
-
+# Spouse PvP is venue-based, not configurable: peaceful everywhere except
+# Creeper PvP, darts and the cinema, enforced from ActivityService.
 ring:
   enabled: true
-  # Cooldown for /marry ring, in seconds.
-  cooldown-seconds: 300
+  # Maximum distance for a right-click ring proposal, in blocks.
+  proposal-range: 5.0

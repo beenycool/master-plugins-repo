@@ -3,334 +3,289 @@ package gg.guab.marriage;
 import gg.guab.core.CooldownMap;
 import gg.guab.core.PointsService;
 import net.kyori.adventure.text.Component;
-import net.kyori.adventure.text.event.ClickEvent;
-import net.kyori.adventure.text.event.HoverEvent;
 import net.kyori.adventure.text.format.NamedTextColor;
-import net.kyori.adventure.text.format.TextDecoration;
 import org.bukkit.Bukkit;
+import org.bukkit.Color;
 import org.bukkit.Location;
-import org.bukkit.Material;
-import org.bukkit.NamespacedKey;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
 import org.bukkit.SoundCategory;
 import org.bukkit.World;
-import org.bukkit.command.CommandSender;
+import org.bukkit.entity.Display;
+import org.bukkit.entity.ItemDisplay;
 import org.bukkit.entity.Player;
+import org.bukkit.event.entity.PlayerDeathEvent;
+import org.bukkit.event.player.PlayerRespawnEvent;
 import org.bukkit.inventory.ItemStack;
-import org.bukkit.inventory.meta.ItemMeta;
-import org.bukkit.persistence.PersistentDataType;
+import org.bukkit.potion.PotionEffect;
+import org.bukkit.potion.PotionEffectType;
 import org.bukkit.scheduler.BukkitTask;
+import org.bukkit.util.Transformation;
+import org.joml.AxisAngle4f;
+import org.joml.Vector3f;
 
-import java.time.ZoneId;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /**
- * All marriage behaviour lives here. The command class only parses arguments;
- * keeping the rules in one service makes the permission and fee paths obvious.
+ * The item-only marriage rules. Players use only the rings: the Engagement Ring
+ * proposes, the Bound Wedding Ring kisses, travels and opens the ring menu, and
+ * every other player action (home, ping, divorce) lives inside that dialog. The
+ * sole command is the admin ring-recovery command.
  */
 public final class MarriageService {
 
-    private static final int LIST_PAGE_SIZE = 8;
-    private static final String RING_ITEM_MODEL = "guab:wedding_ring";
+    private static final int HALO_TICKS = 80;
+    private static final int PING_TICKS = 200;
 
     private final GuabMarriagePlugin plugin;
     private final MarriageStore store;
-    private final Proposals proposals;
+    private final MarriageItems items;
+    private final MarriageDialogs dialogs;
     private final CooldownMap<String> cooldowns = new CooldownMap<>();
-    private final Map<UUID, Long> divorceConfirmations = new HashMap<>();
+    private final Map<String, PendingProposal> proposals = new HashMap<>();
+    private final Map<String, BukkitTask> proposalTasks = new HashMap<>();
     private final Map<UUID, Warmup> warmups = new HashMap<>();
-    private final NamespacedKey ringKey;
+    private final Map<UUID, WaypointRestore> waypoints = new HashMap<>();
+    private final Map<UUID, List<ItemStack>> deathRings = new HashMap<>();
+    private final Set<ItemDisplay> haloDisplays = new HashSet<>();
+    private final Set<BukkitTask> haloTasks = new HashSet<>();
     private boolean warnedNoPoints;
 
-    public MarriageService(GuabMarriagePlugin plugin, MarriageStore store, Proposals proposals) {
+    public MarriageService(GuabMarriagePlugin plugin, MarriageStore store, MarriageItems items) {
         this.plugin = plugin;
         this.store = store;
-        this.proposals = proposals;
-        this.ringKey = new NamespacedKey(plugin, "marriage_ring");
+        this.items = items;
+        this.dialogs = new MarriageDialogs(plugin, this, items);
     }
 
     // ------------------------------------------------------------------ propose
 
-    public void propose(Player proposer, String targetName) {
-        if (targetName == null || targetName.isBlank()) {
-            MarriageMessages.error(proposer, "Usage: /marry <player> — online, willing, and preferably sober.");
+    /** Right-clicking a player while holding the Engagement Ring. */
+    public void proposeWithRing(Player proposer, Player target) {
+        if (!config().ringEnabled()) {
+            MarriageMessages.error(proposer, "Engagement rings are switched off.");
             return;
         }
-        Player target = Bukkit.getPlayerExact(targetName.trim());
-        if (target == null) {
-            MarriageMessages.error(proposer, "No online player called " + targetName.trim() + ". Check the spelling, or your friends list.");
+        if (!items.isEngagementRing(proposer.getInventory().getItemInMainHand())) {
+            MarriageMessages.error(proposer, "Hold the Engagement Ring in your main hand.");
+            return;
+        }
+        if (target == null || !target.isOnline()) {
             return;
         }
         if (target.getUniqueId().equals(proposer.getUniqueId())) {
-            MarriageMessages.error(proposer, "You cannot marry yourself. That is a diary entry, not a wedding.");
+            MarriageMessages.error(proposer, "You cannot marry yourself.");
+            return;
+        }
+        if (proposer.isDead() || target.isDead()) {
+            MarriageMessages.error(proposer, "Not while one of you is dead.");
             return;
         }
         if (store.find(proposer.getUniqueId()) != null) {
-            MarriageMessages.error(proposer, "You are already married. One spouse at a time; /marry info shows the current one.");
+            MarriageMessages.error(proposer, "You are already married.");
             return;
         }
         if (store.find(target.getUniqueId()) != null) {
-            MarriageMessages.error(proposer, target.getName() + " is already married. Scandalous.");
+            MarriageMessages.error(proposer, target.getName() + " is already married.");
+            return;
+        }
+        if (plugin.scene().isActive(proposer) || plugin.scene().isActive(target)) {
+            MarriageMessages.error(proposer, "One of you is already in a ceremony.");
+            return;
+        }
+        if (!withinRange(proposer, target, config().ringProposalRange(), "propose")) {
             return;
         }
         long now = System.currentTimeMillis();
-        if (proposals.find(target.getUniqueId(), proposer.getUniqueId(), now) != null) {
-            MarriageMessages.error(proposer, "You already have a proposal sitting with "
-                    + target.getName() + ". Give them a minute.");
-            return;
-        }
-        if (!checkCooldown(proposer, "propose", config().proposalCooldownSeconds())) {
-            return;
-        }
-        if (!proposals.propose(proposer.getUniqueId(), proposer.getName(), target.getUniqueId(),
-                target.getName(), now)) {
-            MarriageMessages.error(proposer, "That proposal could not be sent. The carrier pigeon has unionised.");
-            return;
-        }
-        startCooldown(proposer, "propose", config().proposalCooldownSeconds());
-
-        Component prompt = Component.text("[Marriage] ", MarriageMessages.ACCENT)
-                .append(Component.text(proposer.getName()
-                        + " wants to marry you. Wild, but go on. ", NamedTextColor.WHITE))
-                .append(Component.text("[Accept]", NamedTextColor.GREEN)
-                        .clickEvent(ClickEvent.runCommand("/marry accept " + proposer.getName()))
-                        .hoverEvent(HoverEvent.showText(Component.text(
-                                "Accept " + proposer.getName() + ". Bold move."))))
-                .append(Component.text("  ", NamedTextColor.GRAY))
-                .append(Component.text("[Deny]", NamedTextColor.RED)
-                        .clickEvent(ClickEvent.runCommand("/marry deny " + proposer.getName()))
-                        .hoverEvent(HoverEvent.showText(Component.text(
-                                "Deny " + proposer.getName() + ". Keep them in suspense."))));
-        target.sendMessage(prompt);
-        MarriageMessages.info(proposer, "Proposal sent to " + target.getName() + ". They have "
-                + config().proposalTimeoutSeconds() + "s to make a decision.");
-    }
-
-    public void accept(Player target, String proposerArg) {
-        if (store.find(target.getUniqueId()) != null) {
-            MarriageMessages.error(target, "You are already married. The register office is closed to you.");
-            return;
-        }
-        long now = System.currentTimeMillis();
-        Proposals.Proposal proposal = selectProposal(target, proposerArg, now);
-        if (proposal == null) {
-            return;
-        }
-        if (store.find(proposal.proposer()) != null) {
-            proposals.remove(proposal);
-            MarriageMessages.error(target, proposal.proposerName() + " got married to someone else. Proposal binned.");
-            return;
-        }
-        int cost = config().weddingCost();
-        if (cost > 0) {
-            PointsService points = points();
-            if (!MarriageEconomy.charge(points, proposal.proposer(), cost)) {
-                MarriageMessages.error(target, proposal.proposerName() + " cannot afford the "
-                        + cost + "-point wedding fee. The registry office does not do credit; "
-                        + "the proposal stays open until it expires.");
-                Player proposer = Bukkit.getPlayer(proposal.proposer());
-                if (proposer != null) {
-                    MarriageMessages.error(proposer, "You need " + cost + " points for the wedding fee. "
-                            + "The proposal is still pending, like your finances.");
-                }
+        PendingProposal existing = outgoing(proposer.getUniqueId(), now);
+        if (existing != null) {
+            if (!existing.target().equals(target.getUniqueId())) {
+                MarriageMessages.error(proposer, "You already have a proposal pending.");
                 return;
             }
+            // Re-open the same dialog with a fresh sixty-second window.
+            removeProposal(existing);
         }
 
-        proposals.remove(proposal);
-        proposals.clear(target.getUniqueId());
-        proposals.clear(proposal.proposer());
-
-        long marriedAt = System.currentTimeMillis();
-        MarriageRecord record = new MarriageRecord(proposal.proposer(), target.getUniqueId(),
-                proposal.proposerName(), target.getName(), marriedAt, config().pvpDefault(), null);
-        store.put(record);
-        celebrate(record, target);
+        PendingProposal pending = new PendingProposal(proposer.getUniqueId(), proposer.getName(),
+                target.getUniqueId(), target.getName(), now);
+        proposals.put(pending.key(), pending);
+        scheduleExpiry(pending);
+        dialogs.showProposal(target, proposer);
+        MarriageMessages.info(proposer, "You get down on one knee. " + target.getName()
+                + " has " + config().proposalTimeoutSeconds() + "s to decide.");
     }
 
-    public void deny(Player target, String proposerArg) {
-        long now = System.currentTimeMillis();
-        Proposals.Proposal proposal = selectProposal(target, proposerArg, now);
-        if (proposal == null) {
+    /** The target clicked Accept in the proposal dialog. */
+    public void acceptProposal(Player target, UUID proposerId) {
+        // The dialog action is scheduled a tick later, so the accepting target
+        // can be gone before this runs.
+        if (target == null || !target.isOnline()) {
             return;
         }
-        proposals.remove(proposal);
-        MarriageMessages.info(target, "You denied " + proposal.proposerName() + ". The bell has stopped ringing.");
-        Player proposer = Bukkit.getPlayer(proposal.proposer());
+        long now = System.currentTimeMillis();
+        PendingProposal pending = liveProposal(target.getUniqueId(), proposerId, now);
+        if (pending == null) {
+            MarriageMessages.error(target, "That proposal has expired.");
+            return;
+        }
+        Player proposer = Bukkit.getPlayer(proposerId);
+        if (proposer == null || !proposer.isOnline()) {
+            removeProposal(pending);
+            MarriageMessages.error(target, "They went offline. The proposal is off.");
+            return;
+        }
+        if (proposer.isDead() || target.isDead()) {
+            removeProposal(pending);
+            MarriageMessages.error(target, "Not while one of you is dead.");
+            return;
+        }
+        if (store.find(target.getUniqueId()) != null) {
+            removeProposal(pending);
+            MarriageMessages.error(target, "You are already married.");
+            return;
+        }
+        if (store.find(proposer.getUniqueId()) != null) {
+            removeProposal(pending);
+            MarriageMessages.error(target, proposer.getName() + " got married to someone else.");
+            return;
+        }
+        if (plugin.scene().isActive(proposer) || plugin.scene().isActive(target)) {
+            removeProposal(pending);
+            MarriageMessages.error(target, "One of you is already in a ceremony.");
+            return;
+        }
+
+        long cost = config().weddingCostLong();
+        PointsService points = points();
+        if (!MarriageEconomy.canAfford(points, proposer.getUniqueId(), cost)) {
+            MarriageMessages.error(target, proposer.getName()
+                    + " cannot afford the " + cost + "-point wedding fee.");
+            return;
+        }
+        if (!items.consumeEngagementRing(proposer)) {
+            removeProposal(pending);
+            MarriageMessages.error(target, "The Engagement Ring is gone. No ring, no wedding.");
+            return;
+        }
+        if (!MarriageEconomy.charge(points, proposer.getUniqueId(), cost, "Wedding fee")) {
+            items.give(proposer, items.createEngagementRing());
+            removeProposal(pending);
+            MarriageMessages.error(target, "The points ledger refused the wedding fee.");
+            return;
+        }
+
+        removeProposal(pending);
+        marry(proposer, target, now);
+    }
+
+    /** The target clicked Decline in the proposal dialog. */
+    public void declineProposal(Player target, UUID proposerId) {
+        PendingProposal pending = liveProposal(target.getUniqueId(), proposerId, System.currentTimeMillis());
+        if (pending == null) {
+            return;
+        }
+        removeProposal(pending);
+        MarriageMessages.info(target, "You declined " + pending.proposerName() + ".");
+        Player proposer = Bukkit.getPlayer(proposerId);
         if (proposer != null) {
-            MarriageMessages.info(proposer, target.getName() + " denied your proposal. The pub has been informed.");
+            MarriageMessages.info(proposer, target.getName() + " declined. Nothing was used.");
         }
     }
 
-    private Proposals.Proposal selectProposal(Player target, String proposerArg, long now) {
-        List<Proposals.Proposal> pending = proposals.pendingFor(target.getUniqueId(), now);
-        if (pending.isEmpty()) {
-            MarriageMessages.info(target, "No pending proposals. The silence is deafening.");
-            return null;
-        }
-        if (proposerArg != null && !proposerArg.isBlank()) {
-            Proposals.Proposal named = proposals.findByName(target.getUniqueId(), proposerArg, now);
-            if (named == null) {
-                MarriageMessages.error(target, "No pending proposal from " + proposerArg.trim() + ". They may have sobered up.");
-            }
-            return named;
-        }
-        if (pending.size() > 1) {
-            List<String> names = new ArrayList<>();
-            for (Proposals.Proposal proposal : pending) {
-                names.add(proposal.proposerName());
-            }
-            MarriageMessages.error(target, "Look at you. Several proposals; pick one with /marry accept <player>. Pending: "
-                    + String.join(", ", names) + ".");
-            return null;
-        }
-        return pending.get(0);
-    }
+    private void marry(Player proposer, Player target, long now) {
+        MarriageRecord record = new MarriageRecord(proposer.getUniqueId(), target.getUniqueId(),
+                proposer.getName(), target.getName(), now, false, null);
+        store.put(record);
+        giveWeddingRing(proposer, target.getName(), target.getUniqueId());
+        giveWeddingRing(target, proposer.getName(), proposer.getUniqueId());
 
-    private void celebrate(MarriageRecord record, Player target) {
-        Player first = Bukkit.getPlayer(record.first());
-        Player second = Bukkit.getPlayer(record.second());
-        if (first != null) {
-            hearts(first);
-            MarriageSounds.weddingBell(first);
-        }
-        if (second != null) {
-            hearts(second);
-            MarriageSounds.weddingBell(second);
-        }
+        hearts(proposer);
+        hearts(target);
+        spawnHalo(proposer);
+        spawnHalo(target);
+        MarriageSounds.weddingBell(proposer);
+        MarriageSounds.weddingBell(target);
+
         if (config().weddingAnnounce()) {
             Bukkit.broadcast(Component.text("[Marriage] ", MarriageMessages.ACCENT)
-                    .append(Component.text(record.firstName() + " and " + record.secondName()
+                    .append(Component.text(proposer.getName() + " and " + target.getName()
                             + " are now married. The pub expects a round. ", NamedTextColor.LIGHT_PURPLE))
                     .append(Component.text("💍", NamedTextColor.GOLD)));
         }
-        MarriageMessages.info(target, "You are now married to " + record.otherName(target.getUniqueId())
-                + ". Congratulations, probably.");
-        Player proposer = Bukkit.getPlayer(record.other(target.getUniqueId()));
-        if (proposer != null && proposer != target) {
-            MarriageMessages.info(proposer, "You are now married to " + target.getName() + ". No refunds.");
-        }
-        if (config().ringEnabled()) {
-            if (first != null) {
-                giveRing(first, record.otherName(first.getUniqueId()));
-            }
-            if (second != null) {
-                giveRing(second, record.otherName(second.getUniqueId()));
-            }
-        }
+        MarriageMessages.info(proposer, "You are now married to " + target.getName() + ".");
+        MarriageMessages.info(target, "You are now married to " + proposer.getName() + ".");
     }
 
-    // ------------------------------------------------------------------ divorce
+    // ----------------------------------------------------------- ring behaviour
 
-    public void divorce(Player player, boolean confirm) {
-        MarriageRecord record = store.find(player.getUniqueId());
-        if (record == null) {
-            MarriageMessages.error(player, "You are not married. There is nothing to dissolve.");
-            return;
-        }
-        long now = System.currentTimeMillis();
-        long window = config().divorceConfirmMillis();
-        String partnerName = record.otherName(player.getUniqueId());
-
-        if (!confirm) {
-            divorceConfirmations.put(player.getUniqueId(), now + window);
-            MarriageMessages.info(player, "This dissolves the marriage to " + partnerName + " and costs "
-                    + config().divorceCost() + " points. Run /marry divorce confirm within "
-                    + config().divorceConfirmSeconds() + "s. The pub will pretend not to hear.");
-            return;
-        }
-
-        Long expiresAt = divorceConfirmations.get(player.getUniqueId());
-        if (expiresAt == null || now >= expiresAt) {
-            divorceConfirmations.put(player.getUniqueId(), now + window);
-            MarriageMessages.info(player, "Your divorce window closed. Run /marry divorce confirm within "
-                    + config().divorceConfirmSeconds() + "s, if you are sure.");
-            return;
-        }
-        divorceNow(player);
-    }
-
-    /** Divorces immediately; used by the UI after its own confirmation page. */
-    public void divorceNow(Player player) {
-        MarriageRecord record = store.find(player.getUniqueId());
-        if (record == null) {
-            MarriageMessages.error(player, "You are not married. There is nothing to dissolve.");
-            return;
-        }
-        String partnerName = record.otherName(player.getUniqueId());
-        if (!charge(player, player.getUniqueId(), config().divorceCost())) {
-            return;
-        }
-        divorceConfirmations.remove(player.getUniqueId());
-        store.remove(player.getUniqueId());
-        MarriageMessages.info(player, "You are now divorced from " + partnerName + ". The ring is now a very small frisbee.");
-        Player partner = Bukkit.getPlayer(record.other(player.getUniqueId()));
-        if (partner != null) {
-            MarriageMessages.info(partner, player.getName() + " divorced you. The pub sends a lukewarm pint.");
-        }
-    }
-
-    public void adminDivorce(CommandSender sender, String name) {
-        if (!sender.hasPermission("guab.marriage.admin")) {
-            MarriageMessages.error(sender, "You need guab.marriage.admin to do that.");
-            return;
-        }
-        if (name == null || name.isBlank()) {
-            MarriageMessages.error(sender, "Usage: /marry admin divorce <player> — no ceremony, no fee, no tears.");
-            return;
-        }
-        MarriageRecord record = null;
-        Player online = Bukkit.getPlayerExact(name.trim());
-        if (online != null) {
-            record = store.find(online.getUniqueId());
-        }
-        if (record == null) {
-            record = store.findByName(name);
-        }
-        if (record == null) {
-            MarriageMessages.error(sender, "No married player called " + name.trim() + ". Try /marry list.");
-            return;
-        }
-        store.remove(record.first(), record.second());
-        MarriageMessages.info(sender, "Divorced " + record.firstName() + " and " + record.secondName()
-                + ". No fee, no confetti.");
-        Player first = Bukkit.getPlayer(record.first());
-        if (first != null) {
-            MarriageMessages.info(first, "An admin divorced you from " + record.secondName() + ". It is official.");
-        }
-        Player second = Bukkit.getPlayer(record.second());
-        if (second != null) {
-            MarriageMessages.info(second, "An admin divorced you from " + record.firstName() + ". It is official.");
-        }
-    }
-
-    // --------------------------------------------------------------- teleports
-
-    public void teleportToPartner(Player player) {
-        if (!player.hasPermission("guab.marriage.tp")) {
-            MarriageMessages.error(player, "You need guab.marriage.tp to teleport. The magic is members-only.");
-            return;
-        }
+    /** Right-clicking your partner while holding the Bound Wedding Ring. */
+    public void kiss(Player player, Player partner) {
         MarriageRecord record = requireMarriage(player);
         if (record == null) {
             return;
         }
-        Player partner = Bukkit.getPlayer(record.other(player.getUniqueId()));
+        if (partner == null || !record.involves(partner.getUniqueId())) {
+            MarriageMessages.error(player, "That is not your spouse.");
+            return;
+        }
+        if (!withinRange(player, partner, config().kissRange(), "kiss")) {
+            return;
+        }
+        if (!checkCooldown(player, "kiss", config().kissCooldownSeconds())) {
+            return;
+        }
+        startCooldown(player, "kiss", config().kissCooldownSeconds());
+        applyRingCooldown(player, config().kissCooldownSeconds());
+
+        hearts(player);
+        hearts(partner);
+        burst(player.getEyeLocation().clone().add(partner.getEyeLocation()).multiply(0.5));
+        MarriageSounds.play(player, MarriageSounds.WEDDING_BELL, 0.45f, 1.25f);
+        MarriageSounds.play(partner, MarriageSounds.WEDDING_BELL, 0.45f, 1.25f);
+        partner.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION,
+                4 * 20, 0, true, false, true));
+        MarriageMessages.info(player, "You kiss " + partner.getName() + ".");
+    }
+
+    /** Right-click air with the Bound Wedding Ring: sneak opens the menu. */
+    public void useRing(Player player, boolean sneaking) {
+        ItemStack hand = player.getInventory().getItemInMainHand();
+        if (!items.isWeddingRing(hand)) {
+            return;
+        }
+        if (sneaking) {
+            dialogs.openRingMenu(player);
+            return;
+        }
+        teleportToPartner(player);
+    }
+
+    public void teleportToPartner(Player player) {
+        MarriageRecord record = requireMarriage(player);
+        if (record == null) {
+            return;
+        }
+        Player partner = onlinePartner(player, record, "travel");
         if (partner == null) {
-            MarriageMessages.error(player, "Your partner is offline. Shouting is free; teleporting is not.");
+            return;
+        }
+        if (MarriagePvp.travelBlocked(player) || MarriagePvp.travelBlocked(partner)) {
+            MarriageMessages.error(player, "The ring refuses while either of you is in a minigame.");
             return;
         }
         if (!checkCooldown(player, "tp", config().teleportCooldownSeconds())) {
             return;
         }
         startCooldown(player, "tp", config().teleportCooldownSeconds());
+        applyRingCooldown(player, config().teleportCooldownSeconds());
         int warmup = config().teleportWarmupSeconds();
         if (warmup <= 0) {
             doPartnerTeleport(player, partner);
@@ -343,31 +298,30 @@ public final class MarriageService {
         player.teleport(partner.getLocation());
         player.setFallDistance(0.0f);
         MarriageSounds.play(player, Sound.ENTITY_ENDERMAN_TELEPORT, SoundCategory.PLAYERS, 0.7f, 1.2f);
-        MarriageMessages.info(player, "You materialise next to " + partner.getName() + ". Try to look normal.");
     }
 
     private void startWarmup(Player player, Player partner, int seconds) {
         cancelWarmup(player);
         Warmup warmup = new Warmup(player.getLocation(), partner.getUniqueId());
         warmups.put(player.getUniqueId(), warmup);
-        MarriageMessages.info(player, "Teleporting to " + partner.getName() + " in " + seconds
-                + "s. Stand still or the magic cancels.");
+        MarriageMessages.info(player, "Travelling in " + seconds + "s. Stand still.");
         warmup.task = Bukkit.getScheduler().runTaskLater(plugin, () -> {
             Warmup current = warmups.remove(player.getUniqueId());
-            if (current == null) {
-                return;
-            }
-            if (!player.isOnline()) {
+            if (current == null || !player.isOnline()) {
                 return;
             }
             Player destination = Bukkit.getPlayer(current.target);
             if (destination == null) {
-                MarriageMessages.error(player, "Your partner went offline. Teleport cancelled; the void says hi.");
+                MarriageMessages.error(player, "They went offline. The ring fizzled.");
+                return;
+            }
+            if (MarriagePvp.travelBlocked(player) || MarriagePvp.travelBlocked(destination)) {
+                MarriageMessages.error(player, "Travel cancelled: one of you entered a minigame.");
                 return;
             }
             if (!current.from.getWorld().equals(player.getWorld())
                     || player.getLocation().distanceSquared(current.from) > 1.0) {
-                MarriageMessages.error(player, "Teleport cancelled — you moved. The teleporter is disappointed.");
+                MarriageMessages.error(player, "Travel cancelled: you moved.");
                 return;
             }
             doPartnerTeleport(player, destination);
@@ -384,32 +338,62 @@ public final class MarriageService {
         }
         if (!warmup.from.getWorld().equals(to.getWorld()) || warmup.from.distanceSquared(to) > 1.0) {
             cancelWarmup(player);
-            MarriageMessages.error(player, "Teleport cancelled — you moved. The teleporter is disappointed.");
+            MarriageMessages.error(player, "Travel cancelled: you moved.");
         }
     }
 
-    private void cancelWarmup(Player player) {
-        Warmup warmup = warmups.remove(player.getUniqueId());
-        if (warmup != null && warmup.task != null) {
-            warmup.task.cancel();
+    /** Ring menu: colour the partner's locator-bar waypoint pink for ten seconds. */
+    public void pingPartner(Player player) {
+        MarriageRecord record = requireMarriage(player);
+        if (record == null) {
+            return;
         }
+        Player partner = Bukkit.getPlayer(record.other(player.getUniqueId()));
+        if (partner == null) {
+            MarriageMessages.error(player, "Your partner is offline. The waypoint cannot see them.");
+            return;
+        }
+
+        WaypointRestore previous = waypoints.remove(partner.getUniqueId());
+        Color original;
+        if (previous != null) {
+            previous.cancel();
+            original = previous.colour;
+        } else {
+            original = partner.getWaypointColor();
+        }
+        partner.setWaypointColor(Color.FUCHSIA);
+        final BukkitTask[] task = new BukkitTask[1];
+        task[0] = Bukkit.getScheduler().runTaskLater(plugin, () -> {
+            waypoints.remove(partner.getUniqueId());
+            if (partner.isOnline()) {
+                partner.setWaypointColor(original);
+            }
+        }, PING_TICKS);
+        waypoints.put(partner.getUniqueId(), new WaypointRestore(original, task[0]));
+
+        String distance = player.getWorld().equals(partner.getWorld())
+                ? String.format(Locale.ROOT, "%.0f blocks away", player.getLocation().distance(partner.getLocation()))
+                : "in another world";
+        MarriageMessages.info(player, partner.getName() + " is " + distance + ". Pink waypoint, ten seconds.");
+        MarriageMessages.info(partner, player.getName() + " pinged you.");
     }
 
-    public void setHome(Player player) {
+    public void setCoupleHome(Player player) {
         MarriageRecord record = requireMarriage(player);
         if (record == null) {
             return;
         }
         Location location = player.getLocation();
         if (location.getWorld() == null) {
-            MarriageMessages.error(player, "This world is unavailable. Pick another spot, ideally one that exists.");
+            MarriageMessages.error(player, "This world is unavailable.");
             return;
         }
         MarriageRecord.Home home = new MarriageRecord.Home(location.getWorld().getName(),
                 location.getX(), location.getY(), location.getZ(),
                 location.getYaw(), location.getPitch());
         store.put(record.withHome(home));
-        MarriageMessages.info(player, "Shared home saved at " + formatHome(home) + ". Try not to lose it.");
+        MarriageMessages.info(player, "Couple home set at " + formatLocation(location) + ".");
     }
 
     public void teleportHome(Player player) {
@@ -417,15 +401,20 @@ public final class MarriageService {
         if (record == null) {
             return;
         }
+        // The menu is blocked in these activities too, but a dialog opened just
+        // before the match could still be confirmed.
+        if (MarriagePvp.travelBlocked(player)) {
+            MarriageMessages.error(player, "The ring refuses while you are in a minigame.");
+            return;
+        }
         MarriageRecord.Home home = record.home();
         if (home == null) {
-            MarriageMessages.info(player, "No shared home yet. Stand somewhere nice and run /marry sethome. Anywhere but the void.");
+            MarriageMessages.info(player, "No couple home yet. Use Set Here in the ring menu.");
             return;
         }
         World world = Bukkit.getWorld(home.world());
         if (world == null) {
-            MarriageMessages.error(player, "The shared home world '" + home.world()
-                    + "' is not loaded. Your home is currently theoretical; ask an admin.");
+            MarriageMessages.error(player, "The home world is not loaded.");
             return;
         }
         if (!checkCooldown(player, "home", config().homeCooldownSeconds())) {
@@ -435,274 +424,74 @@ public final class MarriageService {
         player.teleport(new Location(world, home.x(), home.y(), home.z(), home.yaw(), home.pitch()));
         player.setFallDistance(0.0f);
         MarriageSounds.play(player, Sound.ENTITY_ENDERMAN_TELEPORT, SoundCategory.PLAYERS, 0.7f, 1.0f);
-        MarriageMessages.info(player, "Home sweet home. Mind the cobwebs.");
     }
 
-    // ------------------------------------------------------------------ gifts
+    // ------------------------------------------------------------------ divorce
 
-    public void gift(Player player) {
+    /**
+     * Final divorce step from the ring dialog. The confirmation action runs a
+     * tick later, so both sides are re-checked first: the actor must still be
+     * online to be charged and stripped, and an online partner must still be
+     * online before their ring is touched. An offline partner keeps theirs
+     * until login; {@link #handleJoin} strips it then.
+     */
+    public void divorceNow(Player player) {
+        if (player == null || !player.isOnline()) {
+            return;
+        }
         MarriageRecord record = requireMarriage(player);
         if (record == null) {
             return;
         }
-        Player partner = onlinePartner(player, record, "give a gift");
-        if (partner == null) {
-            return;
-        }
-        if (!withinRange(player, partner, config().giftRange(), "give a gift")) {
-            return;
-        }
-        ItemStack stack = player.getInventory().getItemInMainHand();
-        if (stack == null || stack.getType().isAir()) {
-            MarriageMessages.error(player, "Your main hand is empty. You cannot gift a vibe.");
-            return;
-        }
-        if (!checkCooldown(player, "gift", config().giftCooldownSeconds())) {
-            return;
-        }
-        ItemStack gift = stack.clone();
-        int amount = gift.getAmount();
-        String label = prettyMaterial(gift.getType());
-        player.getInventory().setItemInMainHand(new ItemStack(Material.AIR));
-        Map<Integer, ItemStack> leftovers = partner.getInventory().addItem(gift);
-        for (ItemStack leftover : leftovers.values()) {
-            partner.getWorld().dropItemNaturally(partner.getLocation(), leftover);
-        }
-        startCooldown(player, "gift", config().giftCooldownSeconds());
-        MarriageMessages.info(player, "You gave " + amount + "x " + label + " to " + partner.getName() + ". Romance is alive.");
-        MarriageMessages.info(partner, player.getName() + " gave you " + amount + "x " + label + ". No returns.");
-        MarriageSounds.play(partner, Sound.ENTITY_ITEM_PICKUP, SoundCategory.PLAYERS, 0.6f, 1.2f);
-    }
-
-    public void kiss(Player player) {
-        MarriageRecord record = requireMarriage(player);
-        if (record == null) {
-            return;
-        }
-        Player partner = onlinePartner(player, record, "kiss");
-        if (partner == null) {
-            return;
-        }
-        if (!withinRange(player, partner, config().kissRange(), "kiss")) {
-            return;
-        }
-        if (!checkCooldown(player, "kiss", config().kissCooldownSeconds())) {
-            return;
-        }
-        startCooldown(player, "kiss", config().kissCooldownSeconds());
-        hearts(player);
-        hearts(partner);
-        MarriageSounds.weddingBell(player);
-        MarriageSounds.play(partner, Sound.BLOCK_NOTE_BLOCK_CHIME, SoundCategory.PLAYERS, 0.7f, 1.6f);
-        MarriageMessages.info(player, "You kiss " + partner.getName() + ". Somewhere, a single violin plays.");
-        MarriageMessages.info(partner, player.getName() + " kisses you. The pub applauds, mostly sarcastically.");
-    }
-
-    public void pvp(Player player, String value) {
-        MarriageRecord record = requireMarriage(player);
-        if (record == null) {
-            return;
-        }
-        if (value == null || value.isBlank()) {
-            MarriageMessages.info(player, "Spouse PvP is " + (record.pvp() ? "on" : "off")
-                    + ". Use /marry pvp on|off. 'Maybe' is not a setting.");
-            return;
-        }
-        Boolean enabled = switch (value.trim().toLowerCase(Locale.ROOT)) {
-            case "on", "true", "yes", "enable", "enabled" -> Boolean.TRUE;
-            case "off", "false", "no", "disable", "disabled" -> Boolean.FALSE;
-            case "toggle" -> !record.pvp();
-            default -> null;
-        };
-        if (enabled == null) {
-            MarriageMessages.error(player, "Use /marry pvp on or /marry pvp off. 'Maybe' is not a setting.");
-            return;
-        }
-        if (enabled == record.pvp()) {
-            MarriageMessages.info(player, "Spouse PvP is already " + (enabled ? "on" : "off") + ". The paperwork is filed.");
-            return;
-        }
-        store.put(record.withPvp(enabled));
-        MarriageMessages.info(player, "Spouse PvP is now " + (enabled
-                ? "on. You may bonk each other. God help you."
-                : "off. You are now too precious to bonk."));
-    }
-
-    // ------------------------------------------------------------------- rings
-
-    public void ring(Player player) {
-        MarriageRecord record = requireMarriage(player);
-        if (record == null) {
-            return;
-        }
-        if (!config().ringEnabled()) {
-            MarriageMessages.info(player, "Wedding rings are disabled. The wedding is now a very expensive handshake.");
-            return;
-        }
-        if (!checkCooldown(player, "ring", config().ringCooldownSeconds())) {
-            return;
-        }
+        UUID partnerId = record.other(player.getUniqueId());
         String partnerName = record.otherName(player.getUniqueId());
-        giveRing(player, partnerName);
-        startCooldown(player, "ring", config().ringCooldownSeconds());
-        MarriageMessages.info(player, "One wedding ring, bound to " + partnerName + ". Do not pawn it.");
-    }
-
-    public ItemStack createRing(String partnerName) {
-        ItemStack ring = new ItemStack(Material.GOLD_NUGGET);
-        ItemMeta meta = ring.getItemMeta();
-        if (meta != null) {
-            meta.displayName(Component.text("Wedding Ring", NamedTextColor.GOLD)
-                    .decoration(TextDecoration.ITALIC, false));
-            meta.lore(List.of(
-                    Component.text("Bound to " + partnerName, NamedTextColor.GRAY)
-                            .decoration(TextDecoration.ITALIC, false),
-                    Component.text("A cosmetic keepsake. No powers, no stats, no refunds.", NamedTextColor.DARK_GRAY)
-                            .decoration(TextDecoration.ITALIC, false)));
-            NamespacedKey model = NamespacedKey.fromString(RING_ITEM_MODEL);
-            if (model != null) {
-                meta.setItemModel(model);
-            }
-            meta.getPersistentDataContainer().set(ringKey, PersistentDataType.BYTE, (byte) 1);
-            ring.setItemMeta(meta);
+        Player partner = partnerId == null ? null : Bukkit.getPlayer(partnerId);
+        if (partner != null && !partner.isOnline()) {
+            partner = null;
         }
-        return ring;
-    }
-
-    public void giveRing(Player player, String partnerName) {
-        ItemStack ring = createRing(partnerName);
-        Map<Integer, ItemStack> leftovers = player.getInventory().addItem(ring);
-        for (ItemStack leftover : leftovers.values()) {
-            player.getWorld().dropItemNaturally(player.getLocation(), leftover);
-        }
-    }
-
-    // ---------------------------------------------------------------- info/list
-
-    public void showInfo(CommandSender sender, String name) {
-        if (name == null || name.isBlank()) {
-            if (!(sender instanceof Player player)) {
-                MarriageMessages.error(sender, "From console use /marry info <player>. I cannot guess who you are.");
-                return;
-            }
-            MarriageRecord record = store.find(player.getUniqueId());
-            if (record == null) {
-                MarriageMessages.info(sender, "Not married yet. Try /marry <player>, or enjoy the silence.");
-                return;
-            }
-            printInfo(sender, record, player.getUniqueId());
+        // Re-check immediately before the charged, destructive part.
+        if (!player.isOnline()) {
             return;
         }
-        Player online = Bukkit.getPlayerExact(name.trim());
-        if (online != null) {
-            MarriageRecord record = store.find(online.getUniqueId());
-            if (record == null) {
-                MarriageMessages.info(sender, online.getName() + " is not married. The field is open.");
-                return;
-            }
-            printInfo(sender, record, online.getUniqueId());
+        long cost = config().divorceCostLong();
+        PointsService points = points();
+        if (!MarriageEconomy.canAfford(points, player.getUniqueId(), cost)
+                || !MarriageEconomy.charge(points, player.getUniqueId(), cost, "Divorce fee")) {
+            MarriageMessages.error(player, "You need " + cost + " points to divorce.");
             return;
         }
-        MarriageRecord record = store.findByName(name.trim());
-        if (record == null) {
-            MarriageMessages.error(sender, "No married player called " + name.trim() + ". Try /marry list.");
-            return;
+
+        store.remove(record.first(), record.second());
+        plugin.scene().abort(record.first(), false);
+        plugin.scene().abort(record.second(), false);
+
+        if (items.stripWeddingRings(player)) {
+            MarriageMessages.info(player, "Your ring crumbled to dust.");
         }
-        UUID subject = record.firstName().equalsIgnoreCase(name.trim()) ? record.first() : record.second();
-        printInfo(sender, record, subject);
+        if (partner != null && partner.isOnline()) {
+            items.stripWeddingRings(partner);
+            MarriageMessages.info(partner, player.getName() + " divorced you. The ring is dust.");
+        }
+        // An offline partner keeps their ring until login; handleJoin strips it
+        // because the store no longer contains the marriage.
+        MarriageMessages.info(player, "You are now divorced from " + partnerName + ".");
     }
 
-    private void printInfo(CommandSender sender, MarriageRecord record, UUID subject) {
-        UUID partnerId = record.other(subject);
-        if (partnerId == null) {
-            partnerId = record.first();
-        }
-        String partnerName = record.nameOf(partnerId);
-        Player partner = Bukkit.getPlayer(partnerId);
-        MarriageMessages.info(sender, "Partner: " + (partnerName.isBlank() ? "unknown" : partnerName)
-                + (partner != null ? " (online). Lucky you." : " (offline). Freedom, briefly."));
-        MarriageMessages.info(sender, "Married since " + MarriageRecord.formatDate(record.since())
-                + " — " + record.daysLabel(System.currentTimeMillis())
-                + " of shared chat and shared blame.");
-        if (record.home() == null) {
-            MarriageMessages.info(sender, "Shared home: not set. The floor is yours.");
-        } else {
-            MarriageMessages.info(sender, "Shared home: " + formatHome(record.home()) + ". Mind the cobwebs.");
-        }
-        MarriageMessages.info(sender, "Spouse PvP: " + (record.pvp() ? "on. You may bonk." : "off. Blessed peace."));
-    }
-
-    public void list(CommandSender sender, int requestedPage) {
-        List<MarriageRecord> records = new ArrayList<>(store.all());
-        if (records.isEmpty()) {
-            MarriageMessages.info(sender, "No couples yet. The register office is suspiciously quiet.");
-            return;
-        }
-        records.sort(Comparator.comparing((MarriageRecord record) -> record.firstName().toLowerCase(Locale.ROOT))
-                .thenComparing(record -> record.secondName().toLowerCase(Locale.ROOT)));
-        int pages = Math.max(1, (records.size() + LIST_PAGE_SIZE - 1) / LIST_PAGE_SIZE);
-        int page = Math.clamp(requestedPage, 1, pages);
-        int from = (page - 1) * LIST_PAGE_SIZE;
-        int to = Math.min(records.size(), from + LIST_PAGE_SIZE);
-        MarriageMessages.info(sender, "Married couples (" + records.size() + ") — page " + page + "/" + pages + ". Gossip below:");
-        long now = System.currentTimeMillis();
-        for (int index = from; index < to; index++) {
-            MarriageRecord record = records.get(index);
-            sender.sendMessage(Component.text("  " + (index + 1) + ". ", NamedTextColor.DARK_GRAY)
-                    .append(Component.text(record.firstName() + " & " + record.secondName(),
-                            NamedTextColor.WHITE))
-                    .append(Component.text(" — " + record.daysLabel(now), NamedTextColor.GRAY)));
-        }
-        if (pages > 1) {
-            MarriageMessages.info(sender, "Next page: /marry list " + (page < pages ? page + 1 : 1) + ". There are more.");
-        }
-    }
-
-    public void anniversary(Player player) {
-        MarriageRecord record = requireMarriage(player);
-        if (record == null) {
-            return;
-        }
-        long now = System.currentTimeMillis();
-        MarriageMessages.info(player, "You married " + record.otherName(player.getUniqueId()) + " on "
-                + MarriageRecord.formatDate(record.since(), ZoneId.systemDefault())
-                + " — " + record.daysLabel(now) + " of shared inventory space.");
-    }
-
-    // -------------------------------------------------------------------- chat
-
-    public void chat(Player player, String message) {
-        if (message == null || message.isBlank()) {
-            MarriageMessages.error(player, "Usage: /mc <message>. Private, but not that private.");
-            return;
-        }
-        MarriageRecord record = store.find(player.getUniqueId());
-        if (record == null) {
-            MarriageMessages.error(player, "You are not married. /mc currently stands for 'mostly confused'.");
-            return;
-        }
-        Player partner = Bukkit.getPlayer(record.other(player.getUniqueId()));
-        if (partner == null) {
-            MarriageMessages.error(player, "Your partner is offline. Your message has been shouted into the void.");
-            return;
-        }
-        String text = message.trim();
-        player.sendMessage(Component.text("[Marriage] ", MarriageMessages.ACCENT)
-                .append(Component.text("You → " + partner.getName() + ": ", NamedTextColor.GRAY))
-                .append(Component.text(text, NamedTextColor.WHITE)));
-        partner.sendMessage(Component.text("[Marriage] ", MarriageMessages.ACCENT)
-                .append(Component.text(player.getName() + " → you: ", NamedTextColor.GRAY))
-                .append(Component.text(text, NamedTextColor.WHITE)));
-    }
-
-    // -------------------------------------------------------------- lifecycle
+    // --------------------------------------------------------------- lifecycle
 
     public void handleJoin(Player player) {
+        // A pinged player who left before the ten-second task finished may still
+        // be pink. Restore before any store/ring work drops the record.
+        restoreWaypoint(player);
+        restoreDeathRings(player);
         MarriageRecord record = store.find(player.getUniqueId());
         if (record == null) {
+            if (items.stripWeddingRings(player)) {
+                MarriageMessages.info(player, "A stale wedding ring crumbled to dust.");
+            }
             return;
         }
-        // Keep the stored names current after a Minecraft name change.
+
         String first = record.first().equals(player.getUniqueId())
                 ? player.getName() : record.firstName();
         String second = record.second().equals(player.getUniqueId())
@@ -711,34 +500,340 @@ public final class MarriageService {
             record = record.withNames(first, second);
             store.put(record);
         }
-        Player partner = Bukkit.getPlayer(record.other(player.getUniqueId()));
-        if (partner == null || partner == player) {
-            return;
+
+        boolean repaired = ensureWeddingRing(player);
+        if (repaired) {
+            MarriageMessages.info(player, "Your wedding ring is back where it belongs.");
         }
-        MarriageMessages.info(player, partner.getName()
-                + " is online. /mc for sweet nothings, or just go stand next to them.");
+        Player partner = Bukkit.getPlayer(record.other(player.getUniqueId()));
+        if (partner != null) {
+            MarriageMessages.info(player, partner.getName() + " is online.");
+        }
     }
 
     public void handleQuit(Player player) {
-        proposals.clear(player.getUniqueId());
-        divorceConfirmations.remove(player.getUniqueId());
+        UUID id = player.getUniqueId();
+        List<PendingProposal> involving = new ArrayList<>();
+        for (PendingProposal proposal : proposals.values()) {
+            if (proposal.involves(id)) {
+                involving.add(proposal);
+            }
+        }
+        for (PendingProposal proposal : involving) {
+            removeProposal(proposal);
+        }
         cancelWarmup(player);
-        String prefix = player.getUniqueId() + ":";
-        for (String action : List.of("propose", "tp", "home", "gift", "kiss", "ring")) {
+        // The quitting player may be the one whose locator bar is pink. Restore
+        // the saved colour while they are still online, then drop the record.
+        restoreWaypoint(player);
+        plugin.scene().abort(player);
+        String prefix = id + ":";
+        for (String action : List.of("kiss", "tp", "home")) {
             cooldowns.clear(prefix + action);
         }
     }
 
+    /** Removes the bound ring from death drops so it can be restored on respawn. */
+    public void handleDeath(PlayerDeathEvent event) {
+        if (event.isCancelled()) {
+            return;
+        }
+        Player player = event.getEntity();
+        if (store.find(player.getUniqueId()) == null) {
+            return;
+        }
+        List<ItemStack> saved = new ArrayList<>();
+        if (event.getKeepInventory()) {
+            collectRings(player, saved);
+        } else {
+            event.getDrops().removeIf(stack -> {
+                if (items.isWeddingRing(stack)) {
+                    saved.add(stack.clone());
+                    return true;
+                }
+                return false;
+            });
+            items.stripWeddingRings(player);
+        }
+        if (!saved.isEmpty()) {
+            deathRings.put(player.getUniqueId(), saved);
+        }
+    }
+
+    public void handleRespawn(PlayerRespawnEvent event) {
+        Player player = event.getPlayer();
+        restoreDeathRings(player);
+        ensureWeddingRing(player);
+    }
+
+    /** Bound rings are not droppable, ever. */
+    public boolean protectsFromDrop(ItemStack stack) {
+        return items.isWeddingRing(stack);
+    }
+
+    // ---------------------------------------------------- wedding scene bridge
+
+    /** Kept for {@link WeddingScene}: the scene announces the marriage itself. */
+    public void finishWedding(MarriageRecord record) {
+        finishWedding(record, null);
+    }
+
+    public void finishWedding(MarriageRecord record, Player target) {
+        if (record == null) {
+            return;
+        }
+        Player first = Bukkit.getPlayer(record.first());
+        Player second = Bukkit.getPlayer(record.second());
+        if (first != null) {
+            hearts(first);
+            MarriageSounds.weddingBell(first);
+        }
+        if (second != null) {
+            hearts(second);
+            MarriageSounds.weddingBell(second);
+        }
+        if (config().weddingAnnounce()) {
+            Bukkit.broadcast(Component.text("[Marriage] ", MarriageMessages.ACCENT)
+                    .append(Component.text(record.firstName() + " and " + record.secondName()
+                            + " are now married. The pub expects a round. ", NamedTextColor.LIGHT_PURPLE))
+                    .append(Component.text("💍", NamedTextColor.GOLD)));
+        }
+        if (target != null) {
+            MarriageMessages.info(target, "You are now married to "
+                    + record.otherName(target.getUniqueId()) + ".");
+        }
+    }
+
+    /** Kept for the ceremony's ring display. */
+    public ItemStack createRing(String partnerName) {
+        return items.createWeddingRing(partnerName, null, config().kissCooldownSeconds());
+    }
+
+    public ItemStack createEngagementRing() {
+        return items.createEngagementRing();
+    }
+
     public void shutdown() {
+        for (BukkitTask task : new ArrayList<>(proposalTasks.values())) {
+            task.cancel();
+        }
+        proposalTasks.clear();
+        proposals.clear();
         for (Warmup warmup : warmups.values()) {
             if (warmup.task != null) {
                 warmup.task.cancel();
             }
         }
         warmups.clear();
+        for (Map.Entry<UUID, WaypointRestore> entry : new ArrayList<>(waypoints.entrySet())) {
+            entry.getValue().cancel();
+            Player player = Bukkit.getPlayer(entry.getKey());
+            if (player != null && player.isOnline()) {
+                player.setWaypointColor(entry.getValue().colour);
+            }
+        }
+        waypoints.clear();
+        for (BukkitTask task : haloTasks) {
+            task.cancel();
+        }
+        haloTasks.clear();
+        for (ItemDisplay display : haloDisplays) {
+            if (display.isValid()) {
+                display.remove();
+            }
+        }
+        haloDisplays.clear();
+        plugin.scene().shutdown();
     }
 
     // ----------------------------------------------------------------- helpers
+
+    /**
+     * Repairs a missing or duplicated bound ring. The presence check covers the
+     * inventory, offhand and ender chest so a stashed ring is not treated as
+     * missing. A ring left in a normal chest is invisible to the server-side
+     * check and is outside this auto-repair guarantee: the player would be
+     * issued a replacement, leaving the chest copy in place.
+     */
+    private boolean ensureWeddingRing(Player player) {
+        MarriageRecord record = store.find(player.getUniqueId());
+        if (record == null) {
+            items.stripWeddingRings(player);
+            return false;
+        }
+        UUID partnerId = record.other(player.getUniqueId());
+        if (partnerId == null) {
+            return false;
+        }
+        int inInventory = items.countWeddingRingsInInventory(player);
+        int inEnderChest = items.countWeddingRingsInEnderChest(player);
+        boolean bound = items.hasWeddingRingBoundTo(player, partnerId);
+        if (!MarriageItems.needsReplacement(inInventory, inEnderChest, bound)) {
+            return false;
+        }
+        items.stripWeddingRings(player);
+        giveWeddingRing(player, record.otherName(player.getUniqueId()), partnerId);
+        return true;
+    }
+
+    private void giveWeddingRing(Player player, String partnerName, UUID partnerId) {
+        items.give(player, items.createWeddingRing(partnerName, partnerId,
+                config().kissCooldownSeconds()));
+    }
+
+    /** Writes the matching native cooldown onto the ring the player is holding. */
+    private void applyRingCooldown(Player player, int seconds) {
+        ItemStack hand = player.getInventory().getItemInMainHand();
+        if (!items.isWeddingRing(hand)) {
+            return;
+        }
+        MarriageItems.withUseCooldown(hand, seconds);
+        player.getInventory().setItemInMainHand(hand);
+    }
+
+    private void collectRings(Player player, List<ItemStack> saved) {
+        var inventory = player.getInventory();
+        ItemStack[] contents = inventory.getContents();
+        for (int slot = 0; slot < contents.length; slot++) {
+            if (items.isWeddingRing(contents[slot])) {
+                saved.add(contents[slot].clone());
+                inventory.setItem(slot, null);
+            }
+        }
+        if (items.isWeddingRing(inventory.getItemInOffHand())) {
+            saved.add(inventory.getItemInOffHand().clone());
+            inventory.setItemInOffHand(null);
+        }
+    }
+
+    /**
+     * Puts the rings removed by {@link #handleDeath} back. The map entry is
+     * consumed first, and each ring is skipped when another restore path (for
+     * example a minigame kit rebuild) already returned the same bound ring, so
+     * two paths can never leave the player holding two copies.
+     */
+    private void restoreDeathRings(Player player) {
+        List<ItemStack> saved = deathRings.remove(player.getUniqueId());
+        if (saved == null || saved.isEmpty()) {
+            return;
+        }
+        for (ItemStack stack : saved) {
+            if (items.isWeddingRing(stack)) {
+                UUID partnerId = items.weddingPartner(stack);
+                if (partnerId != null && items.hasWeddingRingBoundTo(player, partnerId)) {
+                    continue;
+                }
+            }
+            items.give(player, stack);
+        }
+    }
+
+    private void spawnHalo(Player player) {
+        Location centre = player.getLocation().add(0.0, 1.9, 0.0);
+        if (centre.getWorld() == null) {
+            return;
+        }
+        ItemDisplay display;
+        try {
+            display = centre.getWorld().spawn(centre, ItemDisplay.class, entity -> {
+                entity.setItemStack(items.createWeddingRing(player.getName(), player.getUniqueId(), 0.0f));
+                entity.setItemDisplayTransform(ItemDisplay.ItemDisplayTransform.FIXED);
+                entity.setBillboard(Display.Billboard.FIXED);
+                entity.setPersistent(false);
+                entity.setInvulnerable(true);
+                entity.setGravity(false);
+                entity.setSilent(true);
+                entity.setViewRange(32.0f);
+            });
+        } catch (RuntimeException exception) {
+            plugin.getLogger().warning("Could not spawn the wedding ring halo: "
+                    + exception.getClass().getSimpleName() + ": " + exception.getMessage());
+            return;
+        }
+        haloDisplays.add(display);
+        final int[] ticks = {0};
+        final BukkitTask[] task = new BukkitTask[1];
+        task[0] = Bukkit.getScheduler().runTaskTimer(plugin, () -> {
+            if (!display.isValid() || ticks[0] >= HALO_TICKS) {
+                if (display.isValid()) {
+                    display.remove();
+                }
+                haloDisplays.remove(display);
+                if (task[0] != null) {
+                    haloTasks.remove(task[0]);
+                    task[0].cancel();
+                }
+                return;
+            }
+            float angle = ticks[0] * 0.22f;
+            display.setTransformation(new Transformation(
+                    new Vector3f(), new AxisAngle4f(angle, 0.0f, 1.0f, 0.0f),
+                    new Vector3f(0.8f, 0.8f, 0.8f), new AxisAngle4f()));
+            ticks[0]++;
+        }, 0L, 1L);
+        haloTasks.add(task[0]);
+    }
+
+    private void scheduleExpiry(PendingProposal pending) {
+        long delay = Math.max(1L, config().proposalTimeoutMillis() / 50L);
+        BukkitTask task = Bukkit.getScheduler().runTaskLater(plugin, () -> {
+            PendingProposal current = proposals.get(pending.key());
+            if (current != pending) {
+                return;
+            }
+            proposals.remove(pending.key());
+            proposalTasks.remove(pending.key());
+            Player target = Bukkit.getPlayer(pending.target());
+            if (target != null) {
+                target.closeDialog();
+            }
+            Player proposer = Bukkit.getPlayer(pending.proposer());
+            if (proposer != null) {
+                MarriageMessages.info(proposer, "The proposal expired. Nothing was used.");
+            }
+        }, delay);
+        BukkitTask previous = proposalTasks.put(pending.key(), task);
+        if (previous != null) {
+            previous.cancel();
+        }
+    }
+
+    private PendingProposal outgoing(UUID proposer, long now) {
+        for (PendingProposal proposal : proposals.values()) {
+            if (proposal.proposer().equals(proposer)
+                    && !proposal.expired(now, config().proposalTimeoutMillis())) {
+                return proposal;
+            }
+        }
+        return null;
+    }
+
+    private PendingProposal liveProposal(UUID target, UUID proposer, long now) {
+        if (target == null || proposer == null) {
+            return null;
+        }
+        String key = PendingProposal.key(target, proposer);
+        PendingProposal pending = proposals.get(key);
+        if (pending == null) {
+            return null;
+        }
+        if (pending.expired(now, config().proposalTimeoutMillis())) {
+            removeProposal(pending);
+            return null;
+        }
+        return pending;
+    }
+
+    private void removeProposal(PendingProposal pending) {
+        if (pending == null) {
+            return;
+        }
+        proposals.remove(pending.key(), pending);
+        BukkitTask task = proposalTasks.remove(pending.key());
+        if (task != null) {
+            task.cancel();
+        }
+    }
 
     private MarriageConfig config() {
         return plugin.config();
@@ -747,7 +842,7 @@ public final class MarriageService {
     private MarriageRecord requireMarriage(Player player) {
         MarriageRecord record = store.find(player.getUniqueId());
         if (record == null) {
-            MarriageMessages.error(player, "Not married yet. Try /marry <player>, or enjoy the silence.");
+            MarriageMessages.error(player, "You are not married.");
         }
         return record;
     }
@@ -755,20 +850,20 @@ public final class MarriageService {
     private Player onlinePartner(Player player, MarriageRecord record, String action) {
         Player partner = Bukkit.getPlayer(record.other(player.getUniqueId()));
         if (partner == null) {
-            MarriageMessages.error(player, "Your partner must be online to " + action + ". Long-distance romance has limits.");
+            MarriageMessages.error(player, "Your partner must be online to " + action + ".");
         }
         return partner;
     }
 
     private boolean withinRange(Player player, Player partner, double range, String action) {
         if (!player.getWorld().equals(partner.getWorld())) {
-            MarriageMessages.error(player, "Your partner must be in the same world to " + action + ". The void is not a date spot.");
+            MarriageMessages.error(player, "You must be in the same world to " + action + ".");
             return false;
         }
         double distance = player.getLocation().distance(partner.getLocation());
         if (distance > range) {
             MarriageMessages.error(player, String.format(Locale.ROOT,
-                    "You are too far away to %s (%.1f blocks; limit %.1f). Try walking.", action, distance, range));
+                    "Too far to %s (%.1f blocks; limit %.1f).", action, distance, range));
             return false;
         }
         return true;
@@ -779,19 +874,14 @@ public final class MarriageService {
                 player.getLocation().add(0.0, 1.2, 0.0), 12, 0.5, 0.5, 0.5, 0.0);
     }
 
-    private boolean charge(CommandSender sender, UUID payer, long cost) {
-        if (cost <= 0L) {
-            return true;
+    private void burst(Location location) {
+        if (location.getWorld() == null) {
+            return;
         }
-        PointsService points = points();
-        if (!MarriageEconomy.charge(points, payer, cost)) {
-            MarriageMessages.error(sender, "You need " + cost + " points for that. The ledger is unmoved.");
-            return false;
-        }
-        return true;
+        location.getWorld().spawnParticle(Particle.HEART, location, 18, 0.35, 0.35, 0.35, 0.0);
     }
 
-    private PointsService points() {
+    PointsService points() {
         var registration = Bukkit.getServicesManager().getRegistration(PointsService.class);
         if (registration == null) {
             if (!warnedNoPoints) {
@@ -806,8 +896,7 @@ public final class MarriageService {
     private boolean checkCooldown(Player player, String action, int seconds) {
         long remaining = cooldowns.remainingMillis(player.getUniqueId() + ":" + action);
         if (remaining > 0L) {
-            MarriageMessages.error(player, "Wait " + gg.guab.core.GuabMessages.seconds(remaining)
-                    + "s. Even romance has a cooldown.");
+            MarriageMessages.error(player, "Wait " + gg.guab.core.GuabMessages.seconds(remaining) + "s.");
             return false;
         }
         return true;
@@ -817,13 +906,54 @@ public final class MarriageService {
         cooldowns.start(player.getUniqueId() + ":" + action, seconds * 1000L);
     }
 
-    private static String formatHome(MarriageRecord.Home home) {
-        return home.world() + " " + String.format(Locale.ROOT, "%.1f, %.1f, %.1f",
-                home.x(), home.y(), home.z());
+    private void cancelWarmup(Player player) {
+        Warmup warmup = warmups.remove(player.getUniqueId());
+        if (warmup != null && warmup.task != null) {
+            warmup.task.cancel();
+        }
     }
 
-    private static String prettyMaterial(Material material) {
-        return material.name().toLowerCase(Locale.ROOT).replace('_', ' ');
+    /**
+     * Cancels a pending pink-waypoint timer and puts the saved colour back on
+     * the player who owned it. Safe to call on quit, join and disable.
+     */
+    private void restoreWaypoint(Player player) {
+        if (player == null) {
+            return;
+        }
+        WaypointRestore restore = waypoints.remove(player.getUniqueId());
+        if (restore == null) {
+            return;
+        }
+        restore.cancel();
+        if (player.isOnline()) {
+            player.setWaypointColor(restore.colour);
+        }
+    }
+
+    private static String formatLocation(Location location) {
+        return location.getWorld().getName() + " " + String.format(Locale.ROOT, "%.1f, %.1f, %.1f",
+                location.getX(), location.getY(), location.getZ());
+    }
+
+    private record PendingProposal(UUID proposer, String proposerName, UUID target,
+                                   String targetName, long createdAt) {
+
+        static String key(UUID target, UUID proposer) {
+            return target + "|" + proposer;
+        }
+
+        String key() {
+            return key(target, proposer);
+        }
+
+        boolean expired(long now, long timeoutMillis) {
+            return now - createdAt >= timeoutMillis;
+        }
+
+        boolean involves(UUID player) {
+            return proposer.equals(player) || target.equals(player);
+        }
     }
 
     private static final class Warmup {
@@ -834,6 +964,22 @@ public final class MarriageService {
         private Warmup(Location from, UUID target) {
             this.from = from;
             this.target = target;
+        }
+    }
+
+    private static final class WaypointRestore {
+        private final Color colour;
+        private final BukkitTask task;
+
+        private WaypointRestore(Color colour, BukkitTask task) {
+            this.colour = colour;
+            this.task = task;
+        }
+
+        private void cancel() {
+            if (task != null) {
+                task.cancel();
+            }
         }
     }
 }

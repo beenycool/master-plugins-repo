@@ -75,7 +75,7 @@ public final class MarriageStore {
         return couples.get(MarriageRecord.key(one, two));
     }
 
-    /** Last-known name lookup, used by {@code /marry admin divorce <player>}. */
+    /** Last-known name lookup used by admin tooling and diagnostics. */
     public synchronized MarriageRecord findByName(String name) {
         if (name == null || name.isBlank()) {
             return null;
