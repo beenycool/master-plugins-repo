@@ -174,6 +174,37 @@ Rules:
   "fix" or document it as a bug.
 - A jar swap only replaces the `guab-*` jars; worlds and plugin data survive.
 
+### Spleens plugins (third-party)
+
+Installed on the live server; owned by Spleens, not this repository. Use them
+as-is and do not rebuild or patch them.
+
+| Plugin | Version | Jar | Depends | What it does |
+|---|---|---|---|---|
+| SpleensUtils | 1.0.0 | `SpleensUtils.jar` | soft `Vault` | `/deathblock`, player milk, `/sparkour`, `/sroulette`, `/scasino` leaderboard, `/sblackjack` admin |
+| SPlinko | 1.0.0 | `SPlinko-1.0.0.jar` | `Vault` | Plinko boards and balls, `/splinko` |
+| SShop | 1.0.0 | `SShop-1.0.0.jar` | `Vault` | Chest-GUI shop, `/shop [edit|reload]` |
+
+- Data and configs: `plugins/SpleensUtils/config.yml`,
+  `plugins/SPlinko/config.yml`, `plugins/SShop/config.yml` and `shop.yml`.
+- All three pay through Vault. `GuabCore` registers the Vault economy, so their
+  prizes come out of the Guab points ledger (the Vault bridge is `double`, exact
+  to 2^53).
+- SpleensUtils has its own `/sparkour` parkour module. GuabMinigames' `/parkour`
+  was removed; do not confuse the two or disable/delete the Spleens courses.
+- SpleensUtils also ships roulette, baccarat and blackjack. The live config has
+  `roulette: true` and `parkour: true`; GuabGambling owns the Guab casino build
+  and its blackjack UI, so do not duplicate those features here.
+- `roulette.rigging` (`enabled: true`, `threshold: 100000`) is intentional
+  Spleens behaviour. Project rule: leave it alone and do not report it as a bug.
+- SShop's Engagement Ring entry (`guabmarriage:engagement_ring` PDC,
+  `guab:wedding_ring` model) is mirrored to
+  `plugins/GuabMarriage/engagement-ring-shop.yml`; restore that entry (and run
+  `/shop reload`) if the shop is ever reset.
+- There is no separate Baccarat jar in `plugins/` right now; SpleensUtils also
+  contains roulette/baccarat code. Check `plugins` before assuming a plugin
+  exists.
+
 Current live facts (verified 2026-12-09):
 
 - Paper 26.3, `server-port=25565`, `max-players=20`, `online-mode=true`,
