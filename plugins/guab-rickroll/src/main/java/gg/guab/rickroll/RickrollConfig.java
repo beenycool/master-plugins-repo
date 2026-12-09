@@ -66,9 +66,10 @@ public record RickrollConfig(
         int frames = Math.max(1, parseInt(props.getProperty("frames"), 1));
         int duration = Math.max(1, parseInt(props.getProperty("duration"), cfg.getInt("show-seconds", 25)));
 
-        List<String> ignoreWorlds = cfg.isSet("trigger.ignore-worlds")
-                ? cfg.getStringList("trigger.ignore-worlds")
-                : List.of("guab_darts", "guab_casino", "guab_cinema");
+        // Deprecated legacy fallback only. Activity suppression comes from
+        // GuabCore's ActivityService; an unset or empty list means no world is
+        // ignored by name.
+        List<String> ignoreWorlds = cfg.getStringList("trigger.ignore-worlds");
 
         return new RickrollConfig(
                 Math.clamp(cfg.getDouble("chance", 0.05), 0.0, 1.0),

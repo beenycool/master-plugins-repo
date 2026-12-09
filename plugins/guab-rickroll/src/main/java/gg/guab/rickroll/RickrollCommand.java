@@ -1,5 +1,6 @@
 package gg.guab.rickroll;
 
+import gg.guab.core.ActivityService;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.Bukkit;
@@ -226,7 +227,7 @@ public final class RickrollCommand implements CommandExecutor, TabCompleter {
                 + " id=" + (plugin.packs().packId() == null ? "none" : plugin.packs().packId())
                 + " hash=" + (config.sha1() == null || config.sha1().isBlank() ? "none" : config.sha1()));
         info(sender, "blocks=" + plugin.blocks().size()
-                + " worlds=" + config.ignoreWorlds()
+                + " legacy-worlds=" + config.ignoreWorlds()
                 + " gamemodes=" + config.ignoreGameModes()
                 + " join-grace=" + config.joinGraceSeconds() + "s"
                 + " teleport-grace=" + config.teleportGraceSeconds() + "s");
@@ -234,10 +235,22 @@ public final class RickrollCommand implements CommandExecutor, TabCompleter {
             long remaining = plugin.triggers().cooldownRemainingMillis(target);
             info(sender, target.getName() + " pack=" + plugin.packs().statusText(target)
                     + " cooldown=" + String.format(Locale.ROOT, "%.1fs", remaining / 1000.0)
+                    + " activity=" + activityLabel(target)
                     + " optout=" + plugin.rickrollOptOut(target)
                     + " reduced-motion=" + plugin.rickrollReducedMotion(target)
                     + (plugin.shows().isQueued(target) ? " queued=yes" : ""));
         }
+    }
+
+    private String activityLabel(Player player) {
+        ActivityService service = plugin.activity();
+        if (service == null) {
+            return "none";
+        }
+        return service.active(player.getUniqueId())
+                .map(lease -> lease.activity().name().toLowerCase(Locale.ROOT)
+                        + (lease.flags().areaLabel() == null ? "" : "(" + lease.flags().areaLabel() + ")"))
+                .orElse("none");
     }
 
     private void pack(CommandSender sender, String[] args) {
@@ -270,51 +283,55 @@ public final class RickrollCommand implements CommandExecutor, TabCompleter {
         }
     }
 
+    /**
+     * Verification is a staff diagnostic, not a tutorial: collect every check
+     * and send one summary line when the screen test finishes. The screen and
+     * pack handshake already show the state, so chat stays out of the way.
+     */
     private void verify(CommandSender sender) {
         if (!admin(sender)) {
             error(sender, "Only staff can run verification.");
             return;
         }
         RickrollConfig config = plugin.config();
-        info(sender, "frames=" + config.frameCount() + " fps=" + config.fps()
-                + " duration=" + config.showSeconds() + "s chance=" + config.chance());
+        List<String> checks = new ArrayList<>();
+        checks.add("frames=" + config.frameCount());
+        checks.add("fps=" + config.fps());
+        checks.add("duration=" + config.showSeconds() + "s");
+        checks.add("chance=" + config.chance());
 
         File file = new File(config.packFile());
         if (!file.isFile()) {
-            error(sender, "Pack missing: " + file.getAbsolutePath());
+            error(sender, "verify failed: pack missing " + file.getAbsolutePath());
             return;
         }
-        info(sender, "pack=" + file.length() + " bytes sha1=" + config.sha1());
+        checks.add("pack=" + file.length() + "B");
         try (ZipFile zip = new ZipFile(file)) {
-            info(sender, "mcmeta=" + (zip.getEntry("pack.mcmeta") != null)
-                    + " sound=" + (zip.getEntry("assets/guab/sounds/rickroll.ogg") != null)
-                    + " sounds.json=" + soundEventPresent(zip));
-            verifyFrames(sender, zip, config);
-            verifyDuration(sender, config);
+            checks.add("mcmeta=" + (zip.getEntry("pack.mcmeta") != null));
+            checks.add("sound=" + (zip.getEntry("assets/guab/sounds/rickroll.ogg") != null));
+            checks.add("sounds.json=" + soundEventPresent(zip));
+            checks.add(frameCheck(zip, config));
+            checks.add(durationCheck(config));
         } catch (IOException exception) {
-            error(sender, "Could not read pack: " + exception.getMessage());
+            error(sender, "verify failed: could not read pack (" + exception.getMessage() + ")");
             return;
         }
         String actual = sha1(file);
-        if (actual.equalsIgnoreCase(config.sha1())) {
-            info(sender, "sha1 match=true");
-        } else {
-            error(sender, "sha1 mismatch: pack=" + actual + " pack.properties=" + config.sha1());
-        }
+        checks.add("sha1=" + (actual.equalsIgnoreCase(config.sha1()) ? "match" : "MISMATCH " + actual));
 
         List<ItemStack> frames = plugin.cinema().frames();
         if (frames.isEmpty()) {
-            info(sender, "No frames to cycle; screen test skipped.");
+            checks.add("screen=no-frames");
+            info(sender, String.join(" ", checks));
             return;
         }
         ItemDisplay display;
         try {
             display = plugin.cinema().spawnScreen();
         } catch (Throwable throwable) {
-            error(sender, "Could not spawn the test screen: " + throwable.getClass().getSimpleName());
+            error(sender, "verify failed: could not spawn screen (" + throwable.getClass().getSimpleName() + ")");
             return;
         }
-        info(sender, "Cinema screen spawned, cycling " + Math.min(20, frames.size()) + " frames...");
         new BukkitRunnable() {
             private int index;
 
@@ -322,7 +339,8 @@ public final class RickrollCommand implements CommandExecutor, TabCompleter {
             public void run() {
                 if (index >= 20) {
                     display.remove();
-                    info(sender, "Screen test complete.");
+                    checks.add("screen=ok");
+                    info(sender, String.join(" ", checks));
                     cancel();
                     return;
                 }
@@ -332,7 +350,7 @@ public final class RickrollCommand implements CommandExecutor, TabCompleter {
         }.runTaskTimer(plugin, 1L, 2L);
     }
 
-    private void verifyFrames(CommandSender sender, ZipFile zip, RickrollConfig config) throws IOException {
+    private String frameCheck(ZipFile zip, RickrollConfig config) throws IOException {
         List<Integer> missing = new ArrayList<>();
         for (int index = 1; index <= config.frameCount(); index++) {
             String definitionName = String.format(Locale.ROOT, "assets/guab/items/frame/%04d.json", index);
@@ -363,28 +381,23 @@ public final class RickrollCommand implements CommandExecutor, TabCompleter {
             }
         }
         if (missing.isEmpty()) {
-            info(sender, "all " + config.frameCount() + " frames resolve to a model and texture.");
-        } else {
-            String preview = missing.size() <= 8
-                    ? missing.toString()
-                    : missing.subList(0, 8) + "...";
-            error(sender, "frame check failed: " + missing.size() + "/" + config.frameCount()
-                    + " broken " + preview);
+            return "assets=all-resolve";
         }
+        String preview = missing.size() <= 8
+                ? missing.toString()
+                : missing.subList(0, 8) + "...";
+        return "assets=bad " + missing.size() + "/" + config.frameCount() + " " + preview;
     }
 
-    private void verifyDuration(CommandSender sender, RickrollConfig config) {
+    private String durationCheck(RickrollConfig config) {
         long expected = Math.round(config.showSeconds() * (double) config.fps());
         long tolerance = Math.max(2L, Math.round(expected * 0.02));
         long diff = Math.abs(expected - config.frameCount());
         if (diff <= tolerance) {
-            info(sender, "duration check: " + config.showSeconds() + "s*" + config.fps()
-                    + "fps=" + expected + " frames, pack has " + config.frameCount() + " (ok).");
-        } else {
-            error(sender, "duration check failed: " + config.showSeconds() + "s*" + config.fps()
-                    + "fps=" + expected + " frames but pack has " + config.frameCount()
-                    + " (tolerance " + tolerance + "). The video will run out early or clip.");
+            return "timing=ok";
         }
+        return "timing=bad expected " + expected + " frames, pack has " + config.frameCount()
+                + " (tolerance " + tolerance + ")";
     }
 
     private boolean soundEventPresent(ZipFile zip) throws IOException {

@@ -1,5 +1,7 @@
 package gg.guab.rickroll;
 
+import gg.guab.core.ActivityLease;
+import gg.guab.core.ActivityService;
 import gg.guab.core.HudChannel;
 import net.kyori.adventure.bossbar.BossBar;
 import net.kyori.adventure.text.Component;
@@ -39,6 +41,7 @@ final class Show {
     private BukkitTask task;
     private BukkitTask timeout;
     private CameraIntro cameraIntro;
+    private ActivityLease activityLease;
     private String lastLyric;
     private int lastTimerSecond = -1;
     private int tick;
@@ -83,6 +86,14 @@ final class Show {
                     + throwable.getClass().getSimpleName() + "; refusing to start the show.");
             plugin.shows().remove(this);
             return;
+        }
+
+        // Announce the cinema while the player is still being teleported so
+        // blocks, pranks and the kill plane stay quiet for the whole showing.
+        ActivityService activity = plugin.activity();
+        if (activity != null) {
+            this.activityLease = activity.lease(plugin, id,
+                    ActivityService.Activity.CINEMA, TriggerRules.cinemaFlags());
         }
 
         try {
@@ -284,11 +295,10 @@ final class Show {
             return;
         }
         finished = true;
-        try {
-            cleanup(true);
-        } finally {
-            plugin.shows().remove(this);
-        }
+        // Deregister before restoring: TriggerListener cancels any teleport
+        // that leaves the cinema while the show is still active.
+        plugin.shows().remove(this);
+        cleanup(true);
     }
 
     void quit() {
@@ -306,6 +316,10 @@ final class Show {
     }
 
     private void cleanup(boolean teleport) {
+        if (activityLease != null) {
+            activityLease.close();
+            activityLease = null;
+        }
         stopIntro();
         if (effects != null) {
             effects.stop();

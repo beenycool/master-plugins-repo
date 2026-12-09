@@ -1,7 +1,9 @@
 package gg.guab.rickroll;
 
+import gg.guab.core.ActivityService;
 import gg.guab.core.HudChannel;
 import gg.guab.core.PlayerPreferencesStore;
+import org.bukkit.Bukkit;
 import org.bukkit.command.PluginCommand;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -10,6 +12,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
+import java.util.UUID;
 
 public final class GuabRickrollPlugin extends JavaPlugin {
 
@@ -82,6 +85,12 @@ public final class GuabRickrollPlugin extends JavaPlugin {
         if (shows != null) {
             shows.stopAll();
         }
+        // Belt-and-braces: stopAll closes each show's lease, but never leave one
+        // behind if a show failed to clean up.
+        ActivityService service = activity();
+        if (service != null) {
+            service.clear(this);
+        }
         if (cinema != null) {
             cinema.cleanup();
         }
@@ -113,6 +122,27 @@ public final class GuabRickrollPlugin extends JavaPlugin {
 
     public TriggerListener triggers() {
         return triggers;
+    }
+
+    /** The shared activity ledger, or {@code null} while GuabCore is still starting. */
+    public ActivityService activity() {
+        return Bukkit.getServicesManager().load(ActivityService.class);
+    }
+
+    /**
+     * Whether a minigame activity, the cinema or the deprecated world list owns
+     * this player and natural triggers must leave them alone.
+     */
+    public boolean rickrollSuppressed(Player player) {
+        UUID id = player.getUniqueId();
+        ActivityService service = activity();
+        ActivityService.Activity activity = service == null
+                ? null
+                : service.active(id).map(lease -> lease.activity()).orElse(null);
+        boolean suppressRickroll = service != null
+                && service.suppresses(id, ActivityService.ActivityFlags::suppressRickroll);
+        return TriggerRules.suppressed(activity, suppressRickroll, player.getWorld().getName(),
+                config.ignoreWorlds());
     }
 
     private PlayerPreferencesStore preferences() {

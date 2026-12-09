@@ -86,11 +86,10 @@ public final class TriggerListener implements Listener {
         if (plugin.rickrollOptOut(player)) {
             return false;
         }
-        String world = player.getWorld().getName();
-        for (String ignored : config.ignoreWorlds()) {
-            if (ignored != null && ignored.equalsIgnoreCase(world)) {
-                return false;
-            }
+        // GuabCore's activity ledger is authoritative (cinema, darts, casino
+        // tables, weddings); the world list is only a deprecated fallback.
+        if (plugin.rickrollSuppressed(player)) {
+            return false;
         }
         GameMode mode = player.getGameMode();
         if (mode == GameMode.SPECTATOR || config.ignoreGameModes().contains(mode)) {
