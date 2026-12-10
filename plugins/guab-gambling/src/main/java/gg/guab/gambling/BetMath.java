@@ -2,8 +2,8 @@ package gg.guab.gambling;
 
 /**
  * Pure bet and payout arithmetic shared by the table and its tests. Keeping the
- * guards here means the chat flow and the chest UI cannot disagree, and payouts
- * use the 64-bit points ledger rather than the old 32-bit ceiling.
+ * guards here means the chat flow and the bet dialog cannot disagree, and
+ * payouts use the 64-bit points ledger rather than the old 32-bit ceiling.
  */
 final class BetMath {
 

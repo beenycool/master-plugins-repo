@@ -16,7 +16,7 @@ commands:
     aliases: [gcasino]
   blackjack:
     description: Play a hand of blackjack against the dealer.
-    usage: /blackjack [<bet>|again|hit|stand|double|history|gui|setdealer]
+    usage: /blackjack [<bet>|again|hit|stand|double|history|setdealer]
     aliases: [bj, 21]
 
 permissions:

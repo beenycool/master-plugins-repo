@@ -49,10 +49,4 @@ class BlackjackControlsTest {
         assertEquals(-1, BlackjackControls.toSlot(0));
         assertEquals(-1, BlackjackControls.toSlot(10));
     }
-
-    @Test
-    void labelsShowTheBoundKey() {
-        assertEquals("HIT 1", BlackjackControls.label(BlackjackControls.Action.HIT, 1));
-        assertEquals("DEAL", BlackjackControls.label(BlackjackControls.Action.AGAIN, 0));
-    }
 }

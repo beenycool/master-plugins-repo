@@ -10,20 +10,16 @@ import org.bukkit.NamespacedKey;
 import org.bukkit.World;
 import org.bukkit.entity.Display;
 import org.bukkit.entity.Entity;
-import org.bukkit.entity.Interaction;
 import org.bukkit.entity.ItemDisplay;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.TextDisplay;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
-import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.player.PlayerChangedWorldEvent;
-import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.event.player.PlayerItemHeldEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.world.WorldUnloadEvent;
-import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.util.Transformation;
@@ -38,30 +34,26 @@ import java.util.UUID;
 
 /**
  * Draws a live hand on the felt: real {@code guab:card_*} item displays that
- * slide out of the shoe, chip stacks in the betting circle, floating totals and
- * clickable HIT/STAND/DOUBLE tokens. Every entity belongs to exactly one hand
- * and is removed when the hand ends, the player leaves, the world unloads or
- * the plugin disables.
+ * slide out of the shoe, chip stacks in the betting circle and floating totals.
+ * The Hit/Stand/Double buttons live in the dealer's native dialog, with the
+ * hotbar keys kept as shortcuts. Every entity belongs to exactly one hand and
+ * is removed when the hand ends, the player leaves, the world unloads or the
+ * plugin disables.
  */
 public final class BlackjackTableView implements Listener {
-
-    private static final int TOKEN_COUNT = 3;
 
     private final GuabGamblingPlugin plugin;
     private final Blackjack blackjack;
     private final BlackjackDealer dealer;
     private final NamespacedKey displayKey;
-    private final NamespacedKey tokenKey;
 
     private final Map<UUID, HandView> views = new HashMap<>();
-    private final Map<UUID, Token> tokens = new HashMap<>();
 
     public BlackjackTableView(GuabGamblingPlugin plugin, Blackjack blackjack, BlackjackDealer dealer) {
         this.plugin = plugin;
         this.blackjack = blackjack;
         this.dealer = dealer;
         this.displayKey = new NamespacedKey(plugin, "blackjack_display");
-        this.tokenKey = new NamespacedKey(plugin, "blackjack_token");
     }
 
     /** Called on the main thread whenever the table state changes. */
@@ -69,12 +61,23 @@ public final class BlackjackTableView implements Listener {
         if (player == null) {
             return;
         }
+        if (!player.isOnline()) {
+            clear(player.getUniqueId());
+            return;
+        }
         Blackjack.View view = blackjack.view(player);
         if (view == null) {
             clear(player.getUniqueId());
             return;
         }
-        if (dealer.origin() == null) {
+        Location origin = dealer.origin();
+        if (origin == null || origin.getWorld() == null) {
+            return;
+        }
+        if (player.getWorld() == null || !player.getWorld().equals(origin.getWorld())) {
+            // A chat action from another world must not respawn the displays
+            // that onWorldChange already cleaned up.
+            clear(player.getUniqueId());
             return;
         }
         HandView hand = views.get(player.getUniqueId());
@@ -86,10 +89,9 @@ public final class BlackjackTableView implements Listener {
                 // gate refuses a fourth hand, so never overwrite an owner.
                 return;
             }
-            hand = new HandView(player.getUniqueId(), seat);
+            hand = new HandView(seat);
             views.put(player.getUniqueId(), hand);
             spawnTotals(hand);
-            spawnTokens(hand);
         }
         syncCards(hand, hand.dealerCards, view.dealer(), TableGeometry::dealerCard);
         syncCards(hand, hand.playerCards, view.player(), TableGeometry::playerCard);
@@ -122,6 +124,11 @@ public final class BlackjackTableView implements Listener {
 
     public void stop() {
         clearAll();
+        // Safety net for a display whose reference was lost before disable.
+        Location origin = dealer.origin();
+        if (origin != null && origin.getWorld() != null) {
+            sweep(origin.getWorld());
+        }
     }
 
     private void syncCards(HandView hand, List<CardDisplay> displays,
@@ -261,48 +268,6 @@ public final class BlackjackTableView implements Listener {
         }
     }
 
-    private void spawnTokens(HandView hand) {
-        BlackjackControls.Action[] actions = {
-                BlackjackControls.Action.HIT,
-                BlackjackControls.Action.STAND,
-                BlackjackControls.Action.DOUBLE
-        };
-        for (int index = 0; index < TOKEN_COUNT; index++) {
-            BlackjackControls.Action action = actions[index];
-            TableGeometry.Point point = TableGeometry.actionToken(hand.seat, index);
-            Location at = dealer.worldLocation(point);
-            if (at == null || at.getWorld() == null) {
-                continue;
-            }
-            Interaction interaction = at.getWorld().spawn(at, Interaction.class, entity -> {
-                entity.setInteractionWidth(0.42f);
-                entity.setInteractionHeight(0.3f);
-                entity.setResponsive(true);
-                entity.setPersistent(false);
-                entity.getPersistentDataContainer().set(tokenKey, PersistentDataType.BYTE, (byte) 1);
-                entity.getPersistentDataContainer().set(displayKey, PersistentDataType.BYTE, (byte) 1);
-            });
-            TextDisplay label = at.getWorld().spawn(at.clone().add(0, 0.07, 0), TextDisplay.class, display -> {
-                display.text(Component.text(
-                        BlackjackControls.label(action, keyFor(action)), NamedTextColor.GOLD));
-                display.setBillboard(Display.Billboard.CENTER);
-                display.setSeeThrough(false);
-                display.setShadowed(true);
-                display.setPersistent(false);
-                display.setViewRange(0.8f);
-                display.setDefaultBackground(false);
-                display.setBackgroundColor(Color.fromARGB(80, 0, 0, 0));
-                display.setTransformation(new Transformation(
-                        new Vector3f(), new Quaternionf(),
-                        new Vector3f(0.55f, 0.55f, 0.55f), new Quaternionf()));
-                display.getPersistentDataContainer().set(displayKey, PersistentDataType.BYTE, (byte) 1);
-            });
-            hand.tokenEntities.add(interaction);
-            hand.tokenEntities.add(label);
-            tokens.put(interaction.getUniqueId(), new Token(hand.owner, action));
-        }
-    }
-
     private int keyFor(BlackjackControls.Action action) {
         return switch (action) {
             case HIT -> plugin.getConfig().getInt("blackjack.table.keys.hit", 1);
@@ -334,13 +299,6 @@ public final class BlackjackTableView implements Listener {
         if (hand.playerTotal != null && hand.playerTotal.isValid()) {
             hand.playerTotal.remove();
         }
-        for (Entity entity : hand.tokenEntities) {
-            if (entity.isValid()) {
-                entity.remove();
-            }
-            tokens.remove(entity.getUniqueId());
-        }
-        hand.tokenEntities.clear();
     }
 
     private void clearAll() {
@@ -348,7 +306,6 @@ public final class BlackjackTableView implements Listener {
             clear(player);
         }
         views.clear();
-        tokens.clear();
     }
 
     /** Safety net: remove any orphaned display left by a lost reference. */
@@ -357,8 +314,7 @@ public final class BlackjackTableView implements Listener {
             return;
         }
         for (Entity entity : world.getEntities()) {
-            if (entity.getPersistentDataContainer().has(displayKey, PersistentDataType.BYTE)
-                    || entity.getPersistentDataContainer().has(tokenKey, PersistentDataType.BYTE)) {
+            if (entity.getPersistentDataContainer().has(displayKey, PersistentDataType.BYTE)) {
                 entity.remove();
             }
         }
@@ -389,49 +345,6 @@ public final class BlackjackTableView implements Listener {
             }
             blackjack.start(player, blackjack.lastBet(player));
         }
-    }
-
-    private void handleToken(Player player, Entity clicked) {
-        Token token = tokens.get(clicked.getUniqueId());
-        if (token == null) {
-            return;
-        }
-        if (!token.owner.equals(player.getUniqueId())) {
-            player.sendMessage(Component.text("[Blackjack] ", NamedTextColor.GRAY)
-                    .append(Component.text("That is another player's hand.", NamedTextColor.GRAY)));
-            return;
-        }
-        if (!blackjack.hasHand(player)) {
-            player.sendMessage(Component.text("[Blackjack] ", NamedTextColor.GRAY)
-                    .append(Component.text("No hand in play. Right-click the seat to bet.",
-                            NamedTextColor.GRAY)));
-            return;
-        }
-        perform(player, token.action);
-    }
-
-    @EventHandler(priority = EventPriority.HIGH)
-    public void onTokenInteract(PlayerInteractEntityEvent event) {
-        if (!tokens.containsKey(event.getRightClicked().getUniqueId())) {
-            return;
-        }
-        event.setCancelled(true);
-        if (event.getHand() != EquipmentSlot.HAND) {
-            // Only the main hand may fire an action; swallow the off-hand
-            // event so one click cannot run HIT/STAND twice.
-            return;
-        }
-        handleToken(event.getPlayer(), event.getRightClicked());
-    }
-
-    @EventHandler(priority = EventPriority.HIGH)
-    public void onTokenAttack(EntityDamageByEntityEvent event) {
-        if (!(event.getDamager() instanceof Player player)
-                || !tokens.containsKey(event.getEntity().getUniqueId())) {
-            return;
-        }
-        event.setCancelled(true);
-        handleToken(player, event.getEntity());
     }
 
     @EventHandler(priority = EventPriority.HIGH)
@@ -482,9 +395,7 @@ public final class BlackjackTableView implements Listener {
 
     @EventHandler
     public void onWorldUnload(WorldUnloadEvent event) {
-        String tableWorld = plugin.getConfig().getString("blackjack.dealer.world",
-                plugin.config().worldName());
-        if (!event.getWorld().getName().equals(tableWorld)) {
+        if (!event.getWorld().getName().equals(dealer.tableWorldName())) {
             return;
         }
         // Do not resolve dealer.origin() here: Bukkit may already hide the
@@ -495,9 +406,6 @@ public final class BlackjackTableView implements Listener {
 
     private interface Slot {
         TableGeometry.Point at(int seat, int index);
-    }
-
-    private record Token(UUID owner, BlackjackControls.Action action) {
     }
 
     private static final class CardDisplay {
@@ -511,18 +419,15 @@ public final class BlackjackTableView implements Listener {
     }
 
     private static final class HandView {
-        private final UUID owner;
         private final int seat;
         private final List<CardDisplay> dealerCards = new ArrayList<>();
         private final List<CardDisplay> playerCards = new ArrayList<>();
         private final List<ItemDisplay> chips = new ArrayList<>();
-        private final List<Entity> tokenEntities = new ArrayList<>();
         private TextDisplay dealerTotal;
         private TextDisplay playerTotal;
         private long chipBet = -1L;
 
-        private HandView(UUID owner, int seat) {
-            this.owner = owner;
+        private HandView(int seat) {
             this.seat = seat;
         }
     }

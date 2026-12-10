@@ -6,8 +6,8 @@ import java.util.Locale;
 
 /**
  * Maps card/chip labels to the generated {@code guab:} item models. Shared by
- * the 54-slot chest UI and the physical felt table so both always draw the same
- * card for the same hand.
+ * the dialog and the physical felt table so both always draw the same card for
+ * the same hand.
  */
 final class CardModels {
 

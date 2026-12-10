@@ -24,9 +24,9 @@ import java.util.function.Supplier;
 /**
  * Holds the {@link ActivityService.Activity#CASINO_TABLE} lease for players at
  * the felt table. A lease starts when a player sits down (right-clicks the
- * dealer or seat, opens the chest table) or starts a hand, and is closed when
- * the hand settles, the table screen closes, they leave the casino without a
- * live hand, quit or the plugin disables.
+ * dealer or seat, opens the bet dialog) or starts a hand, and is closed when
+ * the hand settles, they leave the casino without a live hand, quit or the
+ * plugin disables.
  *
  * <p>Holding is idempotent: re-seating or starting another hand reuses the
  * existing lease instead of stacking a new one, so a player can never leak one
@@ -68,7 +68,7 @@ public final class CasinoTableLeases implements Listener {
      * Claims the player for the casino table. Returns {@code true} when this
      * call created the lease; a second call while it is already live returns
      * {@code false} and leaves the original lease untouched. A player owned by
-     * another activity (cinema, battle pit, darts, wedding) is never stolen.
+     * another activity (cinema, battle pit or wedding) is never stolen.
      */
     boolean hold(UUID player) {
         if (player == null) {

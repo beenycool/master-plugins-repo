@@ -6,8 +6,8 @@ import java.util.UUID;
 
 /**
  * Assigns every live hand to exactly one seat on the felt. Pure Java: the hand
- * start, the chest UI and the physical table all consult the same registry, so
- * two players can never share a seat owner and a fourth concurrent hand is
+ * start, the bet dialog and the physical table all consult the same registry,
+ * so two players can never share a seat owner and a fourth concurrent hand is
  * refused instead of overwriting the third player's position.
  */
 final class TableSeats {

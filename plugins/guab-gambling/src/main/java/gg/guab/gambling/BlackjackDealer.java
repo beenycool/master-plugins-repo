@@ -47,15 +47,17 @@ import java.util.UUID;
 
 /**
  * The physical blackjack table: a tuxedo mannequin dealer behind a curved
- * dark-oak and green-felt table, a card shoe, a seat hitbox and the bet dialog.
- * Every static entity is tagged, non-persistent and rebuilt from scratch so a
- * {@code /casino build} re-run can never leave duplicates behind.
+ * dark-oak and green-felt table, a card shoe, a seat hitbox, the live-hand
+ * action dialog and the bet dialog. Every static entity is tagged,
+ * non-persistent and rebuilt from scratch so a {@code /casino build} re-run can
+ * never leave duplicates behind.
  */
 public final class BlackjackDealer implements Listener {
 
     private final GuabGamblingPlugin plugin;
     private final Blackjack blackjack;
     private final BlackjackBetDialog betDialog;
+    private final BlackjackActionDialog actionDialog;
     private final NamespacedKey tableKey;
     private final NamespacedKey dealerKey;
     private final NamespacedKey seatKey;
@@ -71,6 +73,7 @@ public final class BlackjackDealer implements Listener {
         this.plugin = plugin;
         this.blackjack = blackjack;
         this.betDialog = betDialog;
+        this.actionDialog = new BlackjackActionDialog(plugin, blackjack, betDialog);
         this.tableKey = new NamespacedKey(plugin, "blackjack_table");
         this.dealerKey = new NamespacedKey(plugin, "blackjack_dealer");
         this.seatKey = new NamespacedKey(plugin, "blackjack_seat");
@@ -368,7 +371,7 @@ public final class BlackjackDealer implements Listener {
     /**
      * True when the player is online in the configured casino world and close
      * enough to the dealer or a seat to use the table. New hands require this;
-     * the chest UI can still be viewed from anywhere.
+     * the chat commands remain available from anywhere.
      */
     public boolean isAtTable(Player player) {
         return player != null && player.isOnline() && isSeated(player);
@@ -386,9 +389,13 @@ public final class BlackjackDealer implements Listener {
         seats.clear();
     }
 
+    /** The world the physical table lives in, whether or not it is loaded. */
+    String tableWorldName() {
+        return plugin.getConfig().getString("blackjack.dealer.world", "guab_casino");
+    }
+
     public Location origin() {
-        String worldName = plugin.getConfig().getString("blackjack.dealer.world", "guab_casino");
-        World world = Bukkit.getWorld(worldName);
+        World world = Bukkit.getWorld(tableWorldName());
         if (world == null) {
             return null;
         }
@@ -428,7 +435,7 @@ public final class BlackjackDealer implements Listener {
         }
     }
 
-    /** Default right-click: the compact bet dialog, or the live table status. */
+    /** Default right-click: the live-hand actions, or the compact bet dialog. */
     public void open(Player player) {
         if (!player.hasPermission("guab.casino.use")) {
             player.sendMessage(Component.text("[Blackjack] ", NamedTextColor.RED)
@@ -451,10 +458,16 @@ public final class BlackjackDealer implements Listener {
             // at the table. Idempotent, so re-seating never stacks leases.
             leases.hold(player.getUniqueId());
         }
-        if (blackjack.hasHand(player)) {
-            blackjack.showHand(player);
-            player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_PLING,
-                    SoundCategory.PLAYERS, 0.5f, 1.2f);
+        // The action dialog also owns the post-hand result screen (Deal again /
+        // Change bet); only a player with neither a hand nor a stored result
+        // gets the bet builder.
+        if (blackjack.hasHand(player) || blackjack.result(player) != null) {
+            boolean live = blackjack.hasHand(player);
+            actionDialog.open(player);
+            if (live) {
+                player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_PLING,
+                        SoundCategory.PLAYERS, 0.5f, 1.2f);
+            }
             return;
         }
         betDialog.open(player);
@@ -467,11 +480,13 @@ public final class BlackjackDealer implements Listener {
 
     @EventHandler
     public void onWorldUnload(WorldUnloadEvent event) {
-        Location origin = origin();
-        if (origin == null || !event.getWorld().equals(origin.getWorld())) {
+        // Do not resolve origin() here: Bukkit may already hide the unloading
+        // world, which would skip the cleanup and leave the look task running.
+        if (!event.getWorld().getName().equals(tableWorldName())) {
             return;
         }
         stop();
+        sweepStatic(event.getWorld());
     }
 
     /**
@@ -494,8 +509,7 @@ public final class BlackjackDealer implements Listener {
 
     @EventHandler
     public void onWorldLoad(WorldLoadEvent event) {
-        String worldName = plugin.getConfig().getString("blackjack.dealer.world", "guab_casino");
-        if (event.getWorld().getName().equals(worldName)) {
+        if (event.getWorld().getName().equals(tableWorldName())) {
             spawn();
         }
     }

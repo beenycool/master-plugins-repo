@@ -29,8 +29,9 @@ import java.util.UUID;
 
 /**
  * The blackjack table. Hands are settled against the Guab points ledger, so the
- * casino's Vault balance and the blackjack table always agree. The chat commands
- * remain available, but the dealer usually drives the chest inventory UI.
+ * casino's Vault balance and the blackjack table always agree. The compact
+ * dialog and the chat commands stay available, while the physical felt table
+ * draws the live hand.
  */
 public final class Blackjack implements Listener {
 
@@ -161,9 +162,9 @@ public final class Blackjack implements Listener {
     }
 
     /**
-     * The chest UI sets this while it is open so routine dealer chatter and the
-     * clickable chat buttons are not printed behind the window. Chat commands
-     * played outside the GUI are never quiet.
+     * The table UI sets this while it owns the screen so routine dealer chatter
+     * and the clickable chat buttons are not printed on top of it. Chat play
+     * outside the table is never quiet.
      */
     public void setQuiet(Player player, boolean value) {
         if (player == null) {
@@ -210,7 +211,7 @@ public final class Blackjack implements Listener {
     /**
      * True when a new hand may be started from the table right now: online,
      * in the casino world, near the dealer/seat and not owned by another
-     * activity (cinema, battle pit, darts, wedding).
+     * activity (cinema, battle pit or wedding).
      */
     public boolean canStartAtTable(Player player) {
         return atTable(player) && !busyWithOtherActivity(player);
@@ -238,8 +239,9 @@ public final class Blackjack implements Listener {
     }
 
     /**
-     * A snapshot of the active hand for the chest UI. The dealer's second card is
-     * hidden, and the dealer total only counts the visible first card.
+     * A snapshot of the active hand for the felt table and dialogs. The dealer's
+     * second card is hidden, and the dealer total only counts the visible first
+     * card.
      */
     public View view(Player player) {
         Hand hand = hands.get(player.getUniqueId());
@@ -296,18 +298,6 @@ public final class Blackjack implements Listener {
     public long lastBet(Player player) {
         long fallback = Math.max(1L, plugin.getConfig().getLong("blackjack.min-bet", 10L));
         return lastBets.getOrDefault(player.getUniqueId(), fallback);
-    }
-
-    /** Re-print the current hand and its action buttons (used by the dealer NPC). */
-    public void showHand(Player player) {
-        Hand hand = hands.get(player.getUniqueId());
-        if (hand == null) {
-            msg(player, "&eNo hand in play. Right-click the dealer to start one.", NamedTextColor.YELLOW);
-            return;
-        }
-        player.sendMessage(handLine("Dealer: ", hand.dealer, true, total(hand.dealer.subList(0, 1))));
-        player.sendMessage(handLine("You: ", hand.cards, false, total(hand.cards)));
-        buttons(player, hand);
     }
 
     public boolean start(Player player, long bet) {
@@ -381,6 +371,10 @@ public final class Blackjack implements Listener {
         hand.expiresAt = System.currentTimeMillis() + timeoutMillis();
         hands.put(player.getUniqueId(), hand);
         holdLease(player);
+        // The felt table owns the hand now, so keep routine chatter and the
+        // clickable chat buttons off the screen until it settles. The result
+        // line always prints.
+        setQuiet(player, true);
         // Let the felt table deal the cards before a natural settles the hand.
         notifyView(player);
 
@@ -555,6 +549,9 @@ public final class Blackjack implements Listener {
         Hand hand = hands.remove(id);
         if (hand != null) {
             settleSilently(hand);
+            // The abandoned hand had no visible result; never resurface an
+            // older hand's result screen when the player logs back in.
+            lastResults.remove(id);
         }
         releaseLease(id);
         releaseSeat(id);
@@ -714,7 +711,7 @@ public final class Blackjack implements Listener {
         releaseSeat(hand.player);
         if (player != null) {
             // The result itself always prints; the dealer flavour and the balance
-            // reminder are only for chat play, not behind the chest window.
+            // reminder are only for chat play, not when the table owns the screen.
             if (!isQuiet(player)) {
                 player.sendMessage(handLine("Dealer: ", hand.dealer, false, dealerTotal));
             }
@@ -744,6 +741,8 @@ public final class Blackjack implements Listener {
             }
         }
         notifyView(player);
+        // The hand is over, so the table no longer owns the chat screen.
+        quiet.remove(hand.player);
     }
 
     private void settleSilently(Hand hand) {
@@ -778,6 +777,7 @@ public final class Blackjack implements Listener {
         recordHistory(hand, outcome, payout);
         releaseLease(hand.player);
         releaseSeat(hand.player);
+        quiet.remove(hand.player);
     }
 
     private void recordHistory(Hand hand, String outcome, long payout) {
@@ -816,8 +816,8 @@ public final class Blackjack implements Listener {
 
     private void buttons(Player player, Hand hand) {
         if (isQuiet(player)) {
-            // The chest UI already has clickable buttons; do not stack chat
-            // command buttons behind the open window.
+            // The felt table's action dialog already has the buttons; do not
+            // stack chat command links on top of the open screen.
             return;
         }
         Component hit = Component.text("[Hit]", NamedTextColor.GREEN)

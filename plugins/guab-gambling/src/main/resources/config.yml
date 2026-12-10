@@ -4,13 +4,9 @@ event:
 
 # Blackjack table, settled against the Guab points ledger.
 # The dealer is a mannequin behind a physical felt table; right-click the dealer
-# or the seat for the compact bet dialog. /bj and /bj again remain chat fallbacks,
-# and /bj gui opens the legacy 54-slot chest.
+# or the seat for the compact bet dialog. /bj and /bj again remain chat fallbacks.
 blackjack:
   enabled: true
-  gui:
-    # When true, /bj gui opens the 54-slot chest table. It is never opened by default.
-    enabled: true
   min-bet: 10
   # -1 means no upper limit.
   max-bet: -1
@@ -30,7 +26,6 @@ blackjack:
   # Physical dealer in the casino hall. Staff can move it (and the table) with
   # /blackjack setdealer.
   dealer:
-    enabled: true
     world: guab_casino
     x: -5.5
     y: 65.0

@@ -18,13 +18,11 @@ public final class BlackjackCommand implements CommandExecutor, TabCompleter {
     private final GuabGamblingPlugin plugin;
     private final Blackjack blackjack;
     private final BlackjackDealer dealer;
-    private final BlackjackGui gui;
 
-    public BlackjackCommand(GuabGamblingPlugin plugin, Blackjack blackjack, BlackjackDealer dealer, BlackjackGui gui) {
+    public BlackjackCommand(GuabGamblingPlugin plugin, Blackjack blackjack, BlackjackDealer dealer) {
         this.plugin = plugin;
         this.blackjack = blackjack;
         this.dealer = dealer;
-        this.gui = gui;
     }
 
     @Override
@@ -56,12 +54,6 @@ public final class BlackjackCommand implements CommandExecutor, TabCompleter {
                 }
                 dealer.moveTo(player);
             }
-            case "gui", "menu", "table" -> {
-                if (!openForPlay(player)) {
-                    return true;
-                }
-                openGui(player);
-            }
             case "again", "repeat" -> {
                 if (!openForPlay(player)) {
                     return true;
@@ -76,7 +68,7 @@ public final class BlackjackCommand implements CommandExecutor, TabCompleter {
                     long bet = Long.parseLong(args[0]);
                     blackjack.start(player, bet);
                 } catch (NumberFormatException exception) {
-                    error(sender, "Usage: /bj [<bet>|again|hit|stand|double|history|gui]");
+                    error(sender, "Usage: /bj [<bet>|again|hit|stand|double|history|setdealer]");
                 }
             }
         }
@@ -99,14 +91,6 @@ public final class BlackjackCommand implements CommandExecutor, TabCompleter {
             }
         }
         blackjack.start(player, bet);
-    }
-
-    private void openGui(Player player) {
-        if (gui == null || !plugin.getConfig().getBoolean("blackjack.gui.enabled", true)) {
-            info(player, "The chest table is disabled. Right-click the dealer or seat to bet.");
-            return;
-        }
-        gui.open(player);
     }
 
     /** New hands need both the event and the blackjack table to be open. */
@@ -141,9 +125,6 @@ public final class BlackjackCommand implements CommandExecutor, TabCompleter {
             } else {
                 out.add("10");
                 out.add("again");
-            }
-            if (plugin.getConfig().getBoolean("blackjack.gui.enabled", true)) {
-                out.addAll(List.of("gui", "menu"));
             }
             out.add("history");
             if (sender.hasPermission("guab.casino.admin")) {

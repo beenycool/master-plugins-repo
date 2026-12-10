@@ -41,7 +41,7 @@ final class TableGeometry {
 
     /**
      * A point on the felt: {@code radius}/{@code angle} place the seat sector,
-     * {@code lateral} slides tangentially (card fan, chip stack, tokens) and
+     * {@code lateral} slides tangentially (card fan, chip stack) and
      * {@code height} lifts the display off the felt.
      */
     static Point felt(double radius, double angle, double lateral, double height) {
@@ -74,11 +74,6 @@ final class TableGeometry {
     static Point chips(int seatIndex, int chipIndex) {
         Seat seat = seat(seatIndex);
         return felt(2.38, seat.angle(), -0.55, 0.045 + chipIndex * 0.02);
-    }
-
-    static Point actionToken(int seatIndex, int tokenIndex) {
-        Seat seat = seat(seatIndex);
-        return felt(2.58, seat.angle(), (tokenIndex - 1) * 0.45, 0.035);
     }
 
     static Point shoe() {

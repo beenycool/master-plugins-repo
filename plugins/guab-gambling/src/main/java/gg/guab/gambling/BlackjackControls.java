@@ -41,15 +41,4 @@ final class BlackjackControls {
     static int toSlot(int key) {
         return key >= 1 && key <= 9 ? key - 1 : -1;
     }
-
-    /** Short label printed on the felt token, e.g. {@code HIT 1}. */
-    static String label(Action action, int key) {
-        String name = switch (action) {
-            case HIT -> "HIT";
-            case STAND -> "STAND";
-            case DOUBLE -> "DOUBLE";
-            case AGAIN -> "DEAL";
-        };
-        return key >= 1 && key <= 9 ? name + " " + key : name;
-    }
 }

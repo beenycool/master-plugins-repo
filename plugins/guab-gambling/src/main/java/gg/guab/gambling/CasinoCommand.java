@@ -1,5 +1,6 @@
 package gg.guab.gambling;
 
+import gg.guab.core.ActivityService;
 import gg.guab.core.GuabFx;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
@@ -56,25 +57,63 @@ public final class CasinoCommand implements CommandExecutor, TabCompleter {
         return true;
     }
 
-    private void enter(CommandSender sender, boolean adminOverride) {
+    private boolean enter(CommandSender sender, boolean adminOverride) {
         if (!(sender instanceof Player player)) {
             error(sender, "Only players can walk into the casino.");
-            return;
+            return false;
         }
         if (!player.hasPermission("guab.casino.use")) {
             error(sender, "You need guab.casino.use to enter the casino.");
-            return;
+            return false;
         }
         boolean allowed = plugin.config().enabled() || (adminOverride && player.hasPermission("guab.casino.admin"));
         if (!allowed) {
             error(sender, "The casino is closed tonight.");
-            return;
+            return false;
         }
-        Location spawn = plugin.venue().spawn();
-        player.teleport(spawn);
+        if (!adminOverride && busyElsewhere(player)) {
+            error(sender, "Finish your current game first; the casino can wait.");
+            return false;
+        }
+        Location spawn;
+        try {
+            spawn = plugin.venue().spawn();
+        } catch (RuntimeException exception) {
+            plugin.getLogger().warning("Could not resolve the casino entrance: "
+                    + exception.getMessage());
+            error(sender, "The casino entrance is unavailable. Tell an admin.");
+            return false;
+        }
+        if (!player.teleport(spawn)) {
+            error(sender, "The casino entrance is blocked. Tell an admin.");
+            return false;
+        }
         player.setFallDistance(0.0f);
         GuabFx.arrival(player, "CASINO", NamedTextColor.GOLD, Sound.BLOCK_ENDER_CHEST_OPEN, 0.7f);
         info(sender, "Welcome to the Guab Casino. Play safe, lose everything.");
+        return true;
+    }
+
+    /**
+     * First-party entry point for the {@code /guab} Casino tile: the same gate as
+     * {@code /casino}, without the admin override and without a command round
+     * trip. Returns {@code false} when permission, the event gate or the
+     * teleport itself refuses the player.
+     */
+    boolean enter(Player player) {
+        return enter(player, false);
+    }
+
+    /** Do not teleport a player out of a live pit, cinema show or wedding. */
+    private boolean busyElsewhere(Player player) {
+        try {
+            ActivityService activities = plugin.getServer().getServicesManager()
+                    .load(ActivityService.class);
+            return activities != null && activities.busyElsewhere(player.getUniqueId(),
+                    ActivityService.Activity.CASINO_TABLE);
+        } catch (RuntimeException exception) {
+            return false;
+        }
     }
 
     /** /casino leave|exit returns the player to the configured exit or world spawn. */
@@ -287,7 +326,6 @@ public final class CasinoCommand implements CommandExecutor, TabCompleter {
         boolean worldLoaded = Bukkit.getWorld(plugin.config().worldName()) != null;
         int activeHands = plugin.blackjack() == null ? 0 : plugin.blackjack().activeHands();
         boolean blackjackOpen = plugin.getConfig().getBoolean("blackjack.enabled", true);
-        boolean guiOpen = plugin.getConfig().getBoolean("blackjack.gui.enabled", true);
 
         info(sender, "Casino: " + (plugin.config().enabled() ? "OPEN" : "closed")
                 + " | event.enabled " + plugin.config().enabled()
@@ -295,7 +333,6 @@ public final class CasinoCommand implements CommandExecutor, TabCompleter {
         info(sender, "World: " + plugin.config().worldName() + " (" + (worldLoaded ? "loaded" : "not loaded") + ")"
                 + " | spawn " + plugin.config().spawnX() + ", " + plugin.config().spawnY() + ", " + plugin.config().spawnZ());
         info(sender, "Blackjack: " + (blackjackOpen ? "enabled" : "disabled")
-                + " | GUI " + (guiOpen ? "enabled" : "disabled")
                 + " | active hands " + activeHands);
         info(sender, "Dealer: " + (plugin.dealer() == null ? "missing" : plugin.dealer().describe()));
         info(sender, "MineGames: " + (mineGames == null ? "missing" : state(mineGames.isEnabled()))

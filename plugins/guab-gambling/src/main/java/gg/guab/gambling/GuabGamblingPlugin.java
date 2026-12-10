@@ -12,9 +12,9 @@ public final class GuabGamblingPlugin extends JavaPlugin {
     private CasinoTableLeases leases;
     private TableSeats seats;
     private Blackjack blackjack;
-    private BlackjackGui gui;
     private BlackjackDealer dealer;
     private BlackjackTableView table;
+    private CasinoCommand casinoCommand;
     private CasinoHub casinoHub;
 
     @Override
@@ -32,9 +32,9 @@ public final class GuabGamblingPlugin extends JavaPlugin {
 
         PluginCommand command = getCommand("casino");
         if (command != null) {
-            CasinoCommand executor = new CasinoCommand(this);
-            command.setExecutor(executor);
-            command.setTabCompleter(executor);
+            this.casinoCommand = new CasinoCommand(this);
+            command.setExecutor(casinoCommand);
+            command.setTabCompleter(casinoCommand);
         }
 
         // MineGames resolves station worlds during its own enable, so make sure the
@@ -49,16 +49,11 @@ public final class GuabGamblingPlugin extends JavaPlugin {
         }
 
         this.blackjack.start();
-        this.gui = new BlackjackGui(this, blackjack);
-        this.gui.start();
         this.dealer = new BlackjackDealer(this, blackjack, new BlackjackBetDialog(this, blackjack));
         this.dealer.start();
         this.table = new BlackjackTableView(this, blackjack, dealer);
-        this.blackjack.setViewListener(player -> {
-            gui.onViewChanged(player);
-            table.onViewChanged(player);
-        });
-        BlackjackCommand blackjackExecutor = new BlackjackCommand(this, blackjack, dealer, gui);
+        this.blackjack.setViewListener(table::onViewChanged);
+        BlackjackCommand blackjackExecutor = new BlackjackCommand(this, blackjack, dealer);
         PluginCommand blackjackCommand = getCommand("blackjack");
         if (blackjackCommand != null) {
             blackjackCommand.setExecutor(blackjackExecutor);
@@ -70,7 +65,7 @@ public final class GuabGamblingPlugin extends JavaPlugin {
 
         // The tile is optional: if core does not expose the hub service, the
         // casino commands and the felt table still work exactly as before.
-        this.casinoHub = new CasinoHub(this);
+        this.casinoHub = new CasinoHub(this, casinoCommand);
         this.casinoHub.register();
 
         getServer().getServicesManager().register(
@@ -113,10 +108,6 @@ public final class GuabGamblingPlugin extends JavaPlugin {
         return blackjack;
     }
 
-    public BlackjackGui gui() {
-        return gui;
-    }
-
     public BlackjackDealer dealer() {
         return dealer;
     }
@@ -134,10 +125,6 @@ public final class GuabGamblingPlugin extends JavaPlugin {
         if (table != null) {
             table.stop();
             table = null;
-        }
-        if (gui != null) {
-            gui.closeAll();
-            gui = null;
         }
         if (dealer != null) {
             dealer.stop();

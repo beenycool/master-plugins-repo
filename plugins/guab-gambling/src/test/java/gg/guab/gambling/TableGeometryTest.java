@@ -56,15 +56,6 @@ class TableGeometryTest {
     }
 
     @Test
-    void actionTokensAreSpreadAcrossTheFelt() {
-        double left = TableGeometry.actionToken(0, 0).x();
-        double middle = TableGeometry.actionToken(0, 1).x();
-        double right = TableGeometry.actionToken(0, 2).x();
-        assertTrue(left < middle);
-        assertTrue(middle < right);
-    }
-
-    @Test
     void seatFeetAreOnTheFloorOutsideTheTable() {
         TableGeometry.Point seat = TableGeometry.seatFeet(0);
         assertEquals(0.0, seat.y(), 1.0e-9);
