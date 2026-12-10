@@ -413,9 +413,9 @@ Current live facts (verified 2026-12-10):
   `guab_creeper` arena. `guab_darts` was deleted on 2026-12-10.
 - Data lives in the PebbleHost server root (`plugins/`, `world*`,
   `server.properties`, `logs/latest.log`), not `/opt/guab-server`.
-- `logs/latest.log` currently ends with `Done (10.499s)` from the 2026-12-10
-  Pub-shortcut refresh. If RCON refuses the connection, the instance is offline —
-  start it from the panel first.
+- `logs/latest.log` currently ends with `Done (10.783s)` from the 2026-12-10
+  armour refresh. If RCON refuses the connection, the instance is offline — start
+  it from the panel first.
 - `resource-pack-sha1` currently matches `guab-items.zip`
   (`9958af43e39a0fcc6c00aef86ff6d737f4b48090`); the live
   `plugins/GuabRickroll/pack.properties` SHA-1 matches the served `rickroll.zip`
@@ -423,16 +423,18 @@ Current live facts (verified 2026-12-10):
 - Latest deploy (2026-12-10) replaced six jars: core, items, gambling, marriage,
   minigames and rickroll. All uploaded jar MD5s matched the local builds;
   SpleensUtils, SPlinko and SShop hashes were unchanged. The items jar was then
-  refreshed so the Pub tile opens `/shop` without teleporting; its backup is
-  `guab-items-0.2.0.jar.bak-20261210-pub`.
+  refreshed so the Pub tile opens `/shop` without teleporting
+  (`guab-items-0.2.0.jar.bak-20261210-pub`), then the minigames jar was refreshed
+  so all four Creeper armour pieces are Protection III and breakable
+  (`guab-minigames-0.2.0.jar.bak-20261210-armour`).
 - SShop loaded **18 items**: the 16 branded pints in product slots 2–17, Wind
   Charge in 0 and the Engagement Ring in 1; decor preserved. `/shop reload`
   succeeds. The beer stock lives in `plugins/SShop/shop.yml`; `beer-shop.yml` is
   only the export from `/guabitems beerexport`.
-- `/darts` and `/round` are unknown commands. The Creeper arena was kept at
-  `-271.5/-15.5` (desert, height variation 8) without regeneration; the earlier
-  `32.5/480.5` anchor was replaced by player-run `/pit reset`s before this
-  deploy.
+- `/darts` and `/round` are unknown commands. The Creeper arena centre is
+  dynamic: player-run `/pit reset`s have moved it between `32.5/480.5`,
+  `-271.5/-15.5` and `1248.5/-1519.5`. The current world is kept on boot; never
+  hardcode an anchor. The boot log reports the actual centre and variation.
 - Live `GuabCore/config.yml` no longer contains `guab_darts`; old ignored keys
   in `GuabItems/config.yml` and `GuabGambling/config.yml` may still be present and
   can be pruned by hand.
