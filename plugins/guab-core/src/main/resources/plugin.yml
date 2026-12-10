@@ -21,7 +21,7 @@ commands:
     usage: /hud [sidebar|tab|nametag|sounds|actionbar|titles|rickroll-motion|rickroll] [on|off|toggle]
     aliases: [sidebar]
   settings:
-    description: Open your clickable Guab settings summary.
+    description: Open the Guab settings dialog.
     usage: /settings
     aliases: [prefs, preferences]
   stats:
@@ -29,13 +29,14 @@ commands:
     usage: /stats [player|top [metric] [count]]
     aliases: [tracker, records]
   spawn:
-    description: Teleport to the Guab spawn point.
+    description: Teleport to the Guab spawn point (also /lobby).
     usage: /spawn
-    aliases: [sp]
-  hub:
-    description: Return to the Guab hub (currently the same as spawn).
-    usage: /hub
-    aliases: [lobby]
+    aliases: [sp, lobby]
+  guab:
+    description: Open the Guab hub (also /hub) or jump straight to one tile.
+    usage: /guab [tile]
+    aliases: [menu, hub]
+    permission: guab.menu.use
   guabcore:
     description: Flush the ledger, inspect core state or reload the config.
     usage: /guabcore save|status|reload
@@ -59,7 +60,10 @@ permissions:
     description: View other players' stats and leaderboards (/stats <player> and /stats top).
     default: true
   guab.spawn.use:
-    description: Use /spawn and /hub.
+    description: Use /spawn and /lobby.
+    default: true
+  guab.menu.use:
+    description: Open the Guab hub with /guab, /menu and /hub.
     default: true
   guab.core.admin:
     description: Flush, inspect and reload GuabCore with /guabcore.

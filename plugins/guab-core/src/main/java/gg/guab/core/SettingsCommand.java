@@ -13,11 +13,13 @@ import org.bukkit.entity.Player;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.Consumer;
 
 /**
  * Shared implementation for {@code /hud} and {@code /settings}. Every toggle is
  * persisted by {@link PlayerPreferencesStore}; {@code /hud} with no arguments keeps
- * its old behaviour of flipping the sidebar.
+ * its old behaviour of flipping the sidebar, while {@code /settings} opens the
+ * native dialog. {@code /hud <toggle>} remains the quick-flip surface.
  */
 public final class SettingsCommand implements CommandExecutor, TabCompleter {
 
@@ -32,10 +34,13 @@ public final class SettingsCommand implements CommandExecutor, TabCompleter {
 
     private final PlayerPreferencesStore preferences;
     private final HudManager hud;
+    private final Consumer<Player> settingsOpener;
 
-    public SettingsCommand(PlayerPreferencesStore preferences, HudManager hud) {
+    public SettingsCommand(PlayerPreferencesStore preferences, HudManager hud,
+                           Consumer<Player> settingsOpener) {
         this.preferences = preferences;
         this.hud = hud;
+        this.settingsOpener = settingsOpener;
     }
 
     @Override
@@ -48,7 +53,7 @@ public final class SettingsCommand implements CommandExecutor, TabCompleter {
             if (command.getName().equalsIgnoreCase("hud")) {
                 apply(player, PlayerPreferencesStore.Toggle.SIDEBAR, TOGGLE);
             } else {
-                summary(player);
+                openSettings(player);
             }
             return true;
         }
@@ -65,7 +70,8 @@ public final class SettingsCommand implements CommandExecutor, TabCompleter {
             if (mode != INVALID) {
                 apply(player, PlayerPreferencesStore.Toggle.SIDEBAR, mode);
             } else {
-                error(sender, "Usage: /hud [sidebar|tab|nametag|sounds|actionbar|titles"
+                error(sender, "Usage: /settings (opens the dialog) or /hud"
+                        + " [sidebar|tab|nametag|sounds|actionbar|titles"
                         + "|rickroll-motion|rickroll] [on|off|toggle]");
             }
             return true;
@@ -93,7 +99,8 @@ public final class SettingsCommand implements CommandExecutor, TabCompleter {
         }
         String state = value ? "on" : "off";
         player.sendMessage(Component.text("[Settings] ", NamedTextColor.GOLD)
-                .append(Component.text(label(toggle) + ": ", NamedTextColor.GRAY))
+                .append(Component.text(HubSettings.labelText(toggle) + ": ",
+                        NamedTextColor.GRAY))
                 .append(Component.text(state, value ? NamedTextColor.GREEN : NamedTextColor.RED)));
         if (hud == null && (toggle == PlayerPreferencesStore.Toggle.SIDEBAR
                 || toggle == PlayerPreferencesStore.Toggle.TAB
@@ -108,55 +115,43 @@ public final class SettingsCommand implements CommandExecutor, TabCompleter {
         }
     }
 
+    private void openSettings(Player player) {
+        if (settingsOpener == null) {
+            summary(player);
+            return;
+        }
+        try {
+            settingsOpener.accept(player);
+        } catch (RuntimeException exception) {
+            // A broken dialog must never leave /settings with nothing to show.
+            summary(player);
+        }
+    }
+
     private void summary(Player player) {
         PlayerPreferencesStore.Preferences prefs = preferences.snapshot(player.getUniqueId());
         player.sendMessage(Component.text("[Settings]", NamedTextColor.GOLD)
                 .append(Component.text(" Click a button to toggle it.", NamedTextColor.GRAY)));
-        player.sendMessage(toggleButton("Sidebar", "sidebar", prefs.get(
-                PlayerPreferencesStore.Toggle.SIDEBAR)));
-        player.sendMessage(toggleButton("Tab list", "tab", prefs.get(
-                PlayerPreferencesStore.Toggle.TAB)));
-        player.sendMessage(toggleButton("Nametag balance", "nametag", prefs.get(
-                PlayerPreferencesStore.Toggle.NAMETAG)));
-        player.sendMessage(toggleButton("Point sounds", "sounds", prefs.get(
-                PlayerPreferencesStore.Toggle.SOUNDS)));
-        player.sendMessage(toggleButton("Action-bar feedback", "actionbar", prefs.get(
-                PlayerPreferencesStore.Toggle.ACTIONBAR)));
-        player.sendMessage(toggleButton("Arrival titles", "titles", prefs.get(
-                PlayerPreferencesStore.Toggle.TITLES)));
-        player.sendMessage(toggleButton("Rickroll reduced motion", "rickroll-motion",
-                prefs.get(PlayerPreferencesStore.Toggle.RICKROLL_REDUCED_MOTION)));
-        player.sendMessage(toggleButton("Rickroll opt-out", "rickroll",
-                prefs.get(PlayerPreferencesStore.Toggle.RICKROLL_OPT_OUT)));
+        for (PlayerPreferencesStore.Toggle toggle : HubSettings.TOGGLES) {
+            player.sendMessage(toggleButton(toggle, prefs.get(toggle)));
+        }
         player.sendMessage(Component.text("[Open menu]", NamedTextColor.GREEN)
                 .clickEvent(ClickEvent.runCommand("/guab"))
                 .hoverEvent(HoverEvent.showText(Component.text(
                         "Open the Guab menu", NamedTextColor.GRAY))));
     }
 
-    private Component toggleButton(String label, String feature, boolean enabled) {
+    private Component toggleButton(PlayerPreferencesStore.Toggle toggle, boolean enabled) {
+        String label = HubSettings.labelText(toggle);
         String state = enabled ? "ON" : "OFF";
         return Component.text("  " + label + ": ", NamedTextColor.GRAY)
                 .append(Component.text("[" + state + "]", enabled
                                 ? NamedTextColor.GREEN : NamedTextColor.RED)
-                        .clickEvent(ClickEvent.runCommand("/hud " + feature + " toggle"))
+                        .clickEvent(ClickEvent.runCommand("/hud " + toggle.key() + " toggle"))
                         .hoverEvent(HoverEvent.showText(Component.text(
                                 "Click to turn " + label.toLowerCase(Locale.ROOT)
                                         + (enabled ? " off" : " on"),
                                 NamedTextColor.GRAY))));
-    }
-
-    private static String label(PlayerPreferencesStore.Toggle toggle) {
-        return switch (toggle) {
-            case SIDEBAR -> "Sidebar";
-            case TAB -> "Tab list";
-            case NAMETAG -> "Nametag balance";
-            case SOUNDS -> "Point sounds";
-            case ACTIONBAR -> "Action-bar feedback";
-            case TITLES -> "Arrival titles";
-            case RICKROLL_REDUCED_MOTION -> "Rickroll reduced motion";
-            case RICKROLL_OPT_OUT -> "Rickroll opt-out";
-        };
     }
 
     private static int parseMode(String raw) {

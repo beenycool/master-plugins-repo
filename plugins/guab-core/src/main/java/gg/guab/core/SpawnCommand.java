@@ -16,8 +16,9 @@ import org.bukkit.entity.Player;
 import java.util.List;
 
 /**
- * {@code /spawn} and {@code /hub}. Both use the same configurable point so the
- * hub can be moved without changing code; the items hub stays on {@code /guab}.
+ * {@code /spawn} (and its {@code /lobby} alias). The configurable spawn point can
+ * be moved without changing code; the hub dialog stays on {@code /guab},
+ * {@code /menu} and {@code /hub}.
  */
 public final class SpawnCommand implements CommandExecutor, TabCompleter {
 
@@ -44,14 +45,13 @@ public final class SpawnCommand implements CommandExecutor, TabCompleter {
             error(sender, "No spawn world is available yet.");
             return true;
         }
-        String destination = command.getName().equalsIgnoreCase("hub") ? "hub" : "spawn";
         player.teleportAsync(target).thenAccept(success ->
                 plugin.getServer().getScheduler().runTask(plugin, () -> {
                     if (!player.isOnline()) {
                         return;
                     }
                     if (!success) {
-                        error(player, "Could not teleport you to the " + destination + ".");
+                        error(player, "Could not teleport you to spawn.");
                         return;
                     }
                     if (preferences.sounds(player.getUniqueId())) {
@@ -60,7 +60,7 @@ public final class SpawnCommand implements CommandExecutor, TabCompleter {
                                 0.6f, 1.1f);
                     }
                     player.sendMessage(Component.text("[Guab] ", NamedTextColor.GOLD)
-                            .append(Component.text("Welcome to the " + destination + ".",
+                            .append(Component.text("Welcome to spawn.",
                                     NamedTextColor.GRAY)));
                 }));
         return true;

@@ -1,6 +1,7 @@
 package gg.guab.core;
 
 import org.bukkit.command.PluginCommand;
+import org.bukkit.entity.Player;
 import org.bukkit.plugin.ServicePriority;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitTask;
@@ -16,6 +17,7 @@ public final class GuabCorePlugin extends JavaPlugin {
     private PackStatusListener packStatusListener;
     private HudChannel hudChannel;
     private HudManager hud;
+    private HubService hub;
     private BukkitTask saveTask;
     private boolean warnedPointsLoadFailure;
 
@@ -85,8 +87,18 @@ public final class GuabCorePlugin extends JavaPlugin {
             this.hud.start();
         }
 
+        // The hub is always available, even with the HUD switched off.
+        this.hub = new HubService(this, this::refreshHud);
+        getServer().getServicesManager().register(HubService.class, hub, this,
+                ServicePriority.Normal);
+        getServer().getPluginManager().registerEvents(new HubClickListener(this, hub), this);
+        new CoreHubTiles(this, hub).register();
+
         // The welcome guide and settings work even when the HUD is disabled.
-        SettingsCommand settingsCommand = new SettingsCommand(preferences, hud);
+        // /settings opens the same polished dialog as the hub tile; /hud stays the
+        // quick-flip surface.
+        SettingsCommand settingsCommand = new SettingsCommand(preferences, hud,
+                player -> new HubSettingsDialog(this, this.hub).open(player));
         bind("hud", settingsCommand);
         bind("settings", settingsCommand);
 
@@ -100,7 +112,10 @@ public final class GuabCorePlugin extends JavaPlugin {
 
         SpawnCommand spawnCommand = new SpawnCommand(this, preferences);
         bind("spawn", spawnCommand);
-        bind("hub", spawnCommand);
+
+        // /guab, /menu and /hub all open the hub; /spawn and /lobby teleport.
+        HubCommand hubCommand = new HubCommand(hub);
+        bind("guab", hubCommand);
 
         CoreAdminCommand coreAdmin = new CoreAdminCommand(this);
         bind("guabcore", coreAdmin);
@@ -127,6 +142,19 @@ public final class GuabCorePlugin extends JavaPlugin {
 
     @Override
     public void onDisable() {
+        // Drop hub tiles first: a feature plugin disabling later must not keep a
+        // clickable button pointing at code that is already gone.
+        if (hub != null) {
+            hub.unregister(this);
+            try {
+                getServer().getServicesManager().unregister(HubService.class, hub);
+            } catch (RuntimeException exception) {
+                getLogger().warning("Could not unregister the hub service: "
+                        + exception.getMessage());
+            }
+            hub = null;
+        }
+
         // Flush the ledgers before tearing down the HUD: a scoreboard failure during
         // shutdown must never skip the points/stats save.
         if (saveTask != null) {
@@ -281,6 +309,17 @@ public final class GuabCorePlugin extends JavaPlugin {
 
     public ActivityService activity() {
         return activity;
+    }
+
+    public HubService hub() {
+        return hub;
+    }
+
+    /** Re-applies the player's HUD preferences after a settings save. */
+    public void refreshHud(Player player) {
+        if (hud != null) {
+            hud.applyPreferences(player);
+        }
     }
 
     PointsHistoryLog historyLog() {

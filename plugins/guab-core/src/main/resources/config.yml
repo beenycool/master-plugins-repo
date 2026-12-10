@@ -1,7 +1,7 @@
 # How often balances are flushed to points.yml (seconds).
 save-interval-seconds: 60
 
-# Used by /spawn and /hub. Leave world empty to use the first loaded world.
+# Used by /spawn and /lobby. Leave world empty to use the first loaded world.
 # Leave x/y/z unset to use that world's configured spawn point.
 spawn:
   world: ""
