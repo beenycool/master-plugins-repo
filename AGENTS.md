@@ -359,11 +359,11 @@ Rules:
 - Baccarat/SpleensUtils rigging behaviour is intentionally out of scope; do not
   "fix" or document it as a bug.
 - A jar swap only replaces the `guab-*` jars; worlds and plugin data survive.
-- Darts is retired: back up and delete the `guab_darts` world and
-  `plugins/GuabItems/darts.yml`; replace the old darts sidebar line and remove
-  the `hud.areas.guab_darts`/arrival entries from the live `GuabCore/config.yml`.
-  Do not recreate the world or declare `/darts`; `Activity.DARTS` is a legacy
-  enum constant only.
+- Darts is retired (removed live on 2026-12-10): the `guab_darts` world and
+  `plugins/GuabItems/darts.yml` were backed up and deleted, and the live
+  `GuabCore/config.yml` darts area/arrival entries were removed. Do not recreate
+  the world or declare `/darts`; `Activity.DARTS` is a legacy enum constant only.
+  If restoring an older backup, repeat the backup/delete and config cleanup.
 
 ### Spleens plugins (third-party)
 
@@ -405,21 +405,41 @@ as-is and do not rebuild or patch them.
   contains roulette/baccarat code. Check `plugins` before assuming a plugin
   exists.
 
-Current live facts (verified 2026-12-09):
+Current live facts (verified 2026-12-10):
 
 - Paper 26.3, `server-port=25565`, `max-players=20`, `online-mode=true`,
   `difficulty=easy`, `enable-command-block=false`.
-- Worlds: `world`, `guab_casino`, `guab_cinema`, plus the
-  disposable `guab_creeper` arena (regenerated on `/pit reset`).
+- Worlds: `world`, `guab_casino`, `guab_cinema`, plus the disposable
+  `guab_creeper` arena. `guab_darts` was deleted on 2026-12-10.
 - Data lives in the PebbleHost server root (`plugins/`, `world*`,
   `server.properties`, `logs/latest.log`), not `/opt/guab-server`.
-- `logs/latest.log` ends with a graceful shutdown stamped `2026-12-09 06:04`
-  (server-local time). If RCON refuses the connection, the instance is offline —
-  start it from the panel first.
+- `logs/latest.log` currently ends with `Done (10.594s)` from the 2026-12-10
+  deploy. If RCON refuses the connection, the instance is offline — start it from
+  the panel first.
 - `resource-pack-sha1` currently matches `guab-items.zip`
   (`9958af43e39a0fcc6c00aef86ff6d737f4b48090`); the live
   `plugins/GuabRickroll/pack.properties` SHA-1 matches the served `rickroll.zip`
   (`7237b0c65f1932ae91eeeb1ef4e3b56741a62f2e`). Re-check both after any pack build.
+- Latest deploy (2026-12-10) replaced six jars: core, items, gambling, marriage,
+  minigames and rickroll. All uploaded jar MD5s matched the local builds;
+  SpleensUtils, SPlinko and SShop hashes were unchanged.
+- SShop loaded **18 items**: the 16 branded pints in product slots 2–17, Wind
+  Charge in 0 and the Engagement Ring in 1; decor preserved. `/shop reload`
+  succeeds. The beer stock lives in `plugins/SShop/shop.yml`; `beer-shop.yml` is
+  only the export from `/guabitems beerexport`.
+- `/darts` and `/round` are unknown commands. The Creeper arena was kept at
+  `-271.5/-15.5` (desert, height variation 8) without regeneration; the earlier
+  `32.5/480.5` anchor was replaced by player-run `/pit reset`s before this
+  deploy.
+- Live `GuabCore/config.yml` no longer contains `guab_darts`; old ignored keys
+  in `GuabItems/config.yml` and `GuabGambling/config.yml` may still be present and
+  can be pruned by hand.
+- Backups: `plugins/*.jar.bak-20261210-gui`,
+  `plugins/GuabCore/config.yml.bak-20261210-gui`,
+  `plugins/SShop/shop.yml.bak-20261210-beer`,
+  `server.properties.bak-20261210-pack`, and the dated pack backups in
+  `PACK_DIR` (`guab-items.zip.bak-20261210-beer`,
+  `rickroll.zip.bak-20261210-pack`).
 
 ## 10. This workstation / media host
 
