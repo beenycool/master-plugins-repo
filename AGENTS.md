@@ -413,16 +413,18 @@ Current live facts (verified 2026-12-10):
   `guab_creeper` arena. `guab_darts` was deleted on 2026-12-10.
 - Data lives in the PebbleHost server root (`plugins/`, `world*`,
   `server.properties`, `logs/latest.log`), not `/opt/guab-server`.
-- `logs/latest.log` currently ends with `Done (10.594s)` from the 2026-12-10
-  deploy. If RCON refuses the connection, the instance is offline — start it from
-  the panel first.
+- `logs/latest.log` currently ends with `Done (10.499s)` from the 2026-12-10
+  Pub-shortcut refresh. If RCON refuses the connection, the instance is offline —
+  start it from the panel first.
 - `resource-pack-sha1` currently matches `guab-items.zip`
   (`9958af43e39a0fcc6c00aef86ff6d737f4b48090`); the live
   `plugins/GuabRickroll/pack.properties` SHA-1 matches the served `rickroll.zip`
   (`7237b0c65f1932ae91eeeb1ef4e3b56741a62f2e`). Re-check both after any pack build.
 - Latest deploy (2026-12-10) replaced six jars: core, items, gambling, marriage,
   minigames and rickroll. All uploaded jar MD5s matched the local builds;
-  SpleensUtils, SPlinko and SShop hashes were unchanged.
+  SpleensUtils, SPlinko and SShop hashes were unchanged. The items jar was then
+  refreshed so the Pub tile opens `/shop` without teleporting; its backup is
+  `guab-items-0.2.0.jar.bak-20261210-pub`.
 - SShop loaded **18 items**: the 16 branded pints in product slots 2–17, Wind
   Charge in 0 and the Engagement Ring in 1; decor preserved. `/shop reload`
   succeeds. The beer stock lives in `plugins/SShop/shop.yml`; `beer-shop.yml` is
