@@ -229,6 +229,7 @@ python3 tools/check-docs.py          # non-fatal: README vs plugin.yml coverage
 python3 tools/build-guab-hud-assets.py          # regenerate pack/hud assets
 sudo python3 tools/build-guab-items-pack.py     # build both zips, print SHA-1s
 sudo tools/build-rickroll-pack.sh <video.mp4>   # build the rickroll pack
+python3 tools/trim-rickroll-pack.py --start 10 --duration 30 --out /tmp/rickroll.zip  # recut an installed pack
 python3 tools/merge-sshop-beer.py --shop shop.yml --beers beer-shop.yml  # merge exported pints
 ```
 
@@ -447,6 +448,9 @@ Current live facts (verified 2026-12-10):
   dynamic: player-run `/pit reset`s have moved it between `32.5/480.5`,
   `-271.5/-15.5` and `1248.5/-1519.5`. The current world is kept on boot; never
   hardcode an anchor. The boot log reports the actual centre and variation.
+- The live server root keeps a copy of the show pack at `resourcepack/rickroll.zip`
+  (relative `pack.file`) so `/rickroll verify` can read it; the served copy is
+  still `PACK_DIR/rickroll.zip` on the pack host.
 - Live `GuabCore/config.yml` no longer contains `guab_darts`; old ignored keys
   in `GuabItems/config.yml` and `GuabGambling/config.yml` may still be present and
   can be pruned by hand.
@@ -492,6 +496,8 @@ tests passing.
 - `resource-pack-id` warnings on boot are cosmetic.
 - SpleensUtils registers a duplicate `roulette.admin` permission; harmless.
 - `/points` needs a player context when run from console; use `/points <player>`.
+- PebbleHost SFTP occasionally drops a batch session mid-upload; confirm with
+  `ls -l` and retry before assuming the file is wrong.
 - The `below_name` display clamps at int max; everything else is 64-bit.
 - Gradle works `--offline`; the pack builder may download brand images.
 - Keep `todo.md` limited to server plugins; do not add non-plugin chores there.
