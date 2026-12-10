@@ -92,11 +92,11 @@ plugin.
   listen for `PlayerCustomClickEvent`. `/guab <tile>` and a real button click
   share the same activation path, so never route a first-party tile through
   `performCommand`.
-- Pub and Casino **teleport first**; Pub opens SShop's `/shop`, Casino opens its
-  compact dialog, and Creeper joins/leaves the pit. Live state belongs in the
-  tile tooltip, not the label. The menu must not yank a player out of a live pit,
-  blackjack hand, cinema show or wedding; the relevant button becomes
-  Leave/Resume.
+- Pub opens SShop's `/shop` **without teleporting**; Casino teleports first and
+  then opens its compact dialog, and Creeper joins/leaves the pit. Live state
+  belongs in the tile tooltip, not the label. The menu must not yank a player out
+  of a live pit, blackjack hand, cinema show or wedding; the relevant button
+  becomes Leave/Resume.
 - The Spleens tile is the deliberate third-party bridge (SShop `/shop`,
   SpleensUtils `/sroulette open` and `/sparkour list`; Plinko help only for
   `splinko.admin`). The Pub tile's `/shop` hop is the other deliberate bridge
@@ -150,9 +150,9 @@ plugin.
   `beer.status-bar: true` (default). Battle Pit and Cinema own the action bar, so
   the pill is suppressed there. `beer.status-bar: false` restores the old
   tier-change/pub-only meter.
-- Beer is **SShop-only** to buy: the Pub tile teleports to the bar and opens
-  `/shop`. The bar purchase menu, `/round`, Golden Round/rickroll contracts,
-  milk and tap/shelf purchase paths are gone. `/beer` is information only
+- Beer is **SShop-only** to buy: the Pub tile opens `/shop` without teleporting.
+  The bar purchase menu, `/round`, Golden Round/rickroll contracts, milk and
+  tap/shelf purchase paths are gone. `/beer` is information only
   (`list`, `stats`); keep `/pints`, the leaderboard/hologram, pub protection,
   bartender flavour and the quiz. Do not add a purchase command or a second shop
   in `guab-items`.
@@ -485,8 +485,8 @@ tests passing.
 - Marriage has no player commands; the only declared command is op-only
   `/marriagering`. Marriage status lives on the core Profile page, not a
   command surface.
-- The Pub tile teleports to the bar and opens SShop's `/shop`; do not rebuild a
-  Guab bar purchase menu, `/round` or a flat brand wall. Beer stock and prices
+- The Pub tile opens SShop's `/shop` without teleporting; do not rebuild a Guab
+  bar purchase menu, `/round` or a flat brand wall. Beer stock and prices
   live in SShop's `shop.yml`, not in `GuabItems/config.yml`. `/guabitems
   beerexport` writes `GuabItems/beer-shop.yml`; the merge belongs to
   `tools/merge-sshop-beer.py`, never a plugin command.

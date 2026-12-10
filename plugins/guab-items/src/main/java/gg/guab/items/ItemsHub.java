@@ -1,6 +1,5 @@
 package gg.guab.items;
 
-import gg.guab.core.ActivityService;
 import gg.guab.core.HubAction;
 import gg.guab.core.HubService;
 import gg.guab.core.HubTile;
@@ -11,7 +10,6 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextDecoration;
 import org.bukkit.Bukkit;
-import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.entity.Player;
@@ -22,15 +20,16 @@ import org.bukkit.inventory.meta.ItemMeta;
 
 import java.util.UUID;
 
+
 /**
  * The feature-owned {@code pub} tile on the native {@code /guab} travel menu.
  *
  * <p>The tile routes through a {@link PlayerCustomClickEvent} with its own
  * {@code guab:} key and an {@code {action:"open"}} payload, so GuabCore never
- * references an items class. It travels to the bar and then runs the player's
- * {@code /shop}: SShop exposes no API, so this is the deliberate third-party
- * command bridge. A live activity blocks the trip so a pit, blackjack hand,
- * cinema show or wedding is never yanked apart.</p>
+ * references an items class. It opens the player's {@code /shop} from wherever
+ * they are: SShop exposes no API, so this is the deliberate third-party command
+ * bridge. The tile never teleports, so it cannot pull a player out of a live pit,
+ * blackjack hand, cinema show or wedding.</p>
  */
 final class ItemsHub implements Listener {
 
@@ -95,7 +94,7 @@ final class ItemsHub implements Listener {
         UUID id = player == null ? null : player.getUniqueId();
         int pints = pub == null || id == null ? 0 : pub.pints(id);
         double units = pub == null || id == null ? 0.0 : pub.drunkUnits(id);
-        return ItemsHubText.pubTooltip(inPub(player), pints, units);
+        return ItemsHubText.pubTooltip(pints, units);
     }
 
     private Component pubStatus(Player player) {
@@ -106,11 +105,6 @@ final class ItemsHub implements Listener {
         String status = ItemsHubText.pubStatus(pints, units);
         return Component.text(status, status.equals(ItemsHubText.SOBER)
                 ? NamedTextColor.GRAY : NamedTextColor.GREEN);
-    }
-
-    private boolean inPub(Player player) {
-        PubManager pub = plugin.pub();
-        return pub != null && player != null && pub.inPub(player);
     }
 
     @EventHandler
@@ -136,47 +130,8 @@ final class ItemsHub implements Listener {
         if (!plugin.isEnabled() || player == null || !player.isOnline()) {
             return;
         }
-        if (busyElsewhere(player)) {
-            player.sendMessage(Component.text(ItemsHubText.BUSY, NamedTextColor.YELLOW));
-            return;
-        }
-        if (ItemsHubText.needsTeleport(inPub(player), pubCentreAvailable())) {
-            teleportToPub(player);
-        }
+        // Shortcut only: no teleport and no activity-lease change.
         later(player);
-    }
-
-    /** The shop must never pull a player out of another live activity. */
-    private boolean busyElsewhere(Player player) {
-        ActivityService activity = plugin.getServer().getServicesManager()
-                .load(ActivityService.class);
-        if (activity == null || player == null) {
-            return false;
-        }
-        UUID id = player.getUniqueId();
-        for (ActivityService.Activity type : ActivityService.Activity.values()) {
-            if (activity.isActive(id, type)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private boolean pubCentreAvailable() {
-        Location centre = plugin.pub() == null ? null : plugin.pub().centre();
-        return centre != null && centre.getWorld() != null;
-    }
-
-    /** Null-safe travel to the bar; a missing world simply leaves the shop local. */
-    private void teleportToPub(Player player) {
-        PubManager pub = plugin.pub();
-        Location centre = pub == null ? null : pub.centre();
-        if (centre == null || centre.getWorld() == null) {
-            return;
-        }
-        if (player.teleport(centre)) {
-            player.setFallDistance(0.0f);
-        }
     }
 
     private void later(Player player) {

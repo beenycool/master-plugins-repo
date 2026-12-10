@@ -70,7 +70,7 @@ Status: implemented and built. `/guabblocks add|remove|info|inspect|test|set|lis
 
 **What it does:** the Wetherspoons pub, beer and drunk meter, quiz, the tagged gadget items and the Pub hub tile.
 
-Status: live. PDC-tagged items, Gale Charge, Cloud Step, Mannequin bartender flavour, style effects, the persistent tipsy pill, the Baileys sequence and 16 branded pints are in. Beer buying is SShop-only: the Pub tile teleports to the bar and opens `/shop`, and the old bar menu, `/round`, Golden Round/rickroll contracts, milk and tap/shelf purchase paths are gone. `/beer` and `/pints` remain read-only info and leaderboards.
+Status: live. PDC-tagged items, Gale Charge, Cloud Step, Mannequin bartender flavour, style effects, the persistent tipsy pill, the Baileys sequence and 16 branded pints are in. Beer buying is SShop-only: the Pub tile opens `/shop` without teleporting, and the old bar menu, `/round`, Golden Round/rickroll contracts, milk and tap/shelf purchase paths are gone. `/beer` and `/pints` remain read-only info and leaderboards.
 
 - [x] PDC-tagged items so names cannot be faked
 - [x] Gale Charge (`wind_charge`): forward launch, nearby knockback, soft landing
@@ -86,7 +86,7 @@ Status: live. PDC-tagged items, Gale Charge, Cloud Step, Mannequin bartender fla
 - [x] Pub quiz, Happy Hour (double units and quiz prizes) and milestones
 - [x] Pint leaderboard and hologram above the bar
 - [x] `/pints` plus read-only `/beer list|stats` information
-- [x] Pub tile teleports to the bar and opens SShop `/shop`; bar purchase menu, `/round`, Golden Round/rickroll contracts, milk and tap/shelf purchases removed
+- [x] Pub tile opens SShop `/shop` without teleporting; bar purchase menu, `/round`, Golden Round/rickroll contracts, milk and tap/shelf purchases removed
 - [x] `/guabitems beerexport` writes `GuabItems/beer-shop.yml`; `tools/merge-sshop-beer.py` merges it into `SShop/shop.yml` (not a plugin command)
 
 ## guab-rickroll — `█████████░` 92% (23/25)
