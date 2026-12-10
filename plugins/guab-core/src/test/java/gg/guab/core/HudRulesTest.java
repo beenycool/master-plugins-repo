@@ -39,9 +39,9 @@ class HudRulesTest {
 
     @Test
     void areaLabelWinsOverProviderConfigAndFallback() {
-        assertEquals("Cinema", HudRules.areaName("Cinema", "Pub", "Darts World", "Guab"));
-        assertEquals("Pub", HudRules.areaName(null, "Pub", "Darts World", "Guab"));
-        assertEquals("Darts World", HudRules.areaName(" ", "  ", "Darts World", "Guab"));
+        assertEquals("Cinema", HudRules.areaName("Cinema", "Pub", "Casino World", "Guab"));
+        assertEquals("Pub", HudRules.areaName(null, "Pub", "Casino World", "Guab"));
+        assertEquals("Casino World", HudRules.areaName(" ", "  ", "Casino World", "Guab"));
         assertEquals("world_arena", HudRules.areaName(null, null, null, "world_arena"));
         assertEquals("Guab", HudRules.areaName(null, null, null, null));
     }

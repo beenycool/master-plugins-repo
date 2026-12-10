@@ -16,7 +16,7 @@ import java.util.function.Consumer;
  */
 public sealed interface HubAction permits HubAction.Core, HubAction.CustomClick {
 
-    /** A tile handled inside GuabCore (settings, points, stats). */
+    /** A tile handled inside GuabCore (services, spleens, hub-owned screens). */
     record Core(Consumer<Player> handler) implements HubAction {
 
         public Core {

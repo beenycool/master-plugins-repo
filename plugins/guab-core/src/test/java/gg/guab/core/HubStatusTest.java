@@ -6,10 +6,9 @@ import org.bukkit.entity.Player;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Proxy;
-import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 class HubStatusTest {
 
@@ -20,61 +19,8 @@ class HubStatusTest {
                 (proxy, method, args) -> null);
     }
 
-    private static HubTile tile(String id, String label, Component status) {
-        HubTile.Builder builder = HubTile.builder(id)
-                .label(label)
-                .core(player -> {
-                });
-        if (status != null) {
-            builder.status(player -> status);
-        }
-        return builder.build();
-    }
-
-    private static List<String> text(List<Component> components) {
-        return components.stream()
-                .map(component -> PlainTextComponentSerializer.plainText().serialize(component))
-                .toList();
-    }
-
-    @Test
-    void liveStatesArePrefixedWithTheirLabelsAndIncludeEveryTile() {
-        List<HubTile> tiles = List.of(
-                tile("pub", "Pub", Component.text("Sober")),
-                tile("casino", "Casino", Component.text("Closed")),
-                tile("creeper", "Creeper PvP", Component.text("Open")),
-                tile("darts", "Darts", Component.text("Idle")),
-                tile("marriage", "Marriage", Component.text("Single")),
-                tile("points", "Points", null));
-
-        assertEquals(List.of(
-                        "Pub: Sober",
-                        "Casino: Closed",
-                        "Creeper PvP: Open",
-                        "Darts: Idle",
-                        "Marriage: Single"),
-                text(HubStatus.liveStates(tiles, player())));
-    }
-
-    @Test
-    void blankMissingAndBrokenStatusesAreSkipped() {
-        HubTile empty = HubTile.builder("empty")
-                .label("Empty")
-                .status(player -> Component.empty())
-                .core(player -> {
-                })
-                .build();
-        HubTile broken = HubTile.builder("broken")
-                .label("Broken")
-                .status(player -> {
-                    throw new IllegalStateException("no status");
-                })
-                .core(player -> {
-                })
-                .build();
-        HubTile missing = tile("missing", "Missing", null);
-
-        assertTrue(HubStatus.liveStates(List.of(empty, broken, missing), player()).isEmpty());
+    private static String text(Component component) {
+        return PlainTextComponentSerializer.plainText().serialize(component);
     }
 
     @Test
@@ -88,7 +34,30 @@ class HubStatusTest {
                 })
                 .build();
 
-        assertEquals(List.of("creeper: Open"),
-                text(HubStatus.liveStates(List.of(tile), player())));
+        assertEquals("creeper", text(HubStatus.label(tile, player())));
+    }
+
+    @Test
+    void aWorkingLabelIsReturnedAsIs() {
+        HubTile tile = HubTile.builder("pub")
+                .label("Pub")
+                .core(player -> {
+                })
+                .build();
+
+        assertEquals("Pub", text(HubStatus.label(tile, player())));
+    }
+
+    @Test
+    void aBrokenStatusIsNullRatherThanThrowing() {
+        HubTile tile = HubTile.builder("casino")
+                .status(player -> {
+                    throw new IllegalStateException("no status");
+                })
+                .core(player -> {
+                })
+                .build();
+
+        assertNull(HubStatus.status(tile, player()));
     }
 }

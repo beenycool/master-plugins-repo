@@ -11,7 +11,7 @@ import java.util.Locale;
 import java.util.Optional;
 
 /**
- * {@code /guab}, {@code /menu} and {@code /hub}: open the hub or jump straight
+ * {@code /guab}, {@code /menu} and {@code /hub}: open the travel menu or jump straight
  * to one tile. Clicks use the same tile activation path.
  */
 public final class HubCommand implements CommandExecutor, TabCompleter {
@@ -28,12 +28,12 @@ public final class HubCommand implements CommandExecutor, TabCompleter {
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
         if (!(sender instanceof Player player)) {
             sender.sendMessage(GuabMessages.info("Guab",
-                    "The Guab hub is for players only."));
+                    "The Guab menu is for players only."));
             return true;
         }
         if (!player.hasPermission(PERMISSION)) {
             player.sendMessage(GuabMessages.error("Guab",
-                    "You need " + PERMISSION + " to open the hub."));
+                    "You need " + PERMISSION + " to open the menu."));
             return true;
         }
         if (args.length == 0) {
@@ -44,12 +44,12 @@ public final class HubCommand implements CommandExecutor, TabCompleter {
         Optional<HubTile> tile = hub.tile(player, id);
         if (tile.isEmpty()) {
             player.sendMessage(GuabMessages.error("Guab",
-                    "No hub tile called " + id + "."));
+                    "No menu button called " + id + "."));
             return true;
         }
         if (!hub.activate(player, tile.get())) {
             player.sendMessage(GuabMessages.error("Guab",
-                    "That hub tile is not available right now."));
+                    "That menu button is not available right now."));
         }
         return true;
     }

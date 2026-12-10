@@ -187,7 +187,7 @@ public final class HudManager implements Listener {
      * Parses a line and gives any pack glyph its own {@code guab:hud} component.
      * The local {@link #withIcon(Player, char, NamedTextColor, Component)} handles
      * the coin that the manager adds itself; this path covers glyphs written
-     * directly into config lines (beer, dart, skull, logo).
+     * directly into config lines (beer, skull, logo).
      *
      * <p>When the pack is disabled globally or declined by this player, every
      * private-use glyph is stripped instead of being rendered as a tofu box.</p>

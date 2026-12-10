@@ -18,6 +18,8 @@ public final class GuabCorePlugin extends JavaPlugin {
     private HudChannel hudChannel;
     private HudManager hud;
     private HubService hub;
+    private ProfileService profiles;
+    private CoreHubTiles coreHubTiles;
     private SpleensHub spleensHub;
     private BukkitTask saveTask;
     private boolean warnedPointsLoadFailure;
@@ -89,19 +91,22 @@ public final class GuabCorePlugin extends JavaPlugin {
         }
 
         // The hub is always available, even with the HUD switched off.
+        this.profiles = new ProfileService(this);
+        getServer().getServicesManager().register(ProfileService.class, profiles, this,
+                ServicePriority.Normal);
         this.hub = new HubService(this, this::refreshHud);
         getServer().getServicesManager().register(HubService.class, hub, this,
                 ServicePriority.Normal);
         getServer().getPluginManager().registerEvents(new HubClickListener(this, hub), this);
-        new CoreHubTiles(this, hub).register();
+        this.coreHubTiles = new CoreHubTiles(this, hub, profiles);
+        this.coreHubTiles.register();
         this.spleensHub = new SpleensHub(this, hub);
         this.spleensHub.register();
 
         // The welcome guide and settings work even when the HUD is disabled.
-        // /settings opens the same polished dialog as the hub tile; /hud stays the
-        // quick-flip surface.
+        // /settings opens the Settings page; /hud stays the quick-flip surface.
         SettingsCommand settingsCommand = new SettingsCommand(preferences, hud,
-                player -> new HubSettingsDialog(this, this.hub).open(player));
+                player -> coreHubTiles.services().openSettings(player));
         bind("hud", settingsCommand);
         bind("settings", settingsCommand);
 
@@ -160,6 +165,15 @@ public final class GuabCorePlugin extends JavaPlugin {
                         + exception.getMessage());
             }
             hub = null;
+        }
+        if (profiles != null) {
+            try {
+                getServer().getServicesManager().unregister(ProfileService.class, profiles);
+            } catch (RuntimeException exception) {
+                getLogger().warning("Could not unregister the profile service: "
+                        + exception.getMessage());
+            }
+            profiles = null;
         }
 
         // Flush the ledgers before tearing down the HUD: a scoreboard failure during

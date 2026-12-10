@@ -1,11 +1,8 @@
 package gg.guab.core;
 
-import io.papermc.paper.dialog.Dialog;
 import io.papermc.paper.registry.data.dialog.ActionButton;
-import io.papermc.paper.registry.data.dialog.DialogBase;
 import io.papermc.paper.registry.data.dialog.action.DialogAction;
 import io.papermc.paper.registry.data.dialog.body.DialogBody;
-import io.papermc.paper.registry.data.dialog.type.DialogType;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextDecoration;
@@ -21,12 +18,10 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * The native {@code /guab} hub: a player-head header, one status line and one
- * prefixed live-state strip, with up to nine tiles in a two-column dialog. Tiles
- * are rendered only when visible; if more than nine are visible the first nine
- * are shown and {@link HubService} logs a single warning. The tile buttons carry
- * their own icons, labels and tooltips, so the dialog does not repeat them as
- * body rows.
+ * The native {@code /guab} travel menu: a player-head header, one status line
+ * and up to six destination buttons in a two-column dialog. Tiles carry their
+ * own labels and live-state tooltips. If more than six are visible the first
+ * six are shown and {@link HubService} logs a single warning.
  */
 public final class GuabHubDialog {
 
@@ -49,29 +44,14 @@ public final class GuabHubDialog {
         List<DialogBody> body = new ArrayList<>();
         body.add(head(player));
         body.add(DialogBody.plainMessage(statusLine(player), 300));
-        List<Component> liveStates = HubStatus.liveStates(tiles, player);
-        if (!liveStates.isEmpty()) {
-            body.add(DialogBody.plainMessage(HubDialogs.join(liveStates), 300));
-        }
 
         List<ActionButton> actions = new ArrayList<>();
         for (HubTile tile : tiles) {
             actions.add(tileButton(player, tile));
         }
-        ActionButton close = HubDialogs.closeButton();
-
         Component title = Component.text("Guab", NamedTextColor.GOLD);
-        DialogBase base = DialogBase.builder(title)
-                .externalTitle(title)
-                .canCloseWithEscape(true)
-                .pause(false)
-                .afterAction(DialogBase.DialogAfterAction.CLOSE)
-                .body(body)
-                .build();
-
-        player.showDialog(Dialog.create(factory -> factory.empty()
-                .base(base)
-                .type(DialogType.multiAction(actions, close, 2))));
+        player.showDialog(GuabDialogs.build(title, body, actions,
+                GuabDialogs.closeButton(), 2));
     }
 
     private DialogBody head(Player player) {
@@ -98,7 +78,7 @@ public final class GuabHubDialog {
         long balance = points == null ? 0L : points.get(player.getUniqueId());
         String area = HubStatus.area(hub.plugin(), hub.activity(), player);
         int online = Bukkit.getOnlinePlayers().size();
-        return HubDialogs.join(List.of(
+        return GuabDialogs.join(List.of(
                 Component.text("Points ", NamedTextColor.GRAY)
                         .append(Component.text(number(balance), NamedTextColor.GOLD)),
                 Component.text("Area ", NamedTextColor.GRAY)

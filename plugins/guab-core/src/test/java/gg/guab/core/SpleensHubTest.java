@@ -26,14 +26,13 @@ class SpleensHubTest {
     }
 
     @Test
-    void theTileIsSpleensAtOrderFiftyFiveWithItsStatus() {
+    void theTileIsSpleensAtOrderFiftyFiveWithItsTooltip() {
         HubTile tile = new SpleensHub(null, null).tile();
 
         assertEquals("spleens", tile.id());
         assertEquals(55, tile.order());
         assertEquals("Spleens", plain(tile.label(null)));
         assertEquals("Shop, roulette, parkour and Plinko.", plain(tile.tooltip(null)));
-        assertEquals("Shop / Roulette / Parkour", plain(tile.status(null)));
         assertTrue(tile.visible(null));
         assertInstanceOf(HubAction.Core.class, tile.action());
     }

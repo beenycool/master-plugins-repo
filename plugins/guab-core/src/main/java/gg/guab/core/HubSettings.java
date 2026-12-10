@@ -22,6 +22,20 @@ final class HubSettings {
             PlayerPreferencesStore.Toggle.RICKROLL_REDUCED_MOTION,
             PlayerPreferencesStore.Toggle.RICKROLL_OPT_OUT);
 
+    /** Everything that changes what the player sees. */
+    static final List<PlayerPreferencesStore.Toggle> DISPLAY = List.of(
+            PlayerPreferencesStore.Toggle.SIDEBAR,
+            PlayerPreferencesStore.Toggle.TAB,
+            PlayerPreferencesStore.Toggle.NAMETAG,
+            PlayerPreferencesStore.Toggle.ACTIONBAR,
+            PlayerPreferencesStore.Toggle.TITLES);
+
+    /** Everything that changes what the player hears or how pranks render. */
+    static final List<PlayerPreferencesStore.Toggle> FEEDBACK = List.of(
+            PlayerPreferencesStore.Toggle.SOUNDS,
+            PlayerPreferencesStore.Toggle.RICKROLL_REDUCED_MOTION,
+            PlayerPreferencesStore.Toggle.RICKROLL_OPT_OUT);
+
     private HubSettings() {
     }
 
@@ -57,10 +71,16 @@ final class HubSettings {
     }
 
     static List<DialogInput> inputs(PlayerPreferencesStore.Preferences preferences) {
-        List<DialogInput> inputs = new ArrayList<>(TOGGLES.size());
-        for (PlayerPreferencesStore.Toggle toggle : TOGGLES) {
+        return inputs(TOGGLES, preferences);
+    }
+
+    static List<DialogInput> inputs(List<PlayerPreferencesStore.Toggle> toggles,
+                                    PlayerPreferencesStore.Preferences preferences) {
+        List<PlayerPreferencesStore.Toggle> safe = toggles == null ? List.of() : toggles;
+        List<DialogInput> inputs = new ArrayList<>(safe.size());
+        for (PlayerPreferencesStore.Toggle toggle : safe) {
             inputs.add(DialogInput.bool(inputKey(toggle), label(toggle))
-                    .initial(preferences.get(toggle))
+                    .initial(preferences != null && preferences.get(toggle))
                     .onTrue("ON")
                     .onFalse("OFF")
                     .build());
@@ -70,12 +90,17 @@ final class HubSettings {
 
     /** Reads known booleans from a dialog response; unknown and missing keys are ignored. */
     static Map<PlayerPreferencesStore.Toggle, Boolean> read(Map<String, Boolean> values) {
+        return read(TOGGLES, values);
+    }
+
+    static Map<PlayerPreferencesStore.Toggle, Boolean> read(
+            List<PlayerPreferencesStore.Toggle> toggles, Map<String, Boolean> values) {
         EnumMap<PlayerPreferencesStore.Toggle, Boolean> result =
                 new EnumMap<>(PlayerPreferencesStore.Toggle.class);
-        if (values == null) {
+        if (values == null || toggles == null) {
             return result;
         }
-        for (PlayerPreferencesStore.Toggle toggle : TOGGLES) {
+        for (PlayerPreferencesStore.Toggle toggle : toggles) {
             Boolean value = values.get(inputKey(toggle));
             if (value != null) {
                 result.put(toggle, value);
@@ -87,12 +112,19 @@ final class HubSettings {
     /** Only the toggles whose dialog value differs from the opened snapshot. */
     static Map<PlayerPreferencesStore.Toggle, Boolean> changed(
             PlayerPreferencesStore.Preferences snapshot, Map<String, Boolean> values) {
+        return changed(snapshot, values, TOGGLES);
+    }
+
+    static Map<PlayerPreferencesStore.Toggle, Boolean> changed(
+            PlayerPreferencesStore.Preferences snapshot, Map<String, Boolean> values,
+            List<PlayerPreferencesStore.Toggle> toggles) {
         EnumMap<PlayerPreferencesStore.Toggle, Boolean> changes =
                 new EnumMap<>(PlayerPreferencesStore.Toggle.class);
         if (snapshot == null) {
             return changes;
         }
-        for (Map.Entry<PlayerPreferencesStore.Toggle, Boolean> entry : read(values).entrySet()) {
+        for (Map.Entry<PlayerPreferencesStore.Toggle, Boolean> entry
+                : read(toggles, values).entrySet()) {
             if (entry.getValue() != snapshot.get(entry.getKey())) {
                 changes.put(entry.getKey(), entry.getValue());
             }

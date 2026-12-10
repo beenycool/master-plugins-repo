@@ -33,7 +33,6 @@ hud:
   # venue folder is renamed; unlisted worlds use the default label above.
   areas:
     guab_casino: "Casino"
-    guab_darts: "Darts"
     guab_cinema: "Cinema"
 
   # Worlds that get the first-visit arrival title and sound. The title is the
@@ -41,7 +40,6 @@ hud:
   arrival:
     worlds:
       - guab_casino
-      - guab_darts
       - guab_cinema
 
   scoreboard:
@@ -52,8 +50,7 @@ hud:
       - "&7Online &8» &f%online%"
       - ""
       - "&6#1 &f%top1% &8| &7#2 &f%top2%"
-      - "&8Pub &f\uE001 &7/beer"
-      - "&8Darts &f\uE002 &7/darts"
+      - "&8Pub &f\uE001 &7/shop"
       - "&7Area &8» &f%area%"
 
   tab:

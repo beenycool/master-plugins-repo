@@ -13,7 +13,7 @@ class HudPriorityStackTest {
     void higherPriorityWinsEvenWhenItArrivesFirst() {
         HudPriorityStack<String> stack = new HudPriorityStack<>();
         long now = 1_000L;
-        HudPriorityStack.Entry<String> hint = stack.put(10, "darts hint", now + 5_000);
+        HudPriorityStack.Entry<String> hint = stack.put(10, "venue hint", now + 5_000);
         HudPriorityStack.Entry<String> points = stack.put(30, "+50 pts", now + 500);
 
         assertEquals(points, stack.top(now));

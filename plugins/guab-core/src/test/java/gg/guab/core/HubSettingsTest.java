@@ -36,6 +36,18 @@ class HubSettingsTest {
     }
 
     @Test
+    void displayAndFeedbackPagesPartitionEveryToggleWithoutOverlap() {
+        Set<PlayerPreferencesStore.Toggle> pageToggles = new HashSet<>();
+        pageToggles.addAll(HubSettings.DISPLAY);
+        pageToggles.addAll(HubSettings.FEEDBACK);
+
+        assertEquals(Set.copyOf(HubSettings.TOGGLES), pageToggles);
+        assertEquals(HubSettings.TOGGLES.size(),
+                HubSettings.DISPLAY.size() + HubSettings.FEEDBACK.size());
+        assertTrue(HubSettings.DISPLAY.stream().noneMatch(HubSettings.FEEDBACK::contains));
+    }
+
+    @Test
     void readingIgnoresUnknownAndMissingKeys() {
         Map<String, Boolean> values = Map.of(
                 HubSettings.inputKey(PlayerPreferencesStore.Toggle.SIDEBAR), false,

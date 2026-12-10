@@ -13,7 +13,7 @@ import java.util.regex.Pattern;
  * data baked into the dialog, so it survives plugin reloads and never needs a
  * per-player callback map.
  *
- * <p>The shape is deliberately tiny: {@code {tile:"points",action:"open"}}.
+ * <p>The shape is deliberately tiny: {@code {tile:"services",action:"open"}}.
  * Only the tile id is required; the action is optional.</p>
  */
 public final class HubPayload {

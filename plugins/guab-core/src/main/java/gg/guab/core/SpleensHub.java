@@ -2,10 +2,7 @@ package gg.guab.core;
 
 import io.papermc.paper.dialog.Dialog;
 import io.papermc.paper.registry.data.dialog.ActionButton;
-import io.papermc.paper.registry.data.dialog.DialogBase;
-import io.papermc.paper.registry.data.dialog.action.DialogAction;
 import io.papermc.paper.registry.data.dialog.body.DialogBody;
-import io.papermc.paper.registry.data.dialog.type.DialogType;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.Bukkit;
@@ -63,13 +60,11 @@ final class SpleensHub {
     HubTile tile() {
         return HubTile.builder(TILE_ID)
                 .order(55)
-                .icon(player -> HubDialogs.named(Material.EMERALD, "Spleens"))
+                .icon(player -> GuabDialogs.named(Material.EMERALD, "Spleens"))
                 .label(Component.text("Spleens", NamedTextColor.GREEN))
                 .tooltip(Component.text("Shop, roulette, parkour and Plinko.",
                         NamedTextColor.GRAY))
                 .visible(player -> true)
-                .status(player -> Component.text("Shop / Roulette / Parkour",
-                        NamedTextColor.GREEN))
                 .core(this::openDialog)
                 .build();
     }
@@ -81,48 +76,29 @@ final class SpleensHub {
         boolean admin = isAdmin(player);
 
         List<DialogBody> body = new ArrayList<>();
-        body.add(HubDialogs.item(HubDialogs.named(Material.EMERALD, "Spleens"),
-                Component.text("Third-party Spleens plugins", NamedTextColor.GRAY)));
-        body.add(HubDialogs.plain(Component.text(
-                "Shop, roulette, parkour and Plinko are third-party Spleens plugins,"
-                        + " not Guab features.",
-                NamedTextColor.GRAY)));
-        body.add(HubDialogs.plain(Component.text(
-                "Plinko, baccarat and roulette boards are physical in the casino.",
+        body.add(GuabDialogs.item(GuabDialogs.named(Material.EMERALD, "Spleens"),
+                Component.text("Third-party plugins", NamedTextColor.GRAY)));
+        body.add(GuabDialogs.plain(Component.text(
+                "Shop, roulette and parkour. Plinko, baccarat and roulette"
+                        + " boards are physical in the casino.",
                 NamedTextColor.GRAY)));
         if (showPlinkoHint(admin)) {
-            body.add(HubDialogs.plain(Component.text(PLINKO_HINT, NamedTextColor.DARK_GRAY)));
+            body.add(GuabDialogs.plain(Component.text(PLINKO_HINT, NamedTextColor.DARK_GRAY)));
         }
 
         List<ActionButton> actions = new ArrayList<>();
         for (Bridge bridge : commands(admin)) {
             Component label = Component.text(bridge.label(),
                     bridge.adminOnly() ? NamedTextColor.AQUA : NamedTextColor.GREEN);
-            actions.add(ActionButton.builder(label)
-                    .width(150)
-                    .tooltip(Component.text("/" + bridge.command(), NamedTextColor.DARK_GRAY))
-                    .action(DialogAction.customClick((response, audience) -> {
-                        audience.closeDialog();
-                        if (audience instanceof Player clicker) {
-                            run(clicker, bridge);
-                        }
-                    }, HubDialogs.options()))
-                    .build());
+            actions.add(GuabDialogs.button(plugin, label,
+                    Component.text("/" + bridge.command(), NamedTextColor.DARK_GRAY),
+                    150, (clicker, response) -> run(clicker, bridge)));
         }
-        ActionButton close = HubDialogs.closeButton();
 
         Component title = Component.text("Spleens", NamedTextColor.GOLD);
-        DialogBase base = DialogBase.builder(title)
-                .externalTitle(title)
-                .canCloseWithEscape(true)
-                .pause(false)
-                .afterAction(DialogBase.DialogAfterAction.CLOSE)
-                .body(body)
-                .build();
-
-        player.showDialog(Dialog.create(factory -> factory.empty()
-                .base(base)
-                .type(DialogType.multiAction(actions, close, 2))));
+        Dialog dialog = GuabDialogs.build(title, body, actions,
+                GuabDialogs.closeButton(), 2);
+        player.showDialog(dialog);
     }
 
     static boolean isAdmin(Player player) {

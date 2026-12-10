@@ -1,6 +1,5 @@
 package gg.guab.core;
 
-import io.papermc.paper.connection.PlayerGameConnection;
 import io.papermc.paper.dialog.DialogResponseView;
 import io.papermc.paper.event.player.PlayerCustomClickEvent;
 import net.kyori.adventure.key.Key;
@@ -41,10 +40,11 @@ public final class HubService {
     public static final Key HUB_KEY = Key.key(NAMESPACE, "hub");
 
     /**
-     * The dialog shows at most nine tiles. Registration order plus tile order
-     * decides which nine; extras are dropped with one warning.
+     * The travel menu shows at most six tiles: the three venue tiles, Services
+     * and Spleens. Visible tiles are sorted by order then id; extras are dropped
+     * with one warning.
      */
-    public static final int MAX_TILES = 9;
+    public static final int MAX_TILES = 6;
 
     private final Plugin plugin;
     private final PointsService points;
@@ -162,7 +162,7 @@ public final class HubService {
         }
         if (!player.hasPermission("guab.menu.use")) {
             player.sendMessage(GuabMessages.error("Guab",
-                    "You need guab.menu.use to open the hub."));
+                    "You need guab.menu.use to open the menu."));
             return;
         }
         onMainThread(() -> new GuabHubDialog(this).open(player));

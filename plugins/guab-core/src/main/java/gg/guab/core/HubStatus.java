@@ -1,7 +1,6 @@
 package gg.guab.core;
 
 import net.kyori.adventure.text.Component;
-import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.Plugin;
 
@@ -9,7 +8,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 
-/** Live labels for the hub header: {@code %area%} and prefixed tile states. */
+/** Live labels for the hub header: {@code %area%} and safe tile labels. */
 final class HubStatus {
 
     private HubStatus() {
@@ -57,41 +56,6 @@ final class HubStatus {
             // Fall through to the stable id.
         }
         return Component.text(tile.id());
-    }
-
-    /**
-     * One prefixed live-state entry, e.g. {@code Darts: In a leg}. Returns
-     * {@code null} when the tile has nothing to say.
-     */
-    static Component liveState(HubTile tile, Player player) {
-        Component status = status(tile, player);
-        if (status == null || status.equals(Component.empty())) {
-            return null;
-        }
-        return Component.text()
-                .append(label(tile, player))
-                .append(Component.text(": ", NamedTextColor.DARK_GRAY))
-                .append(status)
-                .build();
-    }
-
-    /**
-     * Every non-empty tile status, prefixed with its tile label. The hub shows
-     * all of them (not just the first two) so Pub, Casino, Creeper, Darts and
-     * Marriage all report their live state.
-     */
-    static List<Component> liveStates(List<HubTile> tiles, Player player) {
-        List<Component> states = new ArrayList<>();
-        if (tiles == null) {
-            return states;
-        }
-        for (HubTile tile : tiles) {
-            Component state = liveState(tile, player);
-            if (state != null) {
-                states.add(state);
-            }
-        }
-        return states;
     }
 
     private static String providerArea(Plugin plugin, Player player) {

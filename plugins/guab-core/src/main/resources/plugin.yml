@@ -21,8 +21,8 @@ commands:
     usage: /hud [sidebar|tab|nametag|sounds|actionbar|titles|rickroll-motion|rickroll] [on|off|toggle]
     aliases: [sidebar]
   settings:
-    description: Open the Guab settings dialog.
-    usage: /settings
+    description: Open the Guab settings menu, or print the clickable chat summary.
+    usage: /settings [summary] | /settings <toggle> [on|off|toggle]
     aliases: [prefs, preferences]
   stats:
     description: Show deaths, void deaths, kills and rickroll stats.
@@ -33,7 +33,7 @@ commands:
     usage: /spawn
     aliases: [sp, lobby]
   guab:
-    description: Open the Guab hub (also /hub) or jump straight to one tile.
+    description: Open the Guab travel menu (also /hub) or jump straight to one tile.
     usage: /guab [tile]
     aliases: [menu, hub]
     permission: guab.menu.use
@@ -63,7 +63,7 @@ permissions:
     description: Use /spawn and /lobby.
     default: true
   guab.menu.use:
-    description: Open the Guab hub with /guab, /menu and /hub.
+    description: Open the Guab travel menu with /guab, /menu and /hub.
     default: true
   guab.core.admin:
     description: Flush, inspect and reload GuabCore with /guabcore.

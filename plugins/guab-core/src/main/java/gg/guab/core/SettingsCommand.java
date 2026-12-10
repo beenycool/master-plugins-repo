@@ -70,8 +70,8 @@ public final class SettingsCommand implements CommandExecutor, TabCompleter {
             if (mode != INVALID) {
                 apply(player, PlayerPreferencesStore.Toggle.SIDEBAR, mode);
             } else {
-                error(sender, "Usage: /settings (opens the dialog) or /hud"
-                        + " [sidebar|tab|nametag|sounds|actionbar|titles"
+                error(sender, "Usage: /settings (opens the menu), /settings summary,"
+                        + " or /hud [sidebar|tab|nametag|sounds|actionbar|titles"
                         + "|rickroll-motion|rickroll] [on|off|toggle]");
             }
             return true;
@@ -135,10 +135,10 @@ public final class SettingsCommand implements CommandExecutor, TabCompleter {
         for (PlayerPreferencesStore.Toggle toggle : HubSettings.TOGGLES) {
             player.sendMessage(toggleButton(toggle, prefs.get(toggle)));
         }
-        player.sendMessage(Component.text("[Open menu]", NamedTextColor.GREEN)
-                .clickEvent(ClickEvent.runCommand("/guab"))
+        player.sendMessage(Component.text("[Open settings]", NamedTextColor.GREEN)
+                .clickEvent(ClickEvent.runCommand("/settings"))
                 .hoverEvent(HoverEvent.showText(Component.text(
-                        "Open the Guab menu", NamedTextColor.GRAY))));
+                        "Open the settings menu", NamedTextColor.GRAY))));
     }
 
     private Component toggleButton(PlayerPreferencesStore.Toggle toggle, boolean enabled) {

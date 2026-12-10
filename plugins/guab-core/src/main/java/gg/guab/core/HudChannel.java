@@ -17,8 +17,8 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * Shared action-bar channel with priorities and durations. Higher priorities beat
  * lower ones, but lower messages are kept queued: when a short high-priority flash
- * ("+50 pts") expires, the bar falls back to the next live slot (a darts checkout
- * hint, the drunk meter) instead of going blank. The bar is only cleared once every
+ * ("+50 pts") expires, the bar falls back to the next live slot (a venue hint,
+ * the drunk meter) instead of going blank. The bar is only cleared once every
  * slot has expired.
  *
  * <p>Other plugins can fetch this through Bukkit's services manager:
@@ -28,7 +28,7 @@ public final class HudChannel implements Listener {
 
     /** Ambient background text, safely overwritten by almost anything. */
     public static final int PRIORITY_AMBIENT = 0;
-    /** Navigation/darts hints. */
+    /** Navigation/venue hints. */
     public static final int PRIORITY_HINT = 10;
     /** Drunk meter and other passive meters. */
     public static final int PRIORITY_METER = 20;
