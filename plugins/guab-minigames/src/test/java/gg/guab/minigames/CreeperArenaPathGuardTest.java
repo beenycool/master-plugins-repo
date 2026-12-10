@@ -39,7 +39,7 @@ class CreeperArenaPathGuardTest {
                 server.resolve("world"),
                 server.resolve("world").resolve("dimensions"),
                 server.resolve("guab_casino"),
-                server.resolve("guab_darts"),
+                server.resolve("guab_cinema"),
                 server.resolve("world_nether"));
 
         assertTrue(CreeperArena.isProtectedWorldPath(server, protectedFolders));

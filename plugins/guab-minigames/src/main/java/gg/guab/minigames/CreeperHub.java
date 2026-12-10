@@ -76,7 +76,9 @@ final class CreeperHub implements Listener {
                             inPit ? NamedTextColor.RED : NamedTextColor.GREEN);
                 })
                 .tooltip(player -> Component.text(
-                        CreeperHubStatus.tooltipText(inPit(player)), NamedTextColor.GRAY))
+                                CreeperHubStatus.tooltipText(inPit(player)), NamedTextColor.GRAY)
+                        .append(Component.newline())
+                        .append(statusLine()))
                 .visible(true)
                 .status(player -> statusLine())
                 .action(HubAction.custom(KEY, CreeperHubPayload.join()))

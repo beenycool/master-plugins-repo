@@ -6,6 +6,7 @@ import java.util.Arrays;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CreeperArenaSeedTest {
@@ -44,5 +45,21 @@ class CreeperArenaSeedTest {
         CreeperArena.SeedCandidate second = seed(11L, 17);
         assertEquals(List.of(first, second),
                 CreeperArena.rankFallbacks(List.of(first, second)));
+    }
+
+    @Test
+    void fallbackKeepsTheFlattestFullArenaMeasurementAboveTheLimit() {
+        CreeperArena.SeedCandidate atSixteen = seed(20L, 16);
+        CreeperArena.SeedCandidate overTwenty = seed(21L, 20);
+        CreeperArena.SeedCandidate exactlyFifteen = seed(22L, 15);
+
+        List<CreeperArena.SeedCandidate> ranked = CreeperArena.rankFallbacks(
+                List.of(atSixteen, overTwenty, exactlyFifteen));
+
+        // Exactly 15 still meets the limit; 16 and above are only fallbacks and
+        // are ranked by their measured full-arena variation, not discarded.
+        assertEquals(List.of(exactlyFifteen, atSixteen, overTwenty), ranked);
+        assertTrue(CreeperArena.withinHeightLimit(ranked.get(0).variation(), 15));
+        assertFalse(CreeperArena.withinHeightLimit(ranked.get(1).variation(), 15));
     }
 }

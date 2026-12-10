@@ -49,9 +49,10 @@ battlepit:
 creeper:
   world: guab_creeper
   # Preferred arena biome:
-  #   desert - relocate the centre to a flat, safe patch inside the nearest
-  #            desert. If no seed attempt has a desert within 2048 blocks, fall
-  #            back to the historical 0.5/0.5 centre.
+  #   desert - relocate the centre to a safe patch inside the nearest desert.
+  #            If no seed attempt has a usable desert patch (no desert within
+  #            2048 blocks, or no safe patch in it), fall back to the historical
+  #            0.5/0.5 centre.
   #   any    - keep the historical 0.5/0.5 normal-terrain centre
   biome: desert
   # Square world border width in blocks, centred on the chosen arena centre.
@@ -61,8 +62,10 @@ creeper:
   spawn-protection-seconds: 4
   # Random spawns stay at least this far from every other fighter.
   min-spawn-distance: 18
-  # Prefer seeds whose sampled surface varies by no more than this many blocks.
-  # Existing arenas are kept even above the preference; only new seeds rank by it.
+  # Prefer new seeds whose full-arena sampled surface varies by no more than
+  # this many blocks. The limit is inclusive (15 accepts a 15-block range and
+  # rejects 16) and is clamped to 1..64. Existing arenas are always kept even
+  # above the preference; only new seed selection is rejected.
   max-height-variation: 15
   # Charged creeper fuse from spawn egg (ticks).
   fuse-ticks: 30

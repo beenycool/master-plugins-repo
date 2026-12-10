@@ -41,8 +41,8 @@ public final class GuabMinigamesPlugin extends JavaPlugin {
     }
 
     /**
-     * Routes action-bar messages through the shared core channel so points,
-     * darts and casino timers are not stomped by background minigame text.
+     * Routes action-bar messages through the shared core channel so points and
+     * casino timers are not stomped by background minigame text.
      * Falls back to a direct send when GuabCore's channel is unavailable.
      */
     void actionBar(Player player, Component message, int priority, int durationTicks) {

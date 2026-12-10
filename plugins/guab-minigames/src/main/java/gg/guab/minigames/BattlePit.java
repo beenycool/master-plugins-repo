@@ -265,13 +265,21 @@ public final class BattlePit implements Listener {
             msg(player, "&cThe battle pit is closed.", NamedTextColor.RED);
             return false;
         }
+        UUID id = player.getUniqueId();
+        // Another venue owns the player: joining would replace its lease and
+        // teleport them out mid-hand, mid-show or mid-wedding.
+        ActivityService activities = Bukkit.getServicesManager().load(ActivityService.class);
+        if (activities != null
+                && activities.busyElsewhere(id, ActivityService.Activity.BATTLE_PIT)) {
+            msg(player, "&cFinish your current game first; the pit can wait.", NamedTextColor.RED);
+            return false;
+        }
         World world = arena.ensureWorld();
         if (world == null) {
             msg(player, "&cThe creeper arena could not be generated. Ask an admin to run &f/pit reset&c.",
                     NamedTextColor.RED);
             return false;
         }
-        UUID id = player.getUniqueId();
         if (!fighters.add(id)) {
             msg(player, "&eYou are already in the battle pit.", NamedTextColor.YELLOW);
             return false;

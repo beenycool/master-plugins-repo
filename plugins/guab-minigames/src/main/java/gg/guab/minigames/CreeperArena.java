@@ -52,6 +52,17 @@ public final class CreeperArena {
     private static final double MIN_BORDER_SIZE = 16.0;
     private static final double MAX_BORDER_SIZE = 1024.0;
     private static final int MAX_SCAN_POINTS = 65_536;
+    private static final int DEFAULT_MAX_HEIGHT_VARIATION = 15;
+    private static final int MIN_MAX_HEIGHT_VARIATION = 1;
+    private static final int MAX_MAX_HEIGHT_VARIATION = 64;
+    private static final int LOCAL_SCAN_AXIS_POINTS = 5;
+    private static final int SMALL_SCAN_AXIS_POINTS = 9;
+    private static final int LARGE_SCAN_AXIS_POINTS = 11;
+    private static final double LARGE_SCAN_BORDER_SIZE = 256.0;
+    private static final double SCAN_EDGE_INSET = 1.0;
+    private static final int LOCAL_SAFE_SAMPLE_PERCENT = 84;
+    private static final int FULL_SAFE_SAMPLE_PERCENT = 50;
+    private static final int MAX_FULL_SCANS_PER_RING = 6;
     private static final String ARENA_MARKER = ".guab-creeper-arena";
     private static final Set<Material> AIR_MATERIALS = Set.of(
             Material.AIR,
@@ -77,6 +88,7 @@ public final class CreeperArena {
     private double centerZ = DEFAULT_CENTER;
     private long emptySince;
     private boolean dirty;
+    private String lastHeightVariationWarning;
 
     public CreeperArena(GuabMinigamesPlugin plugin) {
         this.plugin = plugin;
@@ -125,9 +137,104 @@ public final class CreeperArena {
                 .getKey().toString();
     }
 
-    /** Maximum surface height variation for a mostly-even arena. */
+    /**
+     * Maximum surface height variation for a mostly-even arena.
+     *
+     * <p>The limit is inclusive: a measured variation of exactly 15 is accepted
+     * by a limit of 15, while 16 is rejected. It is clamped to
+     * {@value #MIN_MAX_HEIGHT_VARIATION}..{@value #MAX_MAX_HEIGHT_VARIATION}
+     * blocks so a missing or malformed entry can neither disable the preference
+     * (an overflowed positive value) nor reject every seed with an impossible
+     * target (zero, negative or non-numeric input).</p>
+     */
     public int maxHeightVariation() {
-        return Math.max(1, plugin.getConfig().getInt("creeper.max-height-variation", 15));
+        Object raw = plugin.getConfig().get("creeper.max-height-variation");
+        int limit = heightVariationLimit(raw, DEFAULT_MAX_HEIGHT_VARIATION);
+        warnAdjustedHeightVariation(raw, limit);
+        return limit;
+    }
+
+    /**
+     * Pure parsing and clamping half of {@link #maxHeightVariation()}, kept free
+     * of Bukkit types for unit tests. Numeric strings are accepted because YAML
+     * quoting the value should not silently fall back to the default; fractions
+     * are truncated the same way Bukkit's {@code getInt} used to truncate them.
+     */
+    static int heightVariationLimit(Object raw, int fallback) {
+        int base = clampHeightVariation(fallback);
+        if (raw == null) {
+            return base;
+        }
+        double value;
+        if (raw instanceof Number number) {
+            value = number.doubleValue();
+        } else if (raw instanceof CharSequence text) {
+            String trimmed = text.toString().trim();
+            if (trimmed.isEmpty()) {
+                return base;
+            }
+            try {
+                value = Double.parseDouble(trimmed);
+            } catch (NumberFormatException exception) {
+                return base;
+            }
+        } else {
+            return base;
+        }
+        if (!Double.isFinite(value)) {
+            return base;
+        }
+        if (value <= MIN_MAX_HEIGHT_VARIATION) {
+            return MIN_MAX_HEIGHT_VARIATION;
+        }
+        if (value >= MAX_MAX_HEIGHT_VARIATION) {
+            return MAX_MAX_HEIGHT_VARIATION;
+        }
+        return (int) value;
+    }
+
+    static int clampHeightVariation(int value) {
+        return Math.min(MAX_MAX_HEIGHT_VARIATION,
+                Math.max(MIN_MAX_HEIGHT_VARIATION, value));
+    }
+
+    /** Inclusive acceptance rule: a measured variation equal to the limit passes. */
+    static boolean withinHeightLimit(int variation, int limit) {
+        return variation >= 0 && variation <= Math.max(0, limit);
+    }
+
+    private void warnAdjustedHeightVariation(Object raw, int limit) {
+        if (raw == null) {
+            return;
+        }
+        String rendered = String.valueOf(raw);
+        if (heightVariationMatches(raw, limit)) {
+            lastHeightVariationWarning = null;
+            return;
+        }
+        if (rendered.equals(lastHeightVariationWarning)) {
+            return;
+        }
+        lastHeightVariationWarning = rendered;
+        plugin.getLogger().warning("creeper.max-height-variation=" + rendered
+                + " is invalid or outside " + MIN_MAX_HEIGHT_VARIATION + ".."
+                + MAX_MAX_HEIGHT_VARIATION + " blocks; using " + limit + ".");
+    }
+
+    private static boolean heightVariationMatches(Object raw, int limit) {
+        if (raw instanceof Number number) {
+            double value = number.doubleValue();
+            return Double.isFinite(value) && value == limit;
+        }
+        if (raw instanceof CharSequence text) {
+            try {
+                double value = Double.parseDouble(text.toString().trim());
+                return Double.isFinite(value) && value == limit;
+            } catch (NumberFormatException ignored) {
+                return false;
+            }
+        }
+        return false;
     }
 
     public double borderSize() {
@@ -201,15 +308,13 @@ public final class CreeperArena {
             if (loaded != validatedWorld || borderSize() != validatedBorderSize) {
                 // The border centre is persisted with the world. Reuse it so a
                 // desert arena generated at, say, x=1200 validates after a restart.
-                Location persisted = loaded.getWorldBorder().getCenter();
-                double cx = centerX;
-                double cz = centerZ;
-                if (persisted != null && Double.isFinite(persisted.getX())
-                        && Double.isFinite(persisted.getZ())) {
-                    cx = persisted.getX();
-                    cz = persisted.getZ();
-                }
-                LandCandidate land = evaluateLand(loaded, cx, cz);
+                ScanPoint centre = persistedCentre(loaded);
+                double cx = centre.x();
+                double cz = centre.z();
+                // Existing arenas are never rejected for missing the height
+                // preference: they keep the original centre-safety check, and
+                // the spread scan only refines the variation we log.
+                LandCandidate land = validateLand(loaded, cx, cz);
                 boolean biomeOk = biomeAcceptable(loaded, cx, cz);
                 if (land == null || !biomeOk) {
                     plugin.getLogger().warning("Creeper arena '" + worldName()
@@ -223,16 +328,7 @@ public final class CreeperArena {
                 adopt(loaded, land, cx, cz);
                 String kind = desertPreferred() && !isDesert(loaded, cx, cz)
                         ? "desert fallback" : "arena";
-                if (land.variation() > maxHeightVariation()) {
-                    plugin.getLogger().info("Existing creeper " + kind + " '" + worldName()
-                            + "' kept at " + formatCentre(cx, cz) + " with height variation "
-                            + land.variation() + " blocks (above the "
-                            + maxHeightVariation() + "-block preference).");
-                } else {
-                    plugin.getLogger().info("Existing creeper " + kind + " '" + worldName()
-                            + "' kept at " + formatCentre(cx, cz) + " with height variation "
-                            + land.variation() + " blocks.");
-                }
+                logExistingArena(kind, cx, cz, land);
             } else {
                 applySettings(loaded, centerX, centerZ);
             }
@@ -240,6 +336,21 @@ public final class CreeperArena {
             return loaded;
         }
         return generateWorld();
+    }
+
+    /**
+     * Logs the measured variation of an existing arena. Being above the limit is
+     * deliberately not a reason to discard or re-select a live world; it is only
+     * a new-seed preference.
+     */
+    private void logExistingArena(String kind, double cx, double cz, LandCandidate land) {
+        int limit = maxHeightVariation();
+        String suffix = withinHeightLimit(land.variation(), limit)
+                ? "."
+                : " (above the " + limit + "-block preference; existing arenas are kept).";
+        plugin.getLogger().info("Existing creeper " + kind + " '" + worldName()
+                + "' kept at " + formatCentre(cx, cz) + " with height variation "
+                + land.variation() + " blocks" + suffix);
     }
 
     /** Applies the chosen centre and records the validated arena. */
@@ -322,6 +433,44 @@ public final class CreeperArena {
     }
 
     /**
+     * Parses the {@code x/z} centre stored in the arena marker. Pure so the
+     * fallback can be unit-tested without a live world.
+     */
+    static ScanPoint parseCentre(String value) {
+        if (value == null) {
+            return null;
+        }
+        int slash = value.indexOf('/');
+        if (slash <= 0 || slash == value.length() - 1) {
+            return null;
+        }
+        try {
+            double x = Double.parseDouble(value.substring(0, slash).trim());
+            double z = Double.parseDouble(value.substring(slash + 1).trim());
+            if (!Double.isFinite(x) || !Double.isFinite(z)) {
+                return null;
+            }
+            return new ScanPoint(x, z);
+        } catch (NumberFormatException exception) {
+            return null;
+        }
+    }
+
+    /**
+     * Centre persisted with the world border, falling back to the marker when
+     * the border is missing or broken, then to the in-memory centre.
+     */
+    private ScanPoint persistedCentre(World arena) {
+        Location persisted = arena.getWorldBorder().getCenter();
+        if (persisted != null && Double.isFinite(persisted.getX())
+                && Double.isFinite(persisted.getZ())) {
+            return new ScanPoint(persisted.getX(), persisted.getZ());
+        }
+        ScanPoint marked = parseCentre(markerValue(readArenaMarker(arena), "centre"));
+        return marked != null ? marked : new ScanPoint(centerX, centerZ);
+    }
+
+    /**
      * Creates fresh seeds until one has safe land, discarding ocean-only and
      * uneven attempts. No rejected world is kept loaded: Paper returns an
      * already-registered world for a duplicate name, so a kept fallback would
@@ -336,22 +485,19 @@ public final class CreeperArena {
             if (existing == null) {
                 return null;
             }
-            Location persisted = existing.getWorldBorder().getCenter();
-            double cx = centerX;
-            double cz = centerZ;
-            if (persisted != null && Double.isFinite(persisted.getX())
-                    && Double.isFinite(persisted.getZ())) {
-                cx = persisted.getX();
-                cz = persisted.getZ();
-            }
+            ScanPoint centre = persistedCentre(existing);
+            double cx = centre.x();
+            double cz = centre.z();
             applySettings(existing, cx, cz);
-            LandCandidate land = evaluateLand(existing, cx, cz);
+            // Same rule as an already-loaded world: a height mismatch never
+            // retires an existing arena, it only refines the logged variation.
+            LandCandidate land = validateLand(existing, cx, cz);
             boolean biomeOk = biomeAcceptable(existing, cx, cz);
             if (land != null && biomeOk) {
                 adopt(existing, land, cx, cz);
-                plugin.getLogger().info("Existing creeper arena '" + worldName()
-                        + "' kept at " + formatCentre(cx, cz) + " with height variation "
-                        + land.variation() + " blocks.");
+                String kind = desertPreferred() && !isDesert(existing, cx, cz)
+                        ? "desert fallback" : "arena";
+                logExistingArena(kind, cx, cz, land);
                 return existing;
             }
             plugin.getLogger().warning("Existing creeper arena '" + worldName()
@@ -378,10 +524,12 @@ public final class CreeperArena {
             double cx = DEFAULT_CENTER;
             double cz = DEFAULT_CENTER;
             boolean desertCentre = false;
+            boolean desertFound = false;
             if (desertPreferred()) {
                 Location desert = locateDesert(created);
                 if (desert != null) {
                     desertSeen = true;
+                    desertFound = true;
                     DesertCandidate candidate = findDesertCentre(created, desert, limit);
                     if (candidate != null) {
                         cx = candidate.centerX();
@@ -389,7 +537,12 @@ public final class CreeperArena {
                         land = candidate.land();
                         desertCentre = true;
                     } else {
-                        land = null;
+                        // A desert with no safe patch is still better as a
+                        // normal-terrain fallback than failing outright.
+                        plugin.getLogger().warning("Creeper arena seed " + seed
+                                + " has a desert at " + formatCentre(desert.getX(), desert.getZ())
+                                + " but no safe desert patch; trying the default centre as a fallback.");
+                        land = evaluateLand(created, DEFAULT_CENTER, DEFAULT_CENTER);
                     }
                 } else {
                     // No desert in this seed: keep its normal land as a last
@@ -399,33 +552,38 @@ public final class CreeperArena {
             } else {
                 land = evaluateLand(created, DEFAULT_CENTER, DEFAULT_CENTER);
             }
-            boolean acceptable = land != null && land.variation() <= limit
+            boolean acceptable = land != null && withinHeightLimit(land.variation(), limit)
                     && (!desertPreferred() || desertCentre);
             if (acceptable) {
                 adopt(created, land, cx, cz);
                 plugin.getLogger().info("Creeper arena seed " + seed + " accepted: "
                         + (desertCentre ? "desert centre " + formatCentre(cx, cz) + ", " : "")
-                        + "height variation " + land.variation() + " blocks ("
-                        + land.minY() + "-" + land.maxY() + ").");
+                        + "full-arena variation " + land.variation() + " blocks, limit "
+                        + limit + " (" + land.minY() + "-" + land.maxY() + ").");
                 return created;
             }
             if (land != null) {
                 fallbacks.add(new SeedCandidate(seed, cx, cz, land.variation(),
                         land.minY(), land.maxY(), desertCentre));
                 if (desertPreferred() && !desertCentre) {
-                    plugin.getLogger().info("Creeper arena seed " + seed
-                            + " has no desert within " + BIOME_SEARCH_RADIUS
-                            + " blocks; trying another seed.");
+                    if (desertFound) {
+                        plugin.getLogger().info("Creeper arena seed " + seed
+                                + " has no safe desert patch; keeping its normal land as a fallback.");
+                    } else {
+                        plugin.getLogger().info("Creeper arena seed " + seed
+                                + " has no desert within " + BIOME_SEARCH_RADIUS
+                                + " blocks; trying another seed.");
+                    }
                 } else {
                     plugin.getLogger().warning("Creeper arena seed attempt " + attempt + "/"
                             + ARENA_SEED_ATTEMPTS + " (seed " + seed
-                            + ") is uneven (variation " + land.variation()
-                            + " blocks); discarding it.");
+                            + ") is uneven (full-arena variation " + land.variation()
+                            + " blocks, limit " + limit + "); discarding it.");
                 }
             } else {
                 plugin.getLogger().warning("Creeper arena seed attempt " + attempt + "/"
                         + ARENA_SEED_ATTEMPTS + " (seed " + seed
-                        + ") produced no safe land; retrying with a fresh seed.");
+                        + ") produced no safe land across the full arena; retrying with a fresh seed.");
             }
             if (!discardWorld(created)) {
                 plugin.getLogger().severe("Could not discard rejected creeper arena world '"
@@ -447,20 +605,22 @@ public final class CreeperArena {
                 if (!desertPreferred()) {
                     plugin.getLogger().warning("No seed met the " + limit
                             + "-block height target; using the flattest fallback (seed "
-                            + candidate.seed() + ", variation " + land.variation() + ").");
+                            + candidate.seed() + ", full-arena variation "
+                            + land.variation() + ").");
                 } else if (!desertSeen) {
                     plugin.getLogger().warning("No desert within " + BIOME_SEARCH_RADIUS
                             + " blocks of any creeper arena seed; using the flattest "
                             + "normal-terrain fallback (seed " + candidate.seed()
-                            + ", variation " + land.variation() + ").");
+                            + ", full-arena variation " + land.variation() + ").");
                 } else if (candidate.desertCentre()) {
-                    plugin.getLogger().warning("No desert seed met the " + limit
+                    plugin.getLogger().warning("No usable desert arena met the " + limit
                             + "-block height target; using the flattest desert fallback (seed "
-                            + candidate.seed() + ", variation " + land.variation() + ").");
+                            + candidate.seed() + ", full-arena variation "
+                            + land.variation() + ").");
                 } else {
-                    plugin.getLogger().warning("No desert seed met the " + limit
+                    plugin.getLogger().warning("No usable desert arena met the " + limit
                             + "-block height target; using the flattest normal-terrain fallback "
-                            + "(seed " + candidate.seed() + ", variation "
+                            + "(seed " + candidate.seed() + ", full-arena variation "
                             + land.variation() + ").");
                 }
                 return created;
@@ -519,14 +679,16 @@ public final class CreeperArena {
     /**
      * Samples a square spiral around the located desert point (nearest first,
      * then a wider ring if the desert is hilly) and returns the flattest safe
-     * candidate. Candidates must still be desert at the centre column.
+     * candidate measured over the full arena square. Candidates must still be
+     * desert at the centre column. The limit is inclusive, so a full-arena
+     * variation of exactly {@code limit} is accepted.
      */
     private DesertCandidate findDesertCentre(World arena, Location desert, int limit) {
         double baseX = Math.floor(desert.getX()) + 0.5;
         double baseZ = Math.floor(desert.getZ()) + 0.5;
         DesertCandidate best = searchDesertRing(arena, baseX, baseZ,
                 DESERT_CENTRE_RADIUS, DESERT_SEARCH_STEP, limit, null);
-        if (best != null && best.land().variation() <= limit) {
+        if (best != null && withinHeightLimit(best.land().variation(), limit)) {
             return best;
         }
         DesertCandidate wider = searchDesertRing(arena, baseX, baseZ,
@@ -534,28 +696,54 @@ public final class CreeperArena {
         return wider != null ? wider : best;
     }
 
+    /**
+     * Shortlists a desert ring with the cheap 5x5 centre probe, then measures
+     * only the most promising handful across the whole square. The cap keeps a
+     * wide search bounded: a 128-block ring contains up to 81 candidates and a
+     * full spread scan loads chunks far outside the 48x48 local probe. The
+     * returned fallback is fully measured, so callers never rank or log a local
+     * variation as if it covered the arena.
+     */
     private DesertCandidate searchDesertRing(World arena, double baseX, double baseZ,
                                              double radius, double step, int limit,
                                              DesertCandidate best) {
+        List<DesertCandidate> shortlist = new ArrayList<>();
         for (ScanPoint offset : centreSpiral(radius, step)) {
             double cx = baseX + offset.x();
             double cz = baseZ + offset.z();
             if (!isDesert(arena, cx, cz)) {
                 continue;
             }
-            LandCandidate land = evaluateLand(arena, cx, cz);
-            if (land == null) {
+            LandCandidate local = probeLand(arena, cx, cz);
+            if (local == null) {
                 continue;
             }
-            DesertCandidate candidate = new DesertCandidate(cx, cz, land);
-            if (land.variation() <= limit) {
-                return candidate;
+            shortlist.add(new DesertCandidate(cx, cz, local));
+        }
+        shortlist.sort(Comparator.comparingInt(
+                (DesertCandidate candidate) -> candidate.land().variation()));
+        DesertCandidate flattest = best;
+        int measured = 0;
+        for (DesertCandidate candidate : shortlist) {
+            if (measured >= MAX_FULL_SCANS_PER_RING) {
+                break;
             }
-            if (best == null || land.variation() < best.land().variation()) {
-                best = candidate;
+            measured++;
+            LandCandidate full = evaluateLand(arena, candidate.centerX(), candidate.centerZ());
+            if (full == null) {
+                continue;
+            }
+            DesertCandidate result = new DesertCandidate(
+                    candidate.centerX(), candidate.centerZ(), full);
+            if (withinHeightLimit(full.variation(), limit)) {
+                return result;
+            }
+            if (flattest == null
+                    || full.variation() < flattest.land().variation()) {
+                flattest = result;
             }
         }
-        return best;
+        return flattest;
     }
 
     private static boolean isDesert(World arena, double x, double z) {
@@ -992,14 +1180,12 @@ public final class CreeperArena {
     }
 
     /**
-     * Evaluates a candidate arena around an explicit centre. A 5x5 grid is
-     * sampled out to a quarter of the border; the centre must be safe, and at
-     * least 21 of the 25 columns must be safe land. The result carries the
-     * surface height range so the caller can prefer a mostly-even patch. The
-     * same probe validates existing worlds (at their persisted border centre)
-     * and ranks new desert candidates.
+     * Cheap local probe used to shortlist desert candidates. The centre must be
+     * safe and at least 84% of a 5x5 grid (the historical 21-of-25 rule) must be
+     * safe dry land. Its variation only covers that local patch, so it is never
+     * used to accept a seed or to report a final fallback.
      */
-    private LandCandidate evaluateLand(World arena, double cx, double cz) {
+    private LandCandidate probeLand(World arena, double cx, double cz) {
         double radius = Math.min(24.0, borderSize() * 0.15);
         double step = Math.max(4.0, radius / 2.0);
         Location centre = surfaceAt(arena, cx, cz);
@@ -1009,8 +1195,9 @@ public final class CreeperArena {
         int safe = 0;
         int min = Integer.MAX_VALUE;
         int max = Integer.MIN_VALUE;
-        for (int ix = -2; ix <= 2; ix++) {
-            for (int iz = -2; iz <= 2; iz++) {
+        int half = LOCAL_SCAN_AXIS_POINTS / 2;
+        for (int ix = -half; ix <= half; ix++) {
+            for (int iz = -half; iz <= half; iz++) {
                 Location surface = surfaceAt(arena, cx + ix * step, cz + iz * step);
                 if (surface == null) {
                     continue;
@@ -1020,13 +1207,107 @@ public final class CreeperArena {
                 max = Math.max(max, surface.getBlockY());
             }
         }
-        if (safe < 21) {
+        if (safe < requiredSafeSamples(LOCAL_SCAN_AXIS_POINTS * LOCAL_SCAN_AXIS_POINTS,
+                LOCAL_SAFE_SAMPLE_PERCENT)) {
             return null;
         }
         return new LandCandidate(centre, Math.max(0, max - min), min, max);
     }
 
-    /** A safe centre plus the surface height range of its 5x5 sample. */
+    /**
+     * Full-arena evaluation used to accept new seeds. The centre still has to
+     * pass the local safety probe, then a bounded 9x9/11x11 grid spread across
+     * the whole square measures the variation. At least half of the spread
+     * columns must be safe land; otherwise the measurement is not representative
+     * and the seed is rejected rather than silently accepting a bad patch.
+     */
+    private LandCandidate evaluateLand(World arena, double cx, double cz) {
+        LandCandidate local = probeLand(arena, cx, cz);
+        if (local == null) {
+            return null;
+        }
+        return spreadLand(arena, cx, cz, local.center());
+    }
+
+    /**
+     * Validation for an existing arena. Height is only a new-seed preference, so
+     * this keeps the original local safety rule and uses the spread scan only to
+     * report a more accurate variation. A spread that cannot be measured falls
+     * back to the local range rather than retiring a live world.
+     */
+    private LandCandidate validateLand(World arena, double cx, double cz) {
+        LandCandidate local = probeLand(arena, cx, cz);
+        if (local == null) {
+            return null;
+        }
+        LandCandidate spread = spreadLand(arena, cx, cz, local.center());
+        return spread != null ? spread : local;
+    }
+
+    private LandCandidate spreadLand(World arena, double cx, double cz, Location centre) {
+        List<ScanPoint> grid = fullArenaGrid(borderSize());
+        if (grid.isEmpty()) {
+            return null;
+        }
+        int safe = 0;
+        int min = Integer.MAX_VALUE;
+        int max = Integer.MIN_VALUE;
+        for (ScanPoint offset : grid) {
+            Location surface = surfaceAt(arena, cx + offset.x(), cz + offset.z());
+            if (surface == null) {
+                continue;
+            }
+            safe++;
+            min = Math.min(min, surface.getBlockY());
+            max = Math.max(max, surface.getBlockY());
+        }
+        if (safe < requiredSafeSamples(grid.size(), FULL_SAFE_SAMPLE_PERCENT)) {
+            return null;
+        }
+        return new LandCandidate(centre, Math.max(0, max - min), min, max);
+    }
+
+    /**
+     * Offsets covering the whole arena square with a bounded sparse grid: 9x9 up
+     * to a 256-block border and 11x11 above it, so at most 121 columns are read
+     * even at the 1024-block maximum. The odd axis makes the centre an exact
+     * sample, and the outermost points sit one block inside the border so the
+     * scan never reads just outside it. Pure and deterministic for tests.
+     */
+    static List<ScanPoint> fullArenaGrid(double borderSize) {
+        if (!Double.isFinite(borderSize) || borderSize <= 0.0) {
+            return List.of();
+        }
+        int axis = borderSize <= LARGE_SCAN_BORDER_SIZE
+                ? SMALL_SCAN_AXIS_POINTS : LARGE_SCAN_AXIS_POINTS;
+        double inset = Math.min(SCAN_EDGE_INSET, borderSize / 4.0);
+        double span = Math.max(0.0, borderSize - inset * 2.0);
+        double step = axis > 1 ? span / (axis - 1) : 0.0;
+        double middle = (axis - 1) / 2.0;
+        List<ScanPoint> points = new ArrayList<>(axis * axis);
+        for (int ix = 0; ix < axis; ix++) {
+            for (int iz = 0; iz < axis; iz++) {
+                points.add(new ScanPoint((ix - middle) * step, (iz - middle) * step));
+            }
+        }
+        return List.copyOf(points);
+    }
+
+    /**
+     * Rounded-up safe-sample requirement. At 84% of 25 this preserves the
+     * historical 21-of-25 centre rule; half of 81/121 keeps the full-arena
+     * measurement meaningful without rejecting a dry centre over a distant pond.
+     */
+    static int requiredSafeSamples(int totalSamples, int percent) {
+        if (totalSamples <= 0) {
+            return 1;
+        }
+        int bounded = Math.max(0, Math.min(100, percent));
+        long required = ((long) totalSamples * bounded + 99L) / 100L;
+        return (int) Math.max(1L, Math.min(totalSamples, required));
+    }
+
+    /** A safe centre plus the measured surface height range. */
     record LandCandidate(Location center, int variation, int minY, int maxY) {
     }
 
@@ -1046,6 +1327,10 @@ public final class CreeperArena {
         // before reading the heightmap, otherwise every unscanned column probes
         // as an empty/void column and the whole border looks like ocean.
         world.getChunkAt(blockX >> 4, blockZ >> 4);
+        // MOTION_BLOCKING_NO_LEAVES includes fluids, so water and lava surface
+        // as unsafe ground, and ignores leaves so a canopy never counts as the
+        // floor. The map is top-down, so caves below the surface are ignored,
+        // and the forced chunk load above makes unloaded columns real terrain.
         int y = world.getHighestBlockYAt(blockX, blockZ, HeightMap.MOTION_BLOCKING_NO_LEAVES);
         Block ground = world.getBlockAt(new Location(world, Math.floor(x), y, Math.floor(z)));
         Block feet = ground.getRelative(BlockFace.UP);
@@ -1088,22 +1373,38 @@ public final class CreeperArena {
                 feet.isPassable(), head.isPassable(), feet.isLiquid(), head.isLiquid());
     }
 
-    /** The arena world spawn, but only while it is still dry land. */
+    /**
+     * The arena world spawn, but only while it is dry, solid ground inside the
+     * border. The in-memory anchor is preferred; when it is missing, stale or
+     * outside a moved border, the world spawn is tried, and finally the
+     * validated centre is re-probed so a broken anchor cannot strand the pit.
+     */
     public Location safeSpawnLocation() {
         World arena = Bukkit.getWorld(worldName());
         if (arena == null) {
             return null;
         }
+        double radius = borderRadius();
         // Prefer the validated candidate. World#getSpawnLocation can be
         // rewritten/clamped by the server and is not a reliable anchor.
-        Location spawn = anchor;
-        if (spawn == null || !arena.equals(spawn.getWorld()) || !isSafeSpawn(spawn)) {
-            spawn = arena.getSpawnLocation();
+        Location spawn = usableSpawn(anchor, arena, radius);
+        if (spawn == null) {
+            spawn = usableSpawn(arena.getSpawnLocation(), arena, radius);
         }
-        if (!isSafeSpawn(spawn)) {
+        if (spawn == null) {
+            spawn = usableSpawn(surfaceAt(arena, centerX, centerZ), arena, radius);
+            if (spawn != null) {
+                anchor = spawn;
+            }
+        }
+        return spawn;
+    }
+
+    /** A location that is safe dry land and inside this arena's border. */
+    private Location usableSpawn(Location spawn, World arena, double radius) {
+        if (spawn == null || !arena.equals(spawn.getWorld()) || !isSafeSpawn(spawn)) {
             return null;
         }
-        double radius = borderRadius();
         if (Math.abs(spawn.getX() - centerX) > radius
                 || Math.abs(spawn.getZ() - centerZ) > radius) {
             return null;
