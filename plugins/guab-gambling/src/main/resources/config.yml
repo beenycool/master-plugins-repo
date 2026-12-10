@@ -1,10 +1,19 @@
-# Set this to true on event night. When false, /casino tells players the casino is closed.
+# Venue gate for the walk-in casino. The venue is retired for players, so this
+# stays false: /casino enter refuses players, but staff with guab.casino.admin
+# can still enter for maintenance. Blackjack works while the venue is closed.
 event:
   enabled: false
 
+# The /guab Casino tile is retired with the venue. false removes the tile and
+# its custom-click handler; set true to restore the tile until the hall is
+# finally removed.
+hub:
+  tile: false
+
 # Blackjack table, settled against the Guab points ledger.
 # The dealer is a mannequin behind a physical felt table; right-click the dealer
-# or the seat for the compact bet dialog. /bj and /bj again remain chat fallbacks.
+# or the seat for the compact bet dialog. /bj and /bj again remain chat fallbacks
+# and walk a player to the first seat. Only blackjack.enabled gates the table.
 blackjack:
   enabled: true
   min-bet: 10

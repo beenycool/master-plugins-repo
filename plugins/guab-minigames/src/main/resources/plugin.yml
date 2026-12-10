@@ -22,6 +22,9 @@ permissions:
   guab.battlepit.use:
     description: Join and leave the battle pit, and view session stats.
     default: true
+  guab.battlepit.spectate:
+    description: Watch the battle pit in spectator mode instead of fighting.
+    default: op
   guab.battlepit.admin:
     description: Reset the arena, set the exit, kick, purge, and reload its config.
     default: op

@@ -1,5 +1,6 @@
 package gg.guab.minigames;
 
+import org.bukkit.GameMode;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.inventory.ItemStack;
@@ -12,6 +13,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.logging.Level;
@@ -62,6 +64,22 @@ final class SavedInventoryStore {
         return removed;
     }
 
+    /**
+     * Parses the stored gamemode name. A missing or unreadable value returns
+     * {@code null} so an entry written before the mode was stored never forces
+     * a player into a guessed mode. Pure and unit-testable.
+     */
+    static GameMode parseGameMode(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        try {
+            return GameMode.valueOf(raw.trim().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException exception) {
+            return null;
+        }
+    }
+
     private void load() {
         entries.clear();
         if (!file.isFile()) {
@@ -90,12 +108,17 @@ final class SavedInventoryStore {
             try {
                 ItemStack[] contents = readItems(section, "contents", CONTENTS_SIZE);
                 ItemStack[] armor = readItems(section, "armor", ARMOR_SIZE);
+                GameMode mode = parseGameMode(section.getString("gamemode"));
+                boolean allowFlight = mode != null
+                        && section.getBoolean("allow-flight", false);
+                boolean flying = allowFlight && section.getBoolean("flying", false);
                 entries.put(id, new SavedInventory(contents, armor,
                         section.getItemStack("offhand"),
                         section.getItemStack("cursor"),
                         Math.max(0, section.getInt("held-slot", 0)),
                         Math.max(0, section.getInt("level", 0)),
-                        Math.max(0.0f, (float) section.getDouble("exp", 0.0))));
+                        Math.max(0.0f, (float) section.getDouble("exp", 0.0)),
+                        mode, allowFlight, flying));
             } catch (RuntimeException exception) {
                 logger.log(Level.WARNING, "Skipping unreadable saved inventory for " + key + ".", exception);
             }
@@ -142,6 +165,11 @@ final class SavedInventoryStore {
             yaml.set(base + ".held-slot", inventory.heldSlot());
             yaml.set(base + ".level", inventory.level());
             yaml.set(base + ".exp", inventory.exp());
+            if (inventory.mode() != null) {
+                yaml.set(base + ".gamemode", inventory.mode().name());
+                yaml.set(base + ".allow-flight", inventory.allowFlight());
+                yaml.set(base + ".flying", inventory.flying());
+            }
         }
         synchronized (writeLock) {
             try {

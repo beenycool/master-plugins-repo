@@ -7,8 +7,6 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Bukkit;
-import org.bukkit.Sound;
-import org.bukkit.SoundCategory;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -33,7 +31,6 @@ public final class PubQuiz implements Listener {
     private volatile long startedAt;
     private volatile long lastFinishedAt;
     private String lastQuestion;
-    private boolean warnedThirty;
 
     public PubQuiz(GuabItemsPlugin plugin) {
         this.plugin = plugin;
@@ -43,7 +40,6 @@ public final class PubQuiz implements Listener {
         loadQuestions();
         plugin.getServer().getPluginManager().registerEvents(this, plugin);
         lastFinishedAt = System.currentTimeMillis();
-        warnedThirty = false;
         task = plugin.getServer().getScheduler().runTaskTimer(plugin, this::tick, 20L, 20L);
     }
 
@@ -84,7 +80,6 @@ public final class PubQuiz implements Listener {
 
     /** {@code /quiz stop}: cancel the current question without replacing it. */
     public void stopBy(CommandSender sender, String sourceName) {
-        warnedThirty = false;
         QuizQuestion question = active.getAndSet(null);
         if (question == null) {
             sender.sendMessage(prefix().append(Component.text("No question is running.",
@@ -151,7 +146,7 @@ public final class PubQuiz implements Listener {
             if (now - startedAt > timeoutSeconds() * 1000L && active.compareAndSet(question, null)) {
                 lastFinishedAt = now;
                 autoBroadcast(prefix().append(Component.text(
-                        "Time! The answer was " + question.displayAnswer() + ".", NamedTextColor.GRAY)), false);
+                        "Time! The answer was " + question.displayAnswer() + ".", NamedTextColor.GRAY)));
             }
             return;
         }
@@ -168,13 +163,6 @@ public final class PubQuiz implements Listener {
                 // next interval instead of shouting into the void.
                 lastFinishedAt = now;
             }
-            return;
-        }
-        if (now >= due - 30_000L && !warnedThirty) {
-            warnedThirty = true;
-            autoBroadcast(prefix().append(Component.text(
-                    "First correct answer wins " + reward() + " points in 30 seconds.",
-                    NamedTextColor.GOLD)), true);
         }
     }
 
@@ -186,7 +174,6 @@ public final class PubQuiz implements Listener {
      * @return false when an automatic question had no eligible audience
      */
     private boolean ask(boolean manual) {
-        warnedThirty = false;
         QuizQuestion question = pick();
         if (question == null) {
             return false;
@@ -200,7 +187,7 @@ public final class PubQuiz implements Listener {
                 .append(Component.text(")", NamedTextColor.DARK_GRAY));
         if (manual) {
             Bukkit.broadcast(line);
-        } else if (!autoBroadcast(line, false)) {
+        } else if (!autoBroadcast(line)) {
             return false;
         }
         active.set(question);
@@ -215,7 +202,7 @@ public final class PubQuiz implements Listener {
      *
      * @return true when at least one player received it
      */
-    private boolean autoBroadcast(Component line, boolean chime) {
+    private boolean autoBroadcast(Component line) {
         ActivityService activity = activity();
         boolean sent = false;
         for (Player player : Bukkit.getOnlinePlayers()) {
@@ -224,10 +211,6 @@ public final class PubQuiz implements Listener {
                 continue;
             }
             player.sendMessage(line);
-            if (chime) {
-                GuabSounds.play(player, Sound.BLOCK_NOTE_BLOCK_BELL,
-                        SoundCategory.PLAYERS, 0.7f, 1.0f);
-            }
             sent = true;
         }
         return sent;

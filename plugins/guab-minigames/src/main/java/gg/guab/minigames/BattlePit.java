@@ -11,6 +11,7 @@ import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Bukkit;
+import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Sound;
@@ -61,10 +62,16 @@ public final class BattlePit implements Listener {
     private static final LegacyComponentSerializer LEGACY = LegacyComponentSerializer.legacyAmpersand();
     static final String METADATA_KEY = "guab.battlepit";
     private static final long KILL_CREDIT_MILLIS = 10_000L;
+    static final String USE_PERMISSION = "guab.battlepit.use";
+    static final String SPECTATE_PERMISSION = "guab.battlepit.spectate";
+    /** Height above the verified arena spawn for a spectator vantage. */
+    private static final double WATCH_HEIGHT = 8.0;
 
     private final GuabMinigamesPlugin plugin;
     private final CreeperArena arena;
     private final Set<UUID> fighters = new LinkedHashSet<>();
+    private final Set<UUID> watchers = new LinkedHashSet<>();
+    private final Map<UUID, GameModeState> savedGameModes = new HashMap<>();
     private final Map<UUID, Integer> streaks = new HashMap<>();
     private final Map<UUID, SessionStats> sessionStats = new HashMap<>();
     private final Map<UUID, Location> joinLocations = new HashMap<>();
@@ -102,6 +109,18 @@ public final class BattlePit implements Listener {
         if (persistStats()) {
             careerStats.save();
         }
+        for (UUID id : new ArrayList<>(watchers)) {
+            Player player = Bukkit.getPlayer(id);
+            if (player != null && player.isOnline()) {
+                Location target = exitTarget(id);
+                if (target != null) {
+                    player.teleport(target);
+                    player.setFallDistance(0);
+                }
+            }
+            releaseActivity(id);
+        }
+        watchers.clear();
         for (UUID id : new ArrayList<>(fighters)) {
             Player player = Bukkit.getPlayer(id);
             if (player != null && player.isOnline()) {
@@ -111,6 +130,7 @@ public final class BattlePit implements Listener {
                 clearBountyGlow(player);
                 CreeperKit.clearEffects(player);
                 restore(player);
+                restoreGameMode(player);
                 if (target != null) {
                     player.teleport(target);
                     player.setFallDistance(0);
@@ -124,10 +144,42 @@ public final class BattlePit implements Listener {
         joinLocations.clear();
         lastAttackers.clear();
         activityLeases.clear();
+        savedGameModes.clear();
     }
 
     public boolean inPit(Player player) {
-        return fighters.contains(player.getUniqueId());
+        return player != null && fighters.contains(player.getUniqueId());
+    }
+
+    /** True while a staff spectator is in a watching session. */
+    public boolean isWatching(Player player) {
+        return player != null && watchers.contains(player.getUniqueId());
+    }
+
+    /**
+     * Pure join decision: only staff already in spectator watch the pit.
+     * Everyone else, including staff arriving in survival or creative, fights.
+     */
+    static boolean shouldWatch(GameMode mode, boolean staff) {
+        return staff && mode == GameMode.SPECTATOR;
+    }
+
+    /**
+     * A fighter whose mode changes mid-session: spectator staff convert to a
+     * watcher in place, everyone else is ejected.
+     */
+    static boolean shouldConvertToWatcher(GameMode mode, boolean staff) {
+        return shouldWatch(mode, staff);
+    }
+
+    /** Watchers must stay in spectator; anything else ends the watching session. */
+    static boolean shouldEndWatch(GameMode mode) {
+        return mode != GameMode.SPECTATOR;
+    }
+
+    /** A spectate-only group may watch without {@code guab.battlepit.use}. */
+    static boolean mayJoin(boolean use, boolean spectate, GameMode mode) {
+        return use || shouldWatch(mode, spectate);
     }
 
     public int fighterCount() {
@@ -256,8 +308,21 @@ public final class BattlePit implements Listener {
         return names;
     }
 
+    public List<String> watcherNames() {
+        List<String> names = new ArrayList<>();
+        for (UUID id : watchers) {
+            Player online = Bukkit.getPlayer(id);
+            if (online != null) {
+                names.add(online.getName());
+            }
+        }
+        return names;
+    }
+
     public boolean join(Player player) {
-        if (!player.hasPermission("guab.battlepit.use")) {
+        boolean use = player.hasPermission(USE_PERMISSION);
+        boolean spectate = player.hasPermission(SPECTATE_PERMISSION);
+        if (!mayJoin(use, spectate, player.getGameMode())) {
             msg(player, "&cYou need guab.battlepit.use to join the pit.", NamedTextColor.RED);
             return false;
         }
@@ -266,6 +331,15 @@ public final class BattlePit implements Listener {
             return false;
         }
         UUID id = player.getUniqueId();
+        if (fighters.contains(id)) {
+            msg(player, "&eYou are already in the battle pit.", NamedTextColor.YELLOW);
+            return false;
+        }
+        if (watchers.contains(id)) {
+            msg(player, "&eYou are already watching the pit. &f/pit leave&e to stop.",
+                    NamedTextColor.YELLOW);
+            return false;
+        }
         // Another venue owns the player: joining would replace its lease and
         // teleport them out mid-hand, mid-show or mid-wedding.
         ActivityService activities = Bukkit.getServicesManager().load(ActivityService.class);
@@ -279,6 +353,9 @@ public final class BattlePit implements Listener {
             msg(player, "&cThe creeper arena could not be generated. Ask an admin to run &f/pit reset&c.",
                     NamedTextColor.RED);
             return false;
+        }
+        if (shouldWatch(player.getGameMode(), spectate)) {
+            return watch(player);
         }
         if (!fighters.add(id)) {
             msg(player, "&eYou are already in the battle pit.", NamedTextColor.YELLOW);
@@ -307,12 +384,13 @@ public final class BattlePit implements Listener {
         protectedUntil.remove(id);
         lastAttackers.remove(id);
         joinLocations.put(id, player.getLocation().clone());
+        GameModeState modeState = enterFighterMode(player);
         if (plugin.kitEnabled()) {
             // This snapshot is the ring's safety net: resetAndGive may leave the
             // live ring out when the 36-slot kit has no safe slot, and apply()
             // restores the snapshot (ring included) on leave. Capture always
             // happens before the clear, so no path can lose or duplicate it.
-            savedInventories.put(id, capture(player));
+            savedInventories.put(id, capture(player, modeState));
             CreeperKit.resetAndGive(plugin, player);
         }
         player.teleport(spawn);
@@ -346,12 +424,68 @@ public final class BattlePit implements Listener {
         return true;
     }
 
+    /**
+     * Staff-only spectator session: a vantage above the verified arena spawn,
+     * no kit, stats or spawn protection, but the same BATTLE_PIT activity lease
+     * as a fighter. The join location is kept so {@code exit-mode: join} still
+     * returns the watcher to where they stood.
+     */
+    private boolean watch(Player player) {
+        Location spawn = arena.safeSpawnLocation();
+        if (spawn == null) {
+            plugin.getLogger().warning("Refused battle pit watch for " + player.getName()
+                    + ": no safe land spawn in '" + arena.worldName() + "'.");
+            msg(player, "&cThe pit has no dry land to watch from. Ask an admin to run &f/pit reset&c.",
+                    NamedTextColor.RED);
+            return false;
+        }
+        UUID id = player.getUniqueId();
+        watchers.add(id);
+        joinLocations.put(id, player.getLocation().clone());
+        leaseActivity(player);
+        Location vantage = spawn.clone().add(0.0, WATCH_HEIGHT, 0.0);
+        player.teleport(vantage);
+        player.setFallDistance(0);
+        arena.markUsed();
+        msg(player, "&7You are in the cheap seats. &f/pit leave &7brings you back down.",
+                NamedTextColor.GRAY);
+        broadcast("&7" + player.getName() + " is watching the pit.", NamedTextColor.DARK_GRAY, id);
+        return true;
+    }
+
+    /**
+     * Mid-fight conversion for spectator staff: release the fighter state and
+     * restore the pre-pit inventory (never the pre-pit mode), keep the existing
+     * join location, and re-lease the same BATTLE_PIT activity as a watcher.
+     * The player is not teleported: they are already at a spectator vantage.
+     */
+    private void convertToWatcher(Player player) {
+        UUID id = player.getUniqueId();
+        Location joined = joinLocations.get(id);
+        fighters.remove(id);
+        cleanup(player, false);
+        if (plugin.kit() != null) {
+            plugin.kit().resetCooldown(id);
+        }
+        watchers.add(id);
+        if (joined != null) {
+            joinLocations.put(id, joined);
+        }
+        leaseActivity(player);
+        msg(player, "&7You are now watching the pit from the cheap seats. &f/pit leave &7brings you back down.",
+                NamedTextColor.GRAY);
+        broadcast("&7" + player.getName() + " is now watching the pit.", NamedTextColor.DARK_GRAY, id);
+    }
+
     public boolean leave(Player player) {
         return leave(player, LeaveReason.MANUAL);
     }
 
     private boolean leave(Player player, LeaveReason reason) {
         UUID id = player.getUniqueId();
+        if (watchers.remove(id)) {
+            return leaveWatcher(player, reason);
+        }
         if (!fighters.remove(id)) {
             if (reason == LeaveReason.MANUAL) {
                 msg(player, "&eYou are not in the battle pit.", NamedTextColor.YELLOW);
@@ -359,7 +493,7 @@ public final class BattlePit implements Listener {
             return false;
         }
         Location target = reason.teleports() ? exitTarget(id) : null;
-        cleanup(player);
+        cleanup(player, reason != LeaveReason.GAMEMODE);
         if (plugin.kit() != null) {
             plugin.kit().resetCooldown(id);
         }
@@ -380,7 +514,34 @@ public final class BattlePit implements Listener {
                 msg(player, "&cYou were removed from the battle pit.", NamedTextColor.RED);
                 broadcast("&7" + player.getName() + " was removed from the pit.", NamedTextColor.DARK_GRAY);
             }
+            case GAMEMODE -> msg(player, "&7You left the pit because your gamemode changed.",
+                    NamedTextColor.GRAY);
             case PURGE -> msg(player, "&7The battle pit was purged.", NamedTextColor.GRAY);
+        }
+        return true;
+    }
+
+    /** Ends a watching session: normal exit target, no fighter cleanup. */
+    private boolean leaveWatcher(Player player, LeaveReason reason) {
+        UUID id = player.getUniqueId();
+        Location target = reason.teleports() ? exitTarget(id) : null;
+        joinLocations.remove(id);
+        releaseActivity(id);
+        if (target != null) {
+            player.teleport(target);
+            player.setFallDistance(0);
+        }
+        switch (reason) {
+            case MANUAL -> msg(player, "&7You stopped watching the battle pit.", NamedTextColor.GRAY);
+            case KICK -> msg(player, "&cYou were removed from the battle pit.", NamedTextColor.RED);
+            case PURGE -> msg(player, "&7The battle pit was purged.", NamedTextColor.GRAY);
+            case WATCH_GAMEMODE -> msg(player,
+                    "&7You stopped watching because your gamemode changed.", NamedTextColor.GRAY);
+            case WATCH_OUTSIDE -> msg(player,
+                    "&7You stopped watching because you left the arena.", NamedTextColor.GRAY);
+            default -> {
+                // Auto-leave never applies to a fighter watcher.
+            }
         }
         return true;
     }
@@ -390,14 +551,22 @@ public final class BattlePit implements Listener {
         return leave(target, LeaveReason.KICK);
     }
 
-    /** Removes every fighter. Returns how many were removed. */
-    public int purge() {
-        int removed = 0;
+    /** How many fighters and watchers a purge removed. */
+    public record PurgeResult(int fighters, int watchers) {
+
+        public int total() {
+            return fighters + watchers;
+        }
+    }
+
+    /** Removes every fighter and watcher, reporting both counts. */
+    public PurgeResult purge() {
+        int fightersRemoved = 0;
         for (UUID id : new ArrayList<>(fighters)) {
             Player player = Bukkit.getPlayer(id);
             if (player != null && player.isOnline()) {
                 if (leave(player, LeaveReason.PURGE)) {
-                    removed++;
+                    fightersRemoved++;
                 }
                 continue;
             }
@@ -406,10 +575,31 @@ public final class BattlePit implements Listener {
             protectedUntil.remove(id);
             joinLocations.remove(id);
             lastAttackers.remove(id);
+            savedGameModes.remove(id);
             releaseActivity(id);
-            removed++;
+            fightersRemoved++;
         }
-        return removed;
+        // Watchers are not fighters, but a purge still clears the arena.
+        int watchersRemoved = 0;
+        for (UUID id : new ArrayList<>(watchers)) {
+            Player player = Bukkit.getPlayer(id);
+            if (player != null && player.isOnline()) {
+                if (leave(player, LeaveReason.PURGE)) {
+                    watchersRemoved++;
+                }
+                continue;
+            }
+            watchers.remove(id);
+            joinLocations.remove(id);
+            releaseActivity(id);
+            watchersRemoved++;
+        }
+        return new PurgeResult(fightersRemoved, watchersRemoved);
+    }
+
+    /** Everyone in a session, fighters plus watchers. */
+    public int sessionCount() {
+        return fighters.size() + watchers.size();
     }
 
     /** Regenerates the arena, removing every fighter first. */
@@ -452,7 +642,12 @@ public final class BattlePit implements Listener {
         return exit();
     }
 
-    private void cleanup(Player player) {
+    /**
+     * Releases every fighter resource. {@code restoreMode} is false for a
+     * gamemode ejection: the player keeps the mode they just chose instead of
+     * being yanked back into their pre-pit mode.
+     */
+    private void cleanup(Player player, boolean restoreMode) {
         UUID id = player.getUniqueId();
         streaks.remove(id);
         protectedUntil.remove(id);
@@ -463,11 +658,42 @@ public final class BattlePit implements Listener {
         clearBountyGlow(player);
         CreeperKit.clearEffects(player);
         restore(player);
+        if (restoreMode) {
+            restoreGameMode(player);
+        } else {
+            savedGameModes.remove(id);
+        }
         releaseActivity(id);
     }
 
     private void clearMetadata(Player player) {
         player.removeMetadata(METADATA_KEY, plugin);
+    }
+
+    /**
+     * Records the pre-pit mode and flight state, then forces Survival. Staff
+     * arriving in creative still fight; only spectator staff watch instead.
+     * Returns the recorded state so the saved-inventory snapshot can persist it.
+     */
+    private GameModeState enterFighterMode(Player player) {
+        GameModeState state = savedGameModes.computeIfAbsent(player.getUniqueId(),
+                id -> new GameModeState(player.getGameMode(),
+                        player.getAllowFlight(), player.isFlying()));
+        player.setGameMode(GameMode.SURVIVAL);
+        player.setAllowFlight(false);
+        player.setFlying(false);
+        return state;
+    }
+
+    /** Restores the recorded gamemode first, then the recorded flight state. */
+    private void restoreGameMode(Player player) {
+        GameModeState state = savedGameModes.remove(player.getUniqueId());
+        if (state == null) {
+            return;
+        }
+        player.setGameMode(state.mode());
+        player.setAllowFlight(state.allowFlight());
+        player.setFlying(state.allowFlight() && state.flying());
     }
 
     /** Records who last damaged a fighter, so explosion kills can be credited. */
@@ -658,6 +884,10 @@ public final class BattlePit implements Listener {
             if (!player.isOnline() || !fighters.contains(player.getUniqueId())) {
                 return;
             }
+            // A respawn must never put a fighter back into creative or spectator.
+            if (player.getGameMode() != GameMode.SURVIVAL) {
+                player.setGameMode(GameMode.SURVIVAL);
+            }
             player.teleport(target);
             player.setFallDistance(0);
             player.setFireTicks(0);
@@ -705,6 +935,15 @@ public final class BattlePit implements Listener {
         }
         apply(player, saved);
         savedInventories.remove(id);
+        // The saved entry also carries the pre-pit mode, so a crash mid-session
+        // gives a Creative player their flight back instead of leaving them in
+        // forced Survival. Legacy entries have no mode and are left alone.
+        if (saved.mode() != null) {
+            player.setGameMode(saved.mode());
+            player.setAllowFlight(saved.allowFlight());
+            player.setFlying(saved.allowFlight() && saved.flying());
+        }
+        savedGameModes.remove(id);
         msg(player, "&aYour saved battle pit inventory was restored.", NamedTextColor.GRAY);
     }
 
@@ -733,6 +972,7 @@ public final class BattlePit implements Listener {
             clearMetadata(player);
             clearBountyGlow(player);
             CreeperKit.clearEffects(player);
+            restoreGameMode(player);
             if (player.isDead()) {
                 // Respawning later would apply a stale inventory on top of the death
                 // screen. Keep the saved gear so onJoin restores it once they are alive.
@@ -743,10 +983,14 @@ public final class BattlePit implements Listener {
             }
             releaseActivity(id);
         }
+        watchers.remove(id);
+        savedGameModes.remove(id);
         streaks.remove(id);
         protectedUntil.remove(id);
         joinLocations.remove(id);
         lastAttackers.remove(id);
+        // The fighter branch already released its lease before this point.
+        releaseActivity(id);
         if (plugin.kit() != null) {
             plugin.kit().forget(id);
         }
@@ -896,7 +1140,26 @@ public final class BattlePit implements Listener {
             autosaveTicks = 0;
             careerStats.saveIfDirty();
         }
-        arena.tickEmpty(fighters.isEmpty());
+        // Watchers are policed here too: leaving spectator must not leave an
+        // uncredited combatant in the arena, and a watcher moved out of the
+        // world (for example through the hub) is no longer watching.
+        for (UUID id : new ArrayList<>(watchers)) {
+            Player player = Bukkit.getPlayer(id);
+            if (player == null || !player.isOnline()) {
+                watchers.remove(id);
+                joinLocations.remove(id);
+                releaseActivity(id);
+                continue;
+            }
+            if (shouldEndWatch(player.getGameMode())) {
+                leave(player, LeaveReason.WATCH_GAMEMODE);
+                continue;
+            }
+            if (!arena.isArenaWorld(player.getWorld())) {
+                leave(player, LeaveReason.WATCH_OUTSIDE);
+            }
+        }
+        arena.tickEmpty(fighters.isEmpty() && watchers.isEmpty());
         if (fighters.isEmpty()) {
             return;
         }
@@ -905,6 +1168,18 @@ public final class BattlePit implements Listener {
         for (UUID id : new ArrayList<>(fighters)) {
             Player player = Bukkit.getPlayer(id);
             if (player == null || !player.isOnline()) {
+                continue;
+            }
+            // Staff `/gamemode spectator` converts a fighter into a watcher in
+            // place; any other mode change must not leave an untouchable or
+            // uncredited combatant in the pit.
+            if (player.getGameMode() != GameMode.SURVIVAL) {
+                if (shouldConvertToWatcher(player.getGameMode(),
+                        player.hasPermission(SPECTATE_PERMISSION))) {
+                    convertToWatcher(player);
+                } else {
+                    leave(player, LeaveReason.GAMEMODE);
+                }
                 continue;
             }
             if (plugin.getConfig().getBoolean("battlepit.auto-leave-outside", true)
@@ -1124,9 +1399,18 @@ public final class BattlePit implements Listener {
     }
 
     private void broadcast(String legacy, NamedTextColor fallback) {
+        broadcast(legacy, fallback, null);
+    }
+
+    private void broadcast(String legacy, NamedTextColor fallback, UUID except) {
         Component message = Component.text("[BattlePit] ", NamedTextColor.GOLD)
                 .append(LEGACY.deserialize(legacy));
-        for (UUID id : fighters) {
+        Set<UUID> audience = new LinkedHashSet<>(fighters);
+        audience.addAll(watchers);
+        for (UUID id : audience) {
+            if (id.equals(except)) {
+                continue;
+            }
             Player player = Bukkit.getPlayer(id);
             if (player != null) {
                 player.sendMessage(message);
@@ -1151,8 +1435,11 @@ public final class BattlePit implements Listener {
                 location.getX(), location.getY(), location.getZ());
     }
 
-    private SavedInventory capture(Player player) {
+    private SavedInventory capture(Player player, GameModeState modeState) {
         PlayerInventory inventory = player.getInventory();
+        GameModeState state = modeState == null
+                ? new GameModeState(player.getGameMode(), player.getAllowFlight(), player.isFlying())
+                : modeState;
         return new SavedInventory(
                 clone(inventory.getContents()),
                 clone(inventory.getArmorContents()),
@@ -1160,7 +1447,10 @@ public final class BattlePit implements Listener {
                 player.getItemOnCursor() == null ? null : player.getItemOnCursor().clone(),
                 inventory.getHeldItemSlot(),
                 player.getLevel(),
-                player.getExp());
+                player.getExp(),
+                state.mode(),
+                state.allowFlight(),
+                state.flying());
     }
 
     private void restore(Player player) {
@@ -1213,6 +1503,10 @@ public final class BattlePit implements Listener {
     }
 
     private record AttackCredit(UUID attacker, long at) {
+    }
+
+    /** Pre-pit gamemode and flight state, restored on every exit path. */
+    private record GameModeState(GameMode mode, boolean allowFlight, boolean flying) {
     }
 
     static final class SessionStats {
@@ -1281,6 +1575,9 @@ public final class BattlePit implements Listener {
         MANUAL(true),
         AUTO_OUTSIDE(false),
         KICK(true),
+        GAMEMODE(true),
+        WATCH_GAMEMODE(true),
+        WATCH_OUTSIDE(false),
         PURGE(true);
 
         private final boolean teleports;

@@ -68,9 +68,10 @@ cinema:
     enabled: true
     duration-ticks: 40
 
-# Song time at the start of the clip (the one-minute video starts at 0:19 and
-# the 30-second cut begins 10 seconds in, so the clip starts at 0:28.92).
-lyrics-offset-seconds: 28.92
+# Song time at the start of the clip. The video starts at song 0:19 and the
+# 30-second cut uses the beginning of the video; 18.92 keeps the same one-frame
+# lead the old 0:10 cut used at 28.92.
+lyrics-offset-seconds: 18.92
 
 # Used only when pack.properties has no duration.
 show-seconds: 30

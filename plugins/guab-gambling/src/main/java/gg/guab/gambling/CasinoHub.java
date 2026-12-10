@@ -17,6 +17,7 @@ import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
+import org.bukkit.event.HandlerList;
 import org.bukkit.event.Listener;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
@@ -68,11 +69,13 @@ final class CasinoHub implements Listener {
     }
 
     void unregister() {
-        if (hub == null) {
-            return;
+        if (hub != null) {
+            hub.unregister(plugin);
+            hub = null;
         }
-        hub.unregister(plugin);
-        hub = null;
+        // Drop the custom-click listener too, so turning hub.tile off on a
+        // reload leaves no casino handling behind in the /guab flow.
+        HandlerList.unregisterAll(this);
     }
 
     private HubTile tile() {

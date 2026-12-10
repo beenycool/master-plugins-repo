@@ -217,7 +217,8 @@ public final class Blackjack implements Listener {
         return atTable(player) && !busyWithOtherActivity(player);
     }
 
-    private boolean busyWithOtherActivity(Player player) {
+    /** True when another activity (cinema, battle pit or wedding) owns the player. */
+    boolean busyWithOtherActivity(Player player) {
         CasinoTableLeases leases = plugin.leases();
         return leases != null && leases.foreignActivity(player.getUniqueId()) != null;
     }
@@ -319,10 +320,6 @@ public final class Blackjack implements Listener {
         if (!plugin.getConfig().getBoolean("blackjack.enabled", true)) {
             msg(player, "&cBlackjack is closed.", NamedTextColor.RED);
             return StartResult.BLACKJACK_CLOSED;
-        }
-        if (!plugin.config().enabled()) {
-            msg(player, "&cThe casino is closed.", NamedTextColor.RED);
-            return StartResult.CASINO_CLOSED;
         }
         if (hands.containsKey(player.getUniqueId())) {
             msg(player, "&eYou already have a hand. Use &f/bj hit&e, &f/bj stand&e or &f/bj double&e.", NamedTextColor.YELLOW);
@@ -980,7 +977,6 @@ public final class Blackjack implements Listener {
         OFFLINE("player is offline"),
         NO_PERMISSION("missing guab.casino.use"),
         BLACKJACK_CLOSED("blackjack is disabled"),
-        CASINO_CLOSED("casino is closed"),
         HAND_IN_PLAY("hand already in play"),
         NOT_AT_TABLE("not at the table"),
         BUSY_ELSEWHERE("busy with another activity"),

@@ -12,7 +12,7 @@ Small Paper plugins for the Guab Christmas server. Built for Paper `26.3` on Jav
 | `plugins/guab-blocks`    | Physical fake pitfalls, attribute jinxes and swap traps |
 | `plugins/guab-items`     | Pub, beer, quiz, Gale Charge, Cloud Step and the Pub hub tile |
 | `plugins/guab-rickroll`  | The rickroll block and cinema show                 |
-| `plugins/guab-gambling`  | Casino venue, felt-table blackjack and wagers      |
+| `plugins/guab-gambling`  | Retired casino venue, felt-table blackjack         |
 | `plugins/guab-minigames` | Creeper PvP, kits, kill plane and saved inventories |
 | `plugins/guab-marriage`  | Item-only engagement/wedding rings and couple homes |
 | `plugins/guab-webconsole`| Token-protected HTTP command console              |
@@ -87,7 +87,7 @@ never committed:
    PebbleHost's `.reboot` marker, so the container comes back by itself.
 
 4. Verify: `plugins` should list every plugin, the log should end with
-   `Done (...)`, and `/points`, the casino and the points ledger should answer.
+   `Done (...)`, and `/points`, blackjack and the points ledger should answer.
 
 Keep the previous jars next to the new ones (`*.jar.bak-<date>`) so a bad build
 can be rolled back by renaming files and restarting.
@@ -137,7 +137,7 @@ sudo systemctl restart guab-server-pack.service
 
 The pack is served at `:39002/rickroll.zip`. Its `pack.properties` passes the frame count, fps, duration and SHA-1 to the plugin. Send `rickroll reload` and `rickroll verify` over RCON (credentials in `.env`) after the service restarts.
 
-**Current pack:** a 30-second cut starting at 0:10 of the one-minute video (song 0:29-0:59), at 12 fps and 192x108, about 3.6 MB. Recut an installed pack without the source video with `tools/trim-rickroll-pack.py --start 10 --duration 30 --out <zip>`.
+**Current pack:** a 30-second cut from the start of the one-minute video (song 0:19-0:49), at 12 fps and 192x108, about 3.6 MB. Recut an installed pack without the source video with `tools/trim-rickroll-pack.py --start 0 --duration 30 --out <zip>`.
 
 **How it stays small**
 
@@ -191,6 +191,7 @@ radius, wind-up), `inspect.*` (range, refresh) and `cooldowns.*`.
 - `ActivityService` is the cross-plugin "is this player busy?" ledger. The battle pit, casino seats and the cinema hold leases; consumers use them to suppress pranks, rickrolls, the kill plane, spouse PvP and HUD sections without world-name checks.
 - The tab header supports `%area%`: a live activity label (or a venue's context label) wins, then `hud.areas.<world>` (`Casino`, `Cinema` by default), then `hud.area.default`. Worlds in `hud.arrival.worlds` get a first-visit title and chime. The sidebar and nametag balance hide while spectating or while an activity asks for a quiet HUD (the cinema, for example).
 - Points lines carry a small coin icon from the Guab bitmap font (`guab:hud`). Set `hud.font-icons: false` in `GuabCore/config.yml` to fall back to plain text if the resource pack is not installed.
+- Sidebar templates support `%points%`, `%online%`, `%top1%`–`%topN%`, `%rank%` and `%rankline%`. A line that is exactly `%rankline%` shows `#57 You · 1,234` when you are outside the displayed top entries, and disappears when you are already on the board.
 - `/points` (aliases `/guabpoints`, `/bal`, `/balance`) shows your balance with your rank and the points gained or lost this session. `/points top [count]` and `/top [count]` (aliases `/pointstop`, `/pointleaderboard`) show the leaderboard; the count is clamped to 1–20 and tab completion offers 5/10/15/20.
 - `/points history [player]` lists recent changes newest-first with the time, amount, reason and before/after balance, e.g. `+50  Battle Pit (kill)`. The last 20 entries per player persist to `plugins/GuabCore/history/<uuid>.yml`, so history survives restarts. Looking at another player's history needs `guab.points.others`.
 - `/points pay <player> <amount>` sends your own points to an online or known player. It refuses self-payments, non-positive amounts and overdrafts, and needs `guab.points.pay`.
@@ -208,17 +209,17 @@ radius, wind-up), `inspect.*` (range, refresh) and `cooldowns.*`.
 
 ## Guab hub
 
-`GuabCore` owns `/guab` (aliases `/menu`, `/hub`). It opens a five-button travel menu: **Pub**, **Casino**, **Creeper PvP**, **Services** and **Spleens**. Core owns Services and Spleens; `guab-items` registers Pub, `guab-gambling` Casino and `guab-minigames` Creeper PvP through the shared `HubService`. A disabled plugin simply drops its button instead of leaving a dead one.
+`GuabCore` owns `/guab` (aliases `/menu`, `/hub`). It opens a four-button travel menu: **Pub**, **Creeper PvP**, **Services** and **Spleens**. Core owns Services and Spleens; `guab-items` registers Pub and `guab-minigames` Creeper PvP through the shared `HubService`. The Casino tile is retired with the venue (`guab-gambling` registers it only when `hub.tile: true`). A disabled plugin simply drops its button instead of leaving a dead one.
 
-- **Act, then travel if needed.** Pub opens SShop's `/shop` from wherever you are and never teleports; Casino teleports you to the hall when you are outside it, then opens its compact dialog (an existing casino visitor or live hand is not moved); Creeper joins or leaves the pit. Venue buttons carry live state in their tooltips, not in their labels.
+- **Act, then travel if needed.** Pub opens SShop's `/shop` from wherever you are and never teleports; Creeper joins or leaves the pit. Venue buttons carry live state in their tooltips, not in their labels.
 - **Services.** **Profile** merges points, balance/rank, combat counters, pub records and marriage status into one read-only page. **Settings** splits into **Display** (sidebar, tab list, nametag points, action bar, arrival titles) and **Feedback** (sounds, rickroll reduced motion, rickroll opt-out), each with Save and Cancel.
 - **Spleens.** The Spleens tile links the third-party plugins: **Shop** (`/shop`, including the Engagement Ring), **Roulette** (`/sroulette open`), **Parkour** (`/sparkour list`) and **Plinko help** for `splinko.admin`; the Plinko/baccarat/roulette boards themselves stay physical in the casino.
-- **Shortcuts.** `/guab <tile>` jumps straight to a tile and tab completion lists the visible ids (`pub`, `casino`, `creeper`, `services`, `spleens`). The whole menu needs `guab.menu.use`.
+- **Shortcuts.** `/guab <tile>` jumps straight to a tile and tab completion lists the visible ids (`pub`, `creeper`, `services`, `spleens`). The whole menu needs `guab.menu.use`.
 - **Safety.** `/guab` never yanks you out of a live pit, blackjack hand, cinema show or wedding; the relevant button becomes **Leave** or **Resume** instead.
 
-## Casino event
+## Casino (retired venue)
 
-The casino is a walk-in venue for the one-night event. `GuabGambling` builds it and MineGames powers it.
+The casino hall is retired as a player venue; the build and the felt blackjack table stay for now. `GuabGambling` still owns the hall and MineGames powers its boards. Players reach blackjack with `/blackjack`, which seats them at the table; the hall itself is closed to walk-ins.
 
 ### Setup
 
@@ -237,19 +238,16 @@ The casino is a walk-in venue for the one-night event. `GuabGambling` builds it 
    `/casino build` **preserves** the hand-built Wetherspoons footprint (`x -24..-16`, `z -16..-10`); it does not create the pub. On a fresh world the pub must be built manually or restored from a snapshot, and the command's output says `pub area preserved`. Without `--guides` the finished venue shows clean station labels; rebuild without the flag to hide the setup text again.
 
 3. Stand on each pad below and run its create command.
-4. Open the event with `/casino open`, or set `event.enabled: true` under `GuabGambling` and run `/casino reload`.
+4. The event gate is normally closed now: leave `event.enabled: false`. Staff can still enter for maintenance with `/casino enter`.
 
 `/casino open` and `/casino close` are admin-only; they flip and save
-`event.enabled`, reload the plugin and broadcast the change. `/casino close`
-blocks new blackjack hands and the dealer, but hands already in play can still
-hit, stand or double and settle normally. `/casino status` is also admin-only
+`event.enabled`, reload the plugin and broadcast the change. The gate only
+controls walking into the hall: blackjack is governed by `blackjack.enabled`,
+so `/blackjack` keeps working while the hall is closed. `/casino status` is also admin-only
 and reports the world, event, blackjack enabled/disabled state, active hands,
 dealer, MineGames, Vault and the points ledger.
 
-Players then walk in with `/casino` (alias `/gcasino`). `/casino leave` (alias `/casino exit`)
-closes any open inventory and returns them to `venue.exit-*`, or the default
-world spawn when that is blank. The venue blocks non-admin building and cancels
-damage and hunger.
+Players no longer walk in with `/casino`; with the gate closed they get "The casino is closed tonight." Staff with `guab.casino.admin` keep the admin override. `/blackjack` deals with new hands by seating the player at the first table seat, so no lobby visit is needed. `/casino leave` (alias `/casino exit`) still closes any open inventory and returns them to `venue.exit-*`, or the default world spawn when that is blank. The venue blocks non-admin building and cancels damage and hunger.
 
 ### Station pads
 
@@ -265,7 +263,7 @@ All pads are in the `guab_casino` world at `y=65` (relative to `0, 64, 0`).
 
 ### Blackjack
 
-The blackjack table is a physical felt table in the casino hall, with a **Mannequin** dealer behind it (`-5.5, 65, -13` by default, outside the pub). The table seats three. Right-click the dealer or a seat to sit down and open the compact **bet dialog**: **Last bet**, **Min**, **All in**, **Custom bet** and **Deal**. During a live hand the same click reopens the **hand dialog** with **Hit**, **Stand**, **Double** (when legal) and **Close**; after a result it offers **Deal again** or **Change bet**. New hands need the event open and the player at the table; another activity always wins.
+The blackjack table is a physical felt table in the casino hall, with a **Mannequin** dealer behind it (`-5.5, 65, -13` by default, outside the pub). The table seats three. Right-click the dealer or a seat to sit down and open the compact **bet dialog**: **Last bet**, **Min**, **All in**, **Custom bet** and **Deal**. During a live hand the same click reopens the **hand dialog** with **Hit**, **Stand**, **Double** (when legal) and **Close**; after a result it offers **Deal again** or **Change bet**. New hands only need `blackjack.enabled`; `/blackjack` seats an idle player at the first chair, while a live hand, a dead player and another activity are never moved.
 
 - **The felt.** Cards use generated `guab:card_*` models and slide out of the shoe; chips stack on the felt per seat; red/black suits and a real card back are drawn; dealer/player totals float beside each hand.
 - **Bet entry.** Quick stakes cover the usual amounts; **Custom bet** opens a text field for any exact 64-bit stake (`1,000` is accepted). The typed bet is validated against the minimum, maximum and live balance instead of being silently clamped. Deal re-checks the table and balance, and a rejected bet stays in the field so it can be corrected.
@@ -366,7 +364,7 @@ only replace the `guab-*` jars and leave these alone.
   count. The setting is clamped to 1–64; a missing, zero, negative or non-numeric
   value falls back or clamps. Existing marked arenas are kept even above the preference: the limit
   only drives new seed selection, and the log says when a marked arena was kept.
-  The square border is clamped to 16–1024 blocks (180 by default), hard
+  The square border is clamped to 16–1024 blocks (96 by default), hard
   difficulty, no structures, no natural mobs, block drops off, keep-inventory
   from `battlepit.keep-inventory` (true by default) and immediate respawn.
   Explosions and water behave normally, so craters are real. The validated land
@@ -375,6 +373,13 @@ only replace the `guab-*` jars and leave these alone.
   60% of the border, at least 18 blocks from every other fighter, and grants 4
   seconds of spawn protection (cancelled early if you attack). Deaths respawn
   immediately with a fresh kit at another random safe spot.
+- **Gamemodes and watching.** Joining from Creative, Adventure or Spectator
+  (without the staff permission) switches you to Survival for the fight, with
+  flight off; your original mode and flight return when you leave. Staff in
+  Spectator with `guab.battlepit.spectate` watch from above without fighter
+  state, kit or combat, and `/pit leave` returns them. Changing a fighter's
+  gamemode mid-session converts Spectator staff into a watcher and ejects any
+  other mode change.
 - **Scoring.** Kills pay **50**, deaths cost **25**, and the action bar carries
   the current streak, fighter count and shield time. Kills broadcast the weapon
   (`bow`, `creeper`, `tnt`, `explosion` or the held item) and pay bounties on top.
@@ -486,11 +491,11 @@ noted in its section above).
 | `/settings` | `/prefs`, `/preferences` | core | Open the split settings menu (`summary` for chat) |
 | `/stats` | `/tracker`, `/records` | core | Player stats and leaderboards |
 | `/spawn` | `/sp`, `/lobby` | core | Teleport to spawn |
-| `/guab` | `/menu`, `/hub` | core | Open the travel menu or jump to a tile (Pub, Casino, Creeper PvP, Services, Spleens) |
+| `/guab` | `/menu`, `/hub` | core | Open the travel menu or jump to a tile (Pub, Creeper PvP, Services, Spleens) |
 | `/guabcore` | `/gcore` | core | Save, status and config reload (op) |
 | `/guabblocks` | — | blocks | Add/remove/inspect/test/set/list/tp/reload prank blocks (admin) |
-| `/casino` | `/gcasino` | gambling | Enter/leave, build, setup, dispatch, setspawn, status, snapshot, reload, open/close |
-| `/blackjack` | `/bj`, `/21` | gambling | Deal a hand, `again`, hit/stand/double/history, `setdealer` |
+| `/casino` | `/gcasino` | gambling | Staff entry, leave, build, setup, dispatch, setspawn, status, snapshot, reload, open/close |
+| `/blackjack` | `/bj`, `/21` | gambling | Seat yourself and deal, `again`, hit/stand/double/history, `setdealer` |
 | `/guabitems` | `/gi` | items | Give items, reload, `tapinfo`/`status`/`shelf`, export beer stock (admin) |
 | `/pints` | — | items | Pint count and leaderboard |
 | `/beer` | `/pint`, `/spoons` | items | List branded pints and show your drinking stats |
@@ -529,6 +534,7 @@ The gameplay permissions are enforced in code as well as on the commands, so a p
 | `guab.casino.admin` | op | `/casino open\|close\|build\|setup\|dispatch\|setspawn\|status\|snapshot\|reload` and `/blackjack setdealer` |
 | `guab.casino.build` | op | Changing blocks inside `guab_casino` |
 | `guab.battlepit.use` | true | Join/leave, status and session stats for the battle pit |
+| `guab.battlepit.spectate` | op | Watch the pit in Spectator without fighting |
 | `guab.battlepit.admin` | op | `setexit`, `kick`, `purge`, `reset` and `reload` |
 | `guab.battlepit.bounty` | true | `/battlepit bounty <player> <amount>` |
 | `guab.marriage.admin` | op | `/marriagering give [player]` and `/marriagering export` |

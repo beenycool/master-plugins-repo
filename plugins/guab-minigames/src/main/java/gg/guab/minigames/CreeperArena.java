@@ -41,6 +41,7 @@ import java.util.stream.Stream;
 public final class CreeperArena {
 
     private static final double DEFAULT_CENTER = 0.5;
+    private static final double DEFAULT_BORDER_SIZE = 96.0;
     private static final int BIOME_SEARCH_RADIUS = 2048;
     private static final double DESERT_CENTRE_RADIUS = 64.0;
     private static final double DESERT_WIDE_RADIUS = 128.0;
@@ -238,9 +239,9 @@ public final class CreeperArena {
     }
 
     public double borderSize() {
-        double configured = plugin.getConfig().getDouble("creeper.border-size", 180.0);
+        double configured = plugin.getConfig().getDouble("creeper.border-size", DEFAULT_BORDER_SIZE);
         if (!Double.isFinite(configured)) {
-            configured = 180.0;
+            configured = DEFAULT_BORDER_SIZE;
         }
         return Math.min(MAX_BORDER_SIZE, Math.max(MIN_BORDER_SIZE, configured));
     }

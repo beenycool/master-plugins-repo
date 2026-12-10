@@ -22,7 +22,7 @@ The loop: **minigames earn points → gambling risks them → items and blocks a
 
 **What it does:** the shared foundation. Holds the 64-bit player points ledger, stats, HUD, preferences, the cross-plugin activity ledger and the native `/guab` hub. Every other plugin depends on it.
 
-Status: live. `PointsService` is registered, `/points` and `/points top` work, the ledger backs the Vault economy, and the sidebar carries a top-3 leaderboard. Balances flush every 60 seconds; ledger reasons travel on events and persist to `history/<uuid>.yml`. `ActivityService` is the sanctioned "is this player busy?" state. `HubService`/`HubTile` now backs `/guab` and `/menu` with a five-button travel menu (Pub, Casino, Creeper PvP, Services, Spleens); Services merges points/stats/pub records/marriage into a Profile page and splits settings into Display/Feedback. Joining is quiet for returning players; only first-timers get the welcome line.
+Status: live. `PointsService` is registered, `/points` and `/points top` work, the ledger backs the Vault economy, and the sidebar carries a top-3 leaderboard. Balances flush every 60 seconds; ledger reasons travel on events and persist to `history/<uuid>.yml`. `ActivityService` is the sanctioned "is this player busy?" state. `HubService`/`HubTile` now backs `/guab` and `/menu` with a four-button travel menu (Pub, Creeper PvP, Services, Spleens); Services merges points/stats/pub records/marriage into a Profile page and splits settings into Display/Feedback. Joining is quiet for returning players; only first-timers get the welcome line.
 
 - [x] 64-bit `PointsService` interface: `get`, `set`, `add`, `take`, `transfer`, `top`
 - [x] YAML-backed store (`points.yml`), clamp at zero, loads old int values
@@ -43,7 +43,7 @@ Status: live. `PointsService` is registered, `/points` and `/points top` work, t
 - [x] `ActivityFlags` suppression for pranks, rickroll, kill plane, spouse PvP and HUD sections
 - [x] `HudChannel` priority stack with queued lower-priority messages
 - [x] Config-driven `hud.areas.<world>`, `hud.arrival.worlds`, first-visit titles and quiet returning joins
-- [x] `HubService`/`HubTile` registry and `/guab`/`/menu` with a five-button travel menu (Pub, Casino, Creeper PvP, Services, Spleens)
+- [x] `HubService`/`HubTile` registry and `/guab`/`/menu` with a four-button travel menu (Pub, Creeper PvP, Services, Spleens)
 - [x] Services > Settings with Display/Feedback pages, Save/Cancel and immediate HUD refresh
 - [x] Services > Profile merging points, stats, pub records and marriage status
 
@@ -93,7 +93,7 @@ Status: live. PDC-tagged items, Gale Charge, Cloud Step, Mannequin bartender fla
 
 **What it does:** the 5% joke. A tagged block sends the victim to a hidden cinema, locks them in spectator, and plays the rickroll video and song, then puts them back exactly where they were.
 
-Status: live. 30-second show cut from 0:10 of the one-minute video, 12 fps, shared 256-color palette, synced lyrics, notched boss bar, brighter cinema, disconnect restore, and a 5%/5 min trigger. Natural triggers are suppressed through `ActivityService`; the cinema holds a `CINEMA` lease for the whole show and `trigger.ignore-worlds` is a deprecated fallback. Shows are counted in the shared stats tracker.
+Status: live. 30-second show cut from the start of the one-minute video, 12 fps, shared 256-color palette, synced lyrics, notched boss bar, brighter cinema, disconnect restore, and a 5%/5 min trigger. Natural triggers are suppressed through `ActivityService`; the cinema holds a `CINEMA` lease for the whole show and `trigger.ignore-worlds` is a deprecated fallback. Shows are counted in the shared stats tracker.
 
 - [x] 5% trigger block, per-player cooldown (300s)
 - [x] `/rickroll setblock`, `remove`, `test`, `stop`, `stopall`, `pause`, `resume`, `status`, `pack`, `verify`, `reload`
@@ -107,7 +107,7 @@ Status: live. 30-second show cut from 0:10 of the one-minute video, 12 fps, shar
 - [x] SHA-1 verification, frame count/fps/duration via `pack.properties`
 - [x] Spectator lock, per-player midnight, restore on stop/quit/restart
 - [x] Fallback when the pack is declined
-- [x] 30-second show from 0:10 (single cut, 12 fps, shared 256-color palette)
+- [x] 30-second show from 0:00 (single cut, 12 fps, shared 256-color palette)
 - [x] Synced lyrics on the action bar (LRC timestamps)
 - [x] Boss-bar countdown timer (0:30 to 0:00, notched)
 - [x] `ActivityService` suppression for casino tables, Creeper PvP, weddings and the cinema
@@ -125,7 +125,7 @@ Status: live. 30-second show cut from 0:10 of the one-minute video, 12 fps, shar
 
 **What it does:** the point sink. A walk-in casino for the one-night event: MineGames runs the physical tables (slots, mines, chicken, mob fights, dice) on top of the Guab points ledger, inside a venue built by this plugin.
 
-Status: live in production. Venue built, all five station types placed, event open, points flowing through Vault. The blackjack table is now a physical felt table with a Mannequin dealer, card/chip/total displays, quick bets plus a custom-bet page, a dealer/seat hand dialog (Hit/Stand/Double, then Deal again/Change bet) and hotbar controls; the legacy 54-slot chest GUI is gone. The Casino hub tile teleports into the hall when outside and shows open/hands/dealer state; a live hand or an existing casino visitor is not moved. `/casino close` stops new hands and the dealer while in-flight hands finish.
+Status: retired as a player venue (phase 1). The hall is closed to walk-ins (`event.enabled: false`), the Casino hub tile is off (`hub.tile: false`) and the venue is staff-entry only. Blackjack survives independently of the venue gate: `/blackjack` seats an idle player at the felt table, and in-flight hands still finish. The blackjack table is now a physical felt table with a Mannequin dealer, card/chip/total displays, quick bets plus a custom-bet page, a dealer/seat hand dialog (Hit/Stand/Double, then Deal again/Change bet) and hotbar controls; the legacy 54-slot chest GUI is gone. The Casino hub tile is retired; blackjack is reached with `/blackjack`, which seats an idle player at the table. The venue gate no longer stops new hands; in-flight hands still finish.
 
 - [x] Load `PointsService` from GuabCore
 - [x] Vault economy bridge so MineGames spends and refunds Guab points
@@ -140,13 +140,14 @@ Status: live in production. Venue built, all five station types placed, event op
 - [x] Retune chicken: 4.6x colour bonus, live multiplier and pickups, offline winners paid
 - [x] Felt blackjack table: Mannequin dealer, three seats, card/chip/total displays and bet dialog
 - [x] Quick bets plus a custom-bet page for the full 64-bit range, min/max/balance validation and deal-time re-checks
-- [x] Casino `/guab` tile with travel, native dialog and live open/hands/dealer status
+- [x] Casino `/guab` tile (retired with the venue; `hub.tile: true` restores it)
 - [x] Hotbar `1` hit / `2` stand / `3` double / `9` again
 - [x] `/bj again` (no separate `/new` command); the legacy chest GUI was removed
-- [x] `/casino leave|exit`, `/casino open|close` and closed-event gating for new hands/dealer
+- [x] `/casino leave|exit`, `/casino open|close` (staff entry gate; blackjack no longer gated by the venue)
 - [x] `/casino snapshot [list]` flushes GuabCore first and lists existing snapshots
 - [ ] Rehearse with two accounts, including a disconnect mid-round refund
-- [ ] Teardown: remove stations, close the casino
+- [x] Phase 1: Casino tile off, venue gate closed to players, blackjack decoupled from the gate and `/blackjack` auto-seats
+- [ ] Phase 2: remove or relocate the stations and the hall build
 
 Event-night ops: pause auto-deploy with `.deploy-paused`, snapshot `points.yml`, and close with `/casino close` (or `event.enabled: false` + `/casino reload`).
 
@@ -156,7 +157,7 @@ Event-night ops: pause auto-deploy with `.deploy-paused`, snapshot `points.yml`,
 
 Status: live. The Creeper Pit runs in the disposable `guab_creeper` vanilla-terrain world, now centred on a flat desert patch by default, with a clamped square border, explicit anchor, random safe spawns, charged creeper eggs, auto-primed TNT, a rebalanced kit, kill restock and saved inventories. The arena regenerates after two minutes empty or on `/pit reset`.
 
-- [x] Disposable `guab_creeper` world: fresh seed, 180 border, hard, no structures, no mobs, block drops off
+- [x] Disposable `guab_creeper` world: fresh seed, 96 border, hard, no structures, no mobs, block drops off
 - [x] Desert-centred arena by default (`creeper.biome: any` opt-out), whole-arena 9×9/11×11 height sampling, inclusive 15/16 preference, 1–64 clamp, existing arenas kept, explicit anchor and 16–1024 border clamp
 - [x] Keep-inventory from config and immediate respawn
 - [x] Random safe surface spawns, 18-block spacing and 4s spawn protection
@@ -202,16 +203,16 @@ Status: implemented and built. The proposal is a right-click item with an Accept
 
 Done in this pass:
 
-- **Core:** native `/guab`/`/menu` hub moved into `guab-core` (`HubService`/`HubTile`) with a five-button travel menu; Services > Profile plus split Display/Feedback Settings pages carrying the eight boolean toggles. The old items-side `GuabMenuCommand`/`GuabMenuDialog` are gone.
+- **Core:** native `/guab`/`/menu` hub moved into `guab-core` (`HubService`/`HubTile`) with a four-button travel menu (the Casino tile is retired); Services > Profile plus split Display/Feedback Settings pages carrying the eight boolean toggles. The old items-side `GuabMenuCommand`/`GuabMenuDialog` are gone.
 - **Items:** style signature effects with ABV scaling, reworked tiers, hangover, amber particles, persistent `Tipsy · 3.4u` pill (`beer.status-bar`, suppressed in the pit/cinema), and the Pub hub tile. The tile opens SShop `/shop`; the bar purchase menu and its purchase paths are gone. Beer debug logging removed.
-- **Gambling:** Casino hub tile teleports into the hall when outside and opens its compact dialog; blackjack quick bets plus a custom-bet page with 64-bit validation and deal-time re-checks; the legacy chest GUI was removed, and live hands now use a dealer/seat dialog with Hit/Stand/Double plus Deal again/Change bet after a result.
-- **Minigames:** desert-centred arena by default (`any` opt-out), whole-arena 9×9/11×11 height sampling with the inclusive 15/16 preference and 1–64 clamp (existing arenas kept), explicit anchor, 16–1024 border clamp and a `/pit status` centre/biome line; creeper eggs keep the configured 1.5s fuse.
+- **Gambling:** Casino hub tile retired and the venue gate closed to walk-ins; blackjack quick bets plus a custom-bet page with 64-bit validation and deal-time re-checks; the legacy chest GUI was removed, and live hands now use a dealer/seat dialog with Hit/Stand/Double plus Deal again/Change bet after a result.
+- **Minigames:** 96-block default border, staff Spectator watching and forced-Survival gamemode handling; desert-centred arena by default (`any` opt-out), whole-arena 9×9/11×11 height sampling with the inclusive 15/16 preference and 1–64 clamp (existing arenas kept), explicit anchor, 16–1024 border clamp and a `/pit status` centre/biome/border line; creeper eggs keep the configured 1.5s fuse.
 - **Minigames kit:** sword/shield unbreakable, armour/bow/crossbow/golden pickaxe/netherite axe breakable, all armour Protection III with the lower IV/III enchant set.
 - **Marriage:** read-only Marriage section added to the core Profile page; the old hub tile was removed.
 
 Remaining:
 
-- Live server verification of the five-button hub, the Pub tile → SShop `/shop` handoff, the new beer effects/status pill, the desert arena and the blackjack action dialog.
+- Live server verification of the four-button hub, the Pub tile → SShop `/shop` handoff, the new beer effects/status pill, the desert arena and the blackjack action dialog.
 - Rehearse the live slots, mines, chicken, fight and blackjack stations with two accounts.
 - Rebuild the rickroll pack from the current media and deploy the new SHA-1/hash; finish the screen/show QA.
 

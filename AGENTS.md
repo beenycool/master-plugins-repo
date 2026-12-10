@@ -76,15 +76,17 @@ The hub is **owned by `guab-core`**: `GuabCore/plugin.yml` declares `/guab`
 registered in the services manager. Do not redeclare `/guab` in a feature
 plugin.
 
-- The travel menu has five buttons: **Pub**, **Casino**, **Creeper PvP**,
-  **Services** and **Spleens**. Core owns Services and Spleens; the other
-  plugins register their venue tile from `onEnable` and unregister it in
-  `onDisable`.
+- The travel menu has four buttons: **Pub**, **Creeper PvP**, **Services** and
+  **Spleens**. The **Casino** tile is retired with the venue: `guab-gambling`
+  registers it only when `hub.tile: true`, so the default install has no casino
+  button and no casino custom-click handling. Core owns Services and Spleens;
+  the other plugins register their venue tile from `onEnable` and unregister it
+  in `onDisable`.
 - `HubTile` is an immutable record: id, order, icon/label/tooltip/visibility and
   a live status supplier. Ids are lower-case `[a-z0-9][a-z0-9._-]{0,47}`;
   duplicate ids from another plugin are rejected and every tile owned by a
   disabling plugin is dropped. The dialog caps at six visible tiles, so the
-  five-button menu fits with room to spare.
+  four-button menu fits with room to spare.
 - Tiles open **native dialogs**, not commands. The Pub and Spleens tiles are the
   only exceptions: they dispatch the third-party command because SShop and
   SpleensUtils expose no API. Core handlers use `HubAction.Core`; feature
@@ -92,8 +94,10 @@ plugin.
   listen for `PlayerCustomClickEvent`. `/guab <tile>` and a real button click
   share the same activation path, so never route a first-party tile through
   `performCommand`.
-- Pub opens SShop's `/shop` **without teleporting**; Casino teleports first and
-  then opens its compact dialog, and Creeper joins/leaves the pit. Live state
+- Pub opens SShop's `/shop` **without teleporting**; Creeper joins/leaves the
+  pit. The casino venue is closed to players (`event.enabled: false`, staff
+  admin override only); blackjack is reached with `/blackjack`, which seats the
+  player at the felt table. Live state
   belongs in the tile tooltip, not the label. The menu must not yank a player out
   of a live pit, blackjack hand, cinema show or wedding; the relevant button
   becomes Leave/Resume.
@@ -123,11 +127,17 @@ plugin.
   non-numeric input falls back or clamps. Existing marked arenas are kept even
   above the preference — the limit only drives new seed selection, and the log
   says so. `any` keeps the historical `0.5, 0.5`
-  normal-terrain centre. The square border is clamped to **16–1024** blocks.
-  `/pit status` reports the centre, biome and anchor.
+  normal-terrain centre. The square border is clamped to **16–1024** blocks and
+  defaults to **96**. `/pit status` reports the centre, biome, border and anchor.
 - Creeper spawn eggs prime a charged creeper with a **1.5s fuse**
   (`creeper.fuse-ticks: 30`), not an instant blast; placed TNT stays credited
   with `creeper.tnt-fuse-ticks: 40`.
+- Gamemodes are handled on join: Creative/Adventure/non-staff Spectator become
+  **Survival** with flight off, and the original mode/flight is restored on every
+  exit path (leave, kick, purge, auto-leave, quit, disable, reset). Staff in
+  Spectator with `guab.battlepit.spectate` watch without fighter state, kit or
+  combat. A fighter who changes mode is converted to a watcher (Spectator staff)
+  or ejected on the next tick; do not let creative/spectator combat continue.
 - Kit breakability is deliberate: sword and shield are **unbreakable**; armour,
   bow, crossbow, golden pickaxe and netherite axe are **breakable**. Enchants:
   sword Sharpness IV/Knockback I/Sweeping Edge II/Unbreaking II; armour
@@ -229,7 +239,7 @@ python3 tools/check-docs.py          # non-fatal: README vs plugin.yml coverage
 python3 tools/build-guab-hud-assets.py          # regenerate pack/hud assets
 sudo python3 tools/build-guab-items-pack.py     # build both zips, print SHA-1s
 sudo tools/build-rickroll-pack.sh <video.mp4>   # build the rickroll pack
-python3 tools/trim-rickroll-pack.py --start 10 --duration 30 --out /tmp/rickroll.zip  # recut an installed pack
+python3 tools/trim-rickroll-pack.py --start 0 --duration 30 --out /tmp/rickroll.zip  # recut an installed pack
 python3 tools/merge-sshop-beer.py --shop shop.yml --beers beer-shop.yml  # merge exported pints
 ```
 
@@ -310,8 +320,8 @@ Then copy both zips into the pack directory (`PACK_DIR` in `.env`, served at
 rickroll plugin's `pack.properties` SHA-1 must match `rickroll.zip`. A mismatched
 hash makes clients reject the pack (they silently play without textures).
 
-The current show is a **30-second cut starting 0:10 into the one-minute video**
-(song 0:29–0:59). `tools/trim-rickroll-pack.py --start 10 --duration 30` recuts
+The current show is a **30-second cut from the start of the one-minute video**
+(song 0:19–0:49). `tools/trim-rickroll-pack.py --start 0 --duration 30` recuts
 an installed pack when the source MP4 is unavailable; it renumbers frames,
 trims the audio and writes matching `pack.properties`. `pack.file` is relative
 (`resourcepack/rickroll.zip`) and `/rickroll verify` needs that local copy on the
@@ -421,13 +431,14 @@ Current live facts (verified 2026-12-10):
   `guab_creeper` arena. `guab_darts` was deleted on 2026-12-10.
 - Data lives in the PebbleHost server root (`plugins/`, `world*`,
   `server.properties`, `logs/latest.log`), not `/opt/guab-server`.
-- `logs/latest.log` currently ends with `Done (10.769s)` from the 2026-12-10
-  show recut. If RCON refuses the connection, the instance is offline — start
-  it from the panel first.
+- `logs/latest.log` currently ends with `Done (10.714s)` from the 2026-12-10
+  hub/profile/casino deploy. If RCON refuses the connection, the instance is
+  offline — start it from the panel first.
 - `resource-pack-sha1` currently matches `guab-items.zip`
   (`9958af43e39a0fcc6c00aef86ff6d737f4b48090`); the live
   `plugins/GuabRickroll/pack.properties` SHA-1 matches the served `rickroll.zip`
-  (`06ac113e270ea3cd1f8937d40ceafd74f7600438`, 360 frames @ 12 fps, 30 s).
+  (`897571666a85d7de3a38b8ae740aad51e11efdf2`, 360 frames @ 12 fps, 30 s,
+  cut from 0:00).
   Re-check both after any pack build.
 - Latest deploy (2026-12-10) replaced six jars: core, items, gambling, marriage,
   minigames and rickroll. All uploaded jar MD5s matched the local builds;
@@ -437,9 +448,14 @@ Current live facts (verified 2026-12-10):
   so all four Creeper armour pieces are Protection III and breakable
   (`guab-minigames-0.2.0.jar.bak-20261210-armour`), then the minigames and
   rickroll jars were refreshed again: armour is Protection III only (no
-  Unbreaking/Feather Falling) and the show is the 30-second 0:10 recut
+  Unbreaking/Feather Falling) and the show is the 30-second 0:00 recut
   (`guab-minigames-0.2.0.jar.bak-20261210-prot3only`,
   `guab-rickroll-0.2.0.jar.bak-20261210-show30`).
+- Casino phase 1 is live: no `/guab` Casino tile (`hub.tile: false`), the venue
+  gate is closed to players (`event.enabled: false`, staff admin entry remains),
+  and blackjack still runs: `/blackjack` seats an idle player at the felt table.
+  `/pit status` reports **border 96**; the arena centre stayed at
+  `-287.5/-143.5`.
 - SShop loaded **18 items**: the 16 branded pints in product slots 2–17, Wind
   Charge in 0 and the Engagement Ring in 1; decor preserved. `/shop reload`
   succeeds. The beer stock lives in `plugins/SShop/shop.yml`; `beer-shop.yml` is
@@ -460,7 +476,18 @@ Current live facts (verified 2026-12-10):
   `server.properties.bak-20261210-pack`,
   `plugins/GuabRickroll/{config.yml,pack.properties}.bak-20261210-show30`, and
   the dated pack backups in `PACK_DIR` (`guab-items.zip.bak-20261210-beer`,
-  `rickroll.zip.bak-20261210-pack`, `rickroll.zip.bak-20261210-show30`).
+  `rickroll.zip.bak-20261210-pack`, `rickroll.zip.bak-20261210-show30`,
+  `rickroll.zip.bak-20261210-show10`).
+- 2026-12-10 20:10 deploy backups: `guab-core-0.2.0.jar.bak-20261210-profilehub`,
+  `guab-items-0.2.0.jar.bak-20261210-quiz`,
+  `guab-minigames-0.2.0.jar.bak-20261210-border96`,
+  `guab-gambling-0.2.0.jar.bak-20261210-casino-phase1`,
+  `guab-rickroll-0.2.0.jar.bak-20261210-show0`,
+  `GuabCore/config.yml.bak-20261210-hub4`,
+  `GuabMinigames/config.yml.bak-20261210-border96`,
+  `GuabRickroll/{config.yml,pack.properties}.bak-20261210-show0`,
+  `GuabGambling/config.yml.bak-20261210-casino-phase1`, and the live server-root
+  `resourcepack/rickroll.zip.bak-20261210-show10`.
 
 ## 10. This workstation / media host
 

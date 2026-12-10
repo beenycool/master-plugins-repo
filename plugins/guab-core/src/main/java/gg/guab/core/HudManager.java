@@ -27,6 +27,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Per-player sidebar and tab-list header: the balance, the online count and whatever
@@ -41,6 +43,9 @@ import java.util.UUID;
 public final class HudManager implements Listener {
 
     private static final LegacyComponentSerializer LEGACY = LegacyComponentSerializer.legacyAmpersand();
+
+    /** Slot number in a {@code %topN%} sidebar token. */
+    private static final Pattern TOP_TOKEN = Pattern.compile("%top(\\d+)%");
 
     private final GuabCorePlugin plugin;
     private final PointsService points;
@@ -275,12 +280,19 @@ public final class HudManager implements Listener {
     }
 
     private HudTokens tokens(Player player, ActivityService.ActivityFlags flags) {
+        UUID id = player.getUniqueId();
+        long balance = points.get(id);
+        int rank = points.rank(id);
+        int shownTop = topSlots(
+                plugin.getConfig().getStringList("hud.scoreboard.lines"));
         HudTokens tokens = new HudTokens()
                 .put("%player%", player.getName())
-                .put("%points%", formatNumber(points.get(player.getUniqueId())))
-                .put("%deaths%", String.valueOf(stats.get(player.getUniqueId(), StatsService.DEATHS)))
+                .put("%points%", formatNumber(balance))
+                .put("%rank%", rank > 0 ? String.valueOf(rank) : "")
+                .put("%rankline%", rankLine(rank, balance, shownTop))
+                .put("%deaths%", String.valueOf(stats.get(id, StatsService.DEATHS)))
                 .put("%voiddeaths%",
-                        String.valueOf(stats.get(player.getUniqueId(), StatsService.VOID_DEATHS)))
+                        String.valueOf(stats.get(id, StatsService.VOID_DEATHS)))
                 .put("%online%", String.valueOf(Bukkit.getOnlinePlayers().size()))
                 .put("%area%", areaName(player, flags));
         List<Map.Entry<UUID, Long>> ranking = points.top(3);
@@ -288,6 +300,80 @@ public final class HudManager implements Listener {
             tokens.put("%top" + (i + 1) + "%", topLine(ranking, i));
         }
         return tokens;
+    }
+
+    /**
+     * How many top entries the configured sidebar already displays: the largest
+     * N referenced by a {@code %topN%} token, capped at the three entries the
+     * HUD supplies. Zero when the template has no top token at all.
+     */
+    static int topSlots(List<String> templates) {
+        int slots = 0;
+        if (templates == null) {
+            return 0;
+        }
+        for (String template : templates) {
+            if (template == null) {
+                continue;
+            }
+            Matcher matcher = TOP_TOKEN.matcher(template);
+            while (matcher.find()) {
+                try {
+                    slots = Math.max(slots, Math.min(Integer.parseInt(matcher.group(1)), 3));
+                } catch (NumberFormatException ignored) {
+                    // An absurdly large slot number is not a real top entry.
+                }
+            }
+        }
+        return slots;
+    }
+
+    /**
+     * The extra sidebar line for a player outside the displayed top entries.
+     * Empty when the rank is unknown or already on the board.
+     */
+    static String rankLine(int rank, long balance, int shownTop) {
+        if (rank <= 0 || rank <= Math.max(0, shownTop)) {
+            return "";
+        }
+        return "&7#" + rank + " &fYou &8· &6" + formatNumber(balance);
+    }
+
+    /**
+     * A line that is only {@code %rankline%} disappears when there is no rank
+     * line to show. Legacy colours are ignored on both sides, so
+     * {@code &7%rankline%} behaves like the bare token. Other config lines keep
+     * their existing behaviour.
+     */
+    static boolean dropRankLine(String template, String rendered) {
+        if (template == null) {
+            return false;
+        }
+        String token = stripLegacyFormatting(template).trim();
+        String plain = stripLegacyFormatting(rendered);
+        return token.equals("%rankline%") && plain.isBlank();
+    }
+
+    /** Removes legacy colour/style code pairs, leaving the visible text. */
+    static String stripLegacyFormatting(String text) {
+        if (text == null || text.isEmpty()) {
+            return "";
+        }
+        StringBuilder plain = new StringBuilder(text.length());
+        for (int i = 0; i < text.length(); i++) {
+            char value = text.charAt(i);
+            if ((value == '&' || value == '\u00A7')
+                    && i + 1 < text.length() && isLegacyCode(text.charAt(i + 1))) {
+                i++;
+                continue;
+            }
+            plain.append(value);
+        }
+        return plain.toString();
+    }
+
+    private static boolean isLegacyCode(char value) {
+        return "0123456789abcdefklmnorABCDEFKLMNOR".indexOf(value) >= 0;
     }
 
     private static String formatNumber(long value) {
@@ -564,7 +650,13 @@ public final class HudManager implements Listener {
             List<Boolean> pointsFlags = new ArrayList<>(raw.size());
             boolean baseHasPoints = false;
             for (String template : raw) {
-                lines.add(tokens.apply(template));
+                String rendered = tokens.apply(template);
+                // A bare %rankline% vanishes entirely for the players it does
+                // not apply to, so the sidebar never grows a blank row.
+                if (dropRankLine(template, rendered)) {
+                    continue;
+                }
+                lines.add(rendered);
                 boolean pointsLine = template.contains("%points%");
                 pointsFlags.add(pointsLine);
                 baseHasPoints |= pointsLine;
@@ -585,7 +677,13 @@ public final class HudManager implements Listener {
                     if (baseHasPoints && line.contains("%points%")) {
                         continue;
                     }
-                    providerLines.add(tokens.apply(line));
+                    String rendered = tokens.apply(line);
+                    // An empty rank line from a provider must not claim the
+                    // context block with a blank row.
+                    if (dropRankLine(line, rendered)) {
+                        continue;
+                    }
+                    providerLines.add(rendered);
                 }
                 if (!providerLines.isEmpty()) {
                     context.addAll(providerLines);

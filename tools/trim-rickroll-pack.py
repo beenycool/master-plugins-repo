@@ -7,7 +7,7 @@ this when the one-minute source MP4 is unavailable; a brand-new pack built with
 `tools/build-rickroll-pack.sh` from an already-trimmed clip (ffmpeg -ss 10 -t 30)
 produces the same layout.
 
-    tools/trim-rickroll-pack.py --pack rickroll.zip --start 10 --duration 30 \
+    tools/trim-rickroll-pack.py --pack rickroll.zip --start 0 --duration 30 \
         --out build/rickroll.zip --properties build/pack.properties
 
 The result is validated with `tools/verify-rickroll-pack.py`.

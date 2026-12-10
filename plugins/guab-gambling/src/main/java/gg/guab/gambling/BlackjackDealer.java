@@ -377,6 +377,33 @@ public final class BlackjackDealer implements Listener {
         return player != null && player.isOnline() && isSeated(player);
     }
 
+    /**
+     * Walks a player to the centre seat, facing the dealer. A player already at
+     * the table is left alone. Returns {@code false} without moving anyone when
+     * the table world is unavailable or the teleport is refused.
+     */
+    public boolean seat(Player player) {
+        if (player == null || !player.isOnline()) {
+            return false;
+        }
+        if (isAtTable(player)) {
+            return true;
+        }
+        Location origin = origin();
+        Location seat = worldLocation(TableGeometry.seatFeet(0));
+        if (origin == null || seat == null || seat.getWorld() == null) {
+            error(player, "The blackjack table is unavailable right now.");
+            return false;
+        }
+        seat.setDirection(origin.toVector().subtract(seat.toVector()));
+        if (!player.teleport(seat)) {
+            error(player, "Could not seat you at the blackjack table.");
+            return false;
+        }
+        player.setFallDistance(0.0f);
+        return true;
+    }
+
     private void removeOld(World world) {
         for (Entity entity : world.getEntities()) {
             if (entity.getPersistentDataContainer().has(tableKey, PersistentDataType.BYTE)) {
@@ -442,11 +469,6 @@ public final class BlackjackDealer implements Listener {
                     .append(Component.text("You need guab.casino.use to play blackjack.", NamedTextColor.GRAY)));
             return;
         }
-        if (!plugin.config().enabled()) {
-            player.sendMessage(Component.text("[Blackjack] ", NamedTextColor.RED)
-                    .append(Component.text("The casino is closed.", NamedTextColor.GRAY)));
-            return;
-        }
         if (!plugin.getConfig().getBoolean("blackjack.enabled", true)) {
             player.sendMessage(Component.text("[Blackjack] ", NamedTextColor.RED)
                     .append(Component.text("Blackjack is closed.", NamedTextColor.GRAY)));
@@ -476,6 +498,11 @@ public final class BlackjackDealer implements Listener {
     /** Called by the key listener after a successful action, for table feedback. */
     void chipSound(Player player) {
         player.playSound(player.getLocation(), "guab:chip_click", SoundCategory.PLAYERS, 0.45f, 1.1f);
+    }
+
+    private void error(Player player, String message) {
+        player.sendMessage(Component.text("[Blackjack] ", NamedTextColor.RED)
+                .append(Component.text(message, NamedTextColor.GRAY)));
     }
 
     @EventHandler

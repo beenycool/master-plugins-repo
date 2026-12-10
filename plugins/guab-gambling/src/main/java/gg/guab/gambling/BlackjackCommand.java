@@ -61,15 +61,17 @@ public final class BlackjackCommand implements CommandExecutor, TabCompleter {
                 newHand(player, java.util.Arrays.copyOfRange(args, 1, args.length));
             }
             default -> {
+                long bet;
+                try {
+                    bet = Long.parseLong(args[0]);
+                } catch (NumberFormatException exception) {
+                    error(sender, "Usage: /bj [<bet>|again|hit|stand|double|history|setdealer]");
+                    return true;
+                }
                 if (!openForPlay(player)) {
                     return true;
                 }
-                try {
-                    long bet = Long.parseLong(args[0]);
-                    blackjack.start(player, bet);
-                } catch (NumberFormatException exception) {
-                    error(sender, "Usage: /bj [<bet>|again|hit|stand|double|history|setdealer]");
-                }
+                blackjack.start(player, bet);
             }
         }
         return true;
@@ -93,17 +95,64 @@ public final class BlackjackCommand implements CommandExecutor, TabCompleter {
         blackjack.start(player, bet);
     }
 
-    /** New hands need both the event and the blackjack table to be open. */
+    /**
+     * New hands only need {@code blackjack.enabled}; the retired venue gate no
+     * longer applies. An idle player is walked to the first seat, while a live
+     * hand, a dead player and another activity are never moved.
+     */
     private boolean openForPlay(Player player) {
-        if (!plugin.config().enabled()) {
-            error(player, "The casino is closed. An admin can open it with /casino open.");
+        if (!player.hasPermission("guab.casino.use")) {
+            error(player, "You need guab.casino.use to play blackjack.");
             return false;
         }
         if (!plugin.getConfig().getBoolean("blackjack.enabled", true)) {
             error(player, "Blackjack is closed.");
             return false;
         }
-        return true;
+        SeatDecision decision = decideSeat(player.isOnline(), dealer.isAtTable(player),
+                blackjack.hasHand(player), player.isDead(),
+                blackjack.busyWithOtherActivity(player));
+        return switch (decision) {
+            case ALREADY_THERE, MID_HAND -> true;
+            case SEAT -> dealer.seat(player);
+            case OFFLINE -> false;
+            case DEAD -> {
+                error(player, "You cannot play blackjack while dead.");
+                yield false;
+            }
+            case BUSY -> {
+                error(player, "Finish what you are doing first.");
+                yield false;
+            }
+        };
+    }
+
+    /** What {@code /blackjack} should do before opening or starting a hand. */
+    enum SeatDecision {
+        ALREADY_THERE,
+        SEAT,
+        MID_HAND,
+        OFFLINE,
+        DEAD,
+        BUSY
+    }
+
+    /** Pure seating decision: only an online, idle player away from the table moves. */
+    static SeatDecision decideSeat(boolean online, boolean atTable, boolean hasHand,
+                                   boolean dead, boolean busyElsewhere) {
+        if (!online) {
+            return SeatDecision.OFFLINE;
+        }
+        if (dead) {
+            return SeatDecision.DEAD;
+        }
+        if (hasHand) {
+            return SeatDecision.MID_HAND;
+        }
+        if (busyElsewhere) {
+            return SeatDecision.BUSY;
+        }
+        return atTable ? SeatDecision.ALREADY_THERE : SeatDecision.SEAT;
     }
 
     private void info(CommandSender sender, String message) {

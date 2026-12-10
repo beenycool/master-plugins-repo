@@ -50,6 +50,11 @@ hud:
       - "&7Online &8» &f%online%"
       - ""
       - "&6#1 &f%top1% &8| &7#2 &f%top2%"
+      # %rankline% is the viewer's own place, shown only when they sit below
+      # the top entries above; the whole row disappears when it has nothing to
+      # say. %rank% on its own is the bare rank number, empty for unranked
+      # players.
+      - "%rankline%"
       - "&8Pub &f\uE001 &7/shop"
       - "&7Area &8» &f%area%"
 

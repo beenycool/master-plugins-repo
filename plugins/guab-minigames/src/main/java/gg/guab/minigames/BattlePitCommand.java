@@ -110,6 +110,10 @@ public final class BattlePitCommand implements CommandExecutor, TabCompleter {
         if (!names.isEmpty()) {
             info(sender, "In the pit: " + String.join(", ", names));
         }
+        List<String> watchers = pit.watcherNames();
+        if (!watchers.isEmpty()) {
+            info(sender, "Watching: " + String.join(", ", watchers));
+        }
     }
 
     /**
@@ -231,7 +235,7 @@ public final class BattlePitCommand implements CommandExecutor, TabCompleter {
             error(sender, "Player not online: " + args[1]);
             return;
         }
-        if (!pit.inPit(target)) {
+        if (!pit.inPit(target) && !pit.isWatching(target)) {
             error(sender, target.getName() + " is not in the battle pit.");
             return;
         }
@@ -244,8 +248,20 @@ public final class BattlePitCommand implements CommandExecutor, TabCompleter {
             error(sender, "You need guab.battlepit.admin to purge the pit.");
             return;
         }
-        int removed = pit.purge();
-        info(sender, "Purged " + removed + " battle pit fighter" + (removed == 1 ? "" : "s") + ".");
+        BattlePit.PurgeResult purged = pit.purge();
+        info(sender, purgeSummary(purged.fighters(), purged.watchers()));
+    }
+
+    /** One-line purge receipt covering fighters and watchers. */
+    static String purgeSummary(int fighters, int watchers) {
+        int f = Math.max(0, fighters);
+        int w = Math.max(0, watchers);
+        if (f + w == 0) {
+            return "The battle pit was already empty.";
+        }
+        return "Purged " + (f + w) + " from the pit: "
+                + f + " fighter" + (f == 1 ? "" : "s")
+                + ", " + w + " watcher" + (w == 1 ? "" : "s") + ".";
     }
 
     private void reset(CommandSender sender) {
@@ -253,10 +269,10 @@ public final class BattlePitCommand implements CommandExecutor, TabCompleter {
             error(sender, "You need guab.battlepit.admin to reset the arena.");
             return;
         }
-        int removed = pit.fighterCount();
+        int removed = pit.sessionCount();
         if (pit.resetArena()) {
             info(sender, "Creeper arena regenerated with a fresh seed"
-                    + (removed > 0 ? " (" + removed + " fighter" + (removed == 1 ? "" : "s")
+                    + (removed > 0 ? " (" + removed + " player" + (removed == 1 ? "" : "s")
                     + " moved out)." : "."));
         } else {
             error(sender, "The creeper arena could not be reset; check the server log.");
@@ -312,7 +328,11 @@ public final class BattlePitCommand implements CommandExecutor, TabCompleter {
                     }
                 }
                 case "top" -> out.addAll(METRICS);
-                case "kick", "bounty" -> out.addAll(pit.fighterNames());
+                case "kick" -> {
+                    out.addAll(pit.fighterNames());
+                    out.addAll(pit.watcherNames());
+                }
+                case "bounty" -> out.addAll(pit.fighterNames());
                 default -> {
                     // No completions.
                 }

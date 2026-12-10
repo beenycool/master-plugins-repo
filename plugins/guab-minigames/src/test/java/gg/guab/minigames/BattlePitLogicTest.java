@@ -1,5 +1,6 @@
 package gg.guab.minigames;
 
+import org.bukkit.GameMode;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
@@ -16,7 +17,8 @@ class BattlePitLogicTest {
 
     @Test
     void arenaIsTheSquareBorderNotAnInscribedCircle() {
-        // A 180 block border centred on 0.5 spans -89.5..90.5 on both axes.
+        // A 180-block border centred on 0.5 has radius 90 and spans -89.5..90.5
+        // on both axes; the default is now 96, but the square math is unchanged.
         assertTrue(BattlePit.withinArena(0.5, 0.5, 0.5, 0.5, 90.0));
         assertTrue(BattlePit.withinArena(80.0, 80.0, 0.5, 0.5, 90.0));
         assertTrue(BattlePit.withinArena(-80.0, 80.0, 0.5, 0.5, 90.0));
@@ -50,6 +52,56 @@ class BattlePitLogicTest {
         assertTrue(BattlePit.shouldAnnounceStreak(10, 5));
         assertFalse(BattlePit.shouldAnnounceStreak(6, 5));
         assertFalse(BattlePit.shouldAnnounceStreak(0, 5));
+    }
+
+    @Test
+    void onlySpectatorStaffWatchInsteadOfFighting() {
+        assertTrue(BattlePit.shouldWatch(GameMode.SPECTATOR, true));
+        assertFalse(BattlePit.shouldWatch(GameMode.SPECTATOR, false));
+        assertFalse(BattlePit.shouldWatch(GameMode.SURVIVAL, true));
+        assertFalse(BattlePit.shouldWatch(GameMode.SURVIVAL, false));
+        assertFalse(BattlePit.shouldWatch(GameMode.CREATIVE, true));
+        assertFalse(BattlePit.shouldWatch(GameMode.ADVENTURE, false));
+    }
+
+    @Test
+    void spectatorStaffMidFightConvertInsteadOfBeingEjected() {
+        assertTrue(BattlePit.shouldConvertToWatcher(GameMode.SPECTATOR, true));
+        assertFalse(BattlePit.shouldConvertToWatcher(GameMode.SPECTATOR, false));
+        assertFalse(BattlePit.shouldConvertToWatcher(GameMode.CREATIVE, true));
+        assertFalse(BattlePit.shouldConvertToWatcher(GameMode.SURVIVAL, true));
+    }
+
+    @Test
+    void aWatcherMustStayInSpectator() {
+        assertFalse(BattlePit.shouldEndWatch(GameMode.SPECTATOR));
+        assertTrue(BattlePit.shouldEndWatch(GameMode.SURVIVAL));
+        assertTrue(BattlePit.shouldEndWatch(GameMode.CREATIVE));
+        assertTrue(BattlePit.shouldEndWatch(GameMode.ADVENTURE));
+        assertTrue(BattlePit.shouldEndWatch(null));
+    }
+
+    @Test
+    void spectateOnlyPermissionMayWatchButNotFight() {
+        assertTrue(BattlePit.mayJoin(false, true, GameMode.SPECTATOR));
+        assertFalse(BattlePit.mayJoin(false, true, GameMode.SURVIVAL));
+        assertFalse(BattlePit.mayJoin(false, false, GameMode.SPECTATOR));
+        assertTrue(BattlePit.mayJoin(true, false, GameMode.SURVIVAL));
+        assertTrue(BattlePit.mayJoin(true, false, GameMode.SPECTATOR));
+    }
+
+    @Test
+    void purgeSummaryCountsFightersAndWatchers() {
+        assertEquals("Purged 3 from the pit: 2 fighters, 1 watcher.",
+                BattlePitCommand.purgeSummary(2, 1));
+        assertEquals("Purged 1 from the pit: 1 fighter, 0 watchers.",
+                BattlePitCommand.purgeSummary(1, 0));
+        assertEquals("Purged 2 from the pit: 0 fighters, 2 watchers.",
+                BattlePitCommand.purgeSummary(0, 2));
+        assertEquals("The battle pit was already empty.",
+                BattlePitCommand.purgeSummary(0, 0));
+        assertEquals("Purged 2 from the pit: 0 fighters, 2 watchers.",
+                BattlePitCommand.purgeSummary(-1, 2));
     }
 
     @Test

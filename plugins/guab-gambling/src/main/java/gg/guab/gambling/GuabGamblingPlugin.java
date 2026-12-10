@@ -63,10 +63,10 @@ public final class GuabGamblingPlugin extends JavaPlugin {
         getServer().getPluginManager().registerEvents(dealer, this);
         getServer().getPluginManager().registerEvents(table, this);
 
-        // The tile is optional: if core does not expose the hub service, the
-        // casino commands and the felt table still work exactly as before.
-        this.casinoHub = new CasinoHub(this, casinoCommand);
-        this.casinoHub.register();
+        // The tile is retired with the venue and off unless hub.tile is enabled.
+        // When off, no CasinoHub is constructed, so there is no tile and no
+        // guab:casino custom-click listener either.
+        syncHubTile();
 
         getServer().getServicesManager().register(
                 HudContextService.class, new CasinoHudContext(this), this, ServicePriority.Normal);
@@ -78,12 +78,32 @@ public final class GuabGamblingPlugin extends JavaPlugin {
         reloadConfig();
         this.config = CasinoConfig.load(this);
         this.venue = new CasinoVenue(this);
+        syncHubTile();
         if (dealer != null) {
             dealer.reload();
         }
         if (table != null) {
             table.rerenderAll();
         }
+    }
+
+    /**
+     * Keeps the retired Casino tile in step with {@code hub.tile}. Off drops the
+     * tile and its custom-click listener; on rebuilds them when core exposes the
+     * hub service.
+     */
+    private void syncHubTile() {
+        if (!getConfig().getBoolean("hub.tile", false)) {
+            if (casinoHub != null) {
+                casinoHub.unregister();
+                casinoHub = null;
+            }
+            return;
+        }
+        if (casinoHub == null) {
+            this.casinoHub = new CasinoHub(this, casinoCommand);
+        }
+        casinoHub.register();
     }
 
     public CasinoConfig config() {

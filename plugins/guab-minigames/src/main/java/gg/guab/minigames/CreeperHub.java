@@ -99,7 +99,7 @@ final class CreeperHub implements Listener {
 
     private boolean inPit(Player player) {
         BattlePit pit = plugin.pit();
-        return pit != null && pit.inPit(player);
+        return pit != null && (pit.inPit(player) || pit.isWatching(player));
     }
 
     private static ItemStack icon() {
@@ -148,7 +148,7 @@ final class CreeperHub implements Listener {
         }
         // The button payload is static, so the live state decides whether this
         // is the first join or the click that leaves an active session.
-        if (pit.inPit(player)) {
+        if (inPit(player)) {
             pit.leave(player);
             return;
         }

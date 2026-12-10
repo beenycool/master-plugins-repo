@@ -57,7 +57,7 @@ creeper:
   biome: desert
   # Square world border width in blocks, centred on the chosen arena centre.
   # Clamped to 16..1024.
-  border-size: 180
+  border-size: 96
   empty-reset-seconds: 120
   spawn-protection-seconds: 4
   # Random spawns stay at least this far from every other fighter.
