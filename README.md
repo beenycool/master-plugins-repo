@@ -137,7 +137,7 @@ sudo systemctl restart guab-server-pack.service
 
 The pack is served at `:39002/rickroll.zip`. Its `pack.properties` passes the frame count, fps, duration and SHA-1 to the plugin. Send `rickroll reload` and `rickroll verify` over RCON (credentials in `.env`) after the service restarts.
 
-**Current pack:** a 60-second cut starting at 0:19 (the first lyric), at 12 fps and 192x108, about 7.6 MB.
+**Current pack:** a 30-second cut starting at 0:10 of the one-minute video (song 0:29-0:59), at 12 fps and 192x108, about 3.6 MB. Recut an installed pack without the source video with `tools/trim-rickroll-pack.py --start 10 --duration 30 --out <zip>`.
 
 **How it stays small**
 
@@ -385,8 +385,7 @@ only replace the `guab-*` jars and leave these alone.
 - **Bounties.** `/battlepit bounty <player> <amount>` escrows the placer's
   points, gives the target a glowing outline and pays whoever kills them.
 - **The kit.** `/kit` or `/battlepit kit` takes the 30-second-cooldown Creeper
-  loadout: **breakable** chainmail (Protection III helmet, chestplate and leggings,
-  Protection III + Feather Falling III boots, all Unbreaking II), an
+  loadout: **breakable** chainmail (Protection III on all four pieces), an
   **unbreakable** Netherite Sword (Sharpness IV, Knockback I, Sweeping Edge II,
   Unbreaking II), four stacks of 64 charged creeper spawn eggs, 32 TNT, two
   stacks of 16 ender pearls, 64 golden apples, two stacks of 64 cobblestone, an

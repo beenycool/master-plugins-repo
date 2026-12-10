@@ -131,7 +131,7 @@ plugin.
 - Kit breakability is deliberate: sword and shield are **unbreakable**; armour,
   bow, crossbow, golden pickaxe and netherite axe are **breakable**. Enchants:
   sword Sharpness IV/Knockback I/Sweeping Edge II/Unbreaking II; armour
-  Protection III/Protection III/Feather Falling III/Unbreaking II; bow
+  Protection III on all four pieces (no Unbreaking, no Feather Falling); bow
   Power IV/Punch I/Flame/Unbreaking II; crossbow Quick Charge II/Multishot/
   Unbreaking II; pickaxe Efficiency III/Unbreaking II; axe Sharpness IV/
   Efficiency III/Unbreaking II. Do not restore the old level-V levels or make
@@ -309,6 +309,13 @@ Then copy both zips into the pack directory (`PACK_DIR` in `.env`, served at
 rickroll plugin's `pack.properties` SHA-1 must match `rickroll.zip`. A mismatched
 hash makes clients reject the pack (they silently play without textures).
 
+The current show is a **30-second cut starting 0:10 into the one-minute video**
+(song 0:29–0:59). `tools/trim-rickroll-pack.py --start 10 --duration 30` recuts
+an installed pack when the source MP4 is unavailable; it renumbers frames,
+trims the audio and writes matching `pack.properties`. `pack.file` is relative
+(`resourcepack/rickroll.zip`) and `/rickroll verify` needs that local copy on the
+game server; its summary is sent asynchronously, so RCON shows no output.
+
 Show-pack declines get a spoiler-free, rate-limited `[Cinema]` reminder —
 `[Cinema] The show pack was declined. Download it to watch the screen. [Download show pack]`.
 Keep that wording free of the joke. The reminder
@@ -413,20 +420,25 @@ Current live facts (verified 2026-12-10):
   `guab_creeper` arena. `guab_darts` was deleted on 2026-12-10.
 - Data lives in the PebbleHost server root (`plugins/`, `world*`,
   `server.properties`, `logs/latest.log`), not `/opt/guab-server`.
-- `logs/latest.log` currently ends with `Done (10.783s)` from the 2026-12-10
-  armour refresh. If RCON refuses the connection, the instance is offline — start
+- `logs/latest.log` currently ends with `Done (10.769s)` from the 2026-12-10
+  show recut. If RCON refuses the connection, the instance is offline — start
   it from the panel first.
 - `resource-pack-sha1` currently matches `guab-items.zip`
   (`9958af43e39a0fcc6c00aef86ff6d737f4b48090`); the live
   `plugins/GuabRickroll/pack.properties` SHA-1 matches the served `rickroll.zip`
-  (`7237b0c65f1932ae91eeeb1ef4e3b56741a62f2e`). Re-check both after any pack build.
+  (`06ac113e270ea3cd1f8937d40ceafd74f7600438`, 360 frames @ 12 fps, 30 s).
+  Re-check both after any pack build.
 - Latest deploy (2026-12-10) replaced six jars: core, items, gambling, marriage,
   minigames and rickroll. All uploaded jar MD5s matched the local builds;
   SpleensUtils, SPlinko and SShop hashes were unchanged. The items jar was then
   refreshed so the Pub tile opens `/shop` without teleporting
   (`guab-items-0.2.0.jar.bak-20261210-pub`), then the minigames jar was refreshed
   so all four Creeper armour pieces are Protection III and breakable
-  (`guab-minigames-0.2.0.jar.bak-20261210-armour`).
+  (`guab-minigames-0.2.0.jar.bak-20261210-armour`), then the minigames and
+  rickroll jars were refreshed again: armour is Protection III only (no
+  Unbreaking/Feather Falling) and the show is the 30-second 0:10 recut
+  (`guab-minigames-0.2.0.jar.bak-20261210-prot3only`,
+  `guab-rickroll-0.2.0.jar.bak-20261210-show30`).
 - SShop loaded **18 items**: the 16 branded pints in product slots 2–17, Wind
   Charge in 0 and the Engagement Ring in 1; decor preserved. `/shop reload`
   succeeds. The beer stock lives in `plugins/SShop/shop.yml`; `beer-shop.yml` is
@@ -441,9 +453,10 @@ Current live facts (verified 2026-12-10):
 - Backups: `plugins/*.jar.bak-20261210-gui`,
   `plugins/GuabCore/config.yml.bak-20261210-gui`,
   `plugins/SShop/shop.yml.bak-20261210-beer`,
-  `server.properties.bak-20261210-pack`, and the dated pack backups in
-  `PACK_DIR` (`guab-items.zip.bak-20261210-beer`,
-  `rickroll.zip.bak-20261210-pack`).
+  `server.properties.bak-20261210-pack`,
+  `plugins/GuabRickroll/{config.yml,pack.properties}.bak-20261210-show30`, and
+  the dated pack backups in `PACK_DIR` (`guab-items.zip.bak-20261210-beer`,
+  `rickroll.zip.bak-20261210-pack`, `rickroll.zip.bak-20261210-show30`).
 
 ## 10. This workstation / media host
 

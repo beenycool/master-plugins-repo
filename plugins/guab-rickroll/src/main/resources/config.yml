@@ -19,7 +19,8 @@ pack:
   decline-retry-seconds: 10
   # How long to wait for the client to accept/download the pack before falling back.
   timeout-seconds: 180
-  file: "/resourcepack/rickroll.zip"
+  # Local copy of the zip for /rickroll verify, relative to the server root.
+  file: "resourcepack/rickroll.zip"
 
 trigger:
   # /rickroll pause sets this to true and persists it; /rickroll resume clears it.
@@ -67,8 +68,9 @@ cinema:
     enabled: true
     duration-ticks: 40
 
-# Song time at the start of the clip (the one-minute cut starts at 0:19).
-lyrics-offset-seconds: 18.92
+# Song time at the start of the clip (the one-minute video starts at 0:19 and
+# the 30-second cut begins 10 seconds in, so the clip starts at 0:28.92).
+lyrics-offset-seconds: 28.92
 
 # Used only when pack.properties has no duration.
-show-seconds: 25
+show-seconds: 30

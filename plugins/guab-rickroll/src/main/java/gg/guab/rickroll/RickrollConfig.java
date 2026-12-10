@@ -67,7 +67,7 @@ public record RickrollConfig(
 
         int fps = Math.clamp(parseInt(props.getProperty("fps"), cfg.getInt("pack.fps", 10)), 1, 20);
         int frames = Math.max(1, parseInt(props.getProperty("frames"), 1));
-        int duration = Math.max(1, parseInt(props.getProperty("duration"), cfg.getInt("show-seconds", 25)));
+        int duration = Math.max(1, parseInt(props.getProperty("duration"), cfg.getInt("show-seconds", 30)));
 
         // Deprecated legacy fallback only. Activity suppression comes from
         // GuabCore's ActivityService; an unset or empty list means no world is

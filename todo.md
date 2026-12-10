@@ -93,7 +93,7 @@ Status: live. PDC-tagged items, Gale Charge, Cloud Step, Mannequin bartender fla
 
 **What it does:** the 5% joke. A tagged block sends the victim to a hidden cinema, locks them in spectator, and plays the rickroll video and song, then puts them back exactly where they were.
 
-Status: live. 60-second show cut from 0:19, 12 fps, shared 256-color palette, synced lyrics, notched boss bar, brighter cinema, disconnect restore, and a 5%/5 min trigger. Natural triggers are suppressed through `ActivityService`; the cinema holds a `CINEMA` lease for the whole show and `trigger.ignore-worlds` is a deprecated fallback. Shows are counted in the shared stats tracker.
+Status: live. 30-second show cut from 0:10 of the one-minute video, 12 fps, shared 256-color palette, synced lyrics, notched boss bar, brighter cinema, disconnect restore, and a 5%/5 min trigger. Natural triggers are suppressed through `ActivityService`; the cinema holds a `CINEMA` lease for the whole show and `trigger.ignore-worlds` is a deprecated fallback. Shows are counted in the shared stats tracker.
 
 - [x] 5% trigger block, per-player cooldown (300s)
 - [x] `/rickroll setblock`, `remove`, `test`, `stop`, `stopall`, `pause`, `resume`, `status`, `pack`, `verify`, `reload`
@@ -107,19 +107,19 @@ Status: live. 60-second show cut from 0:19, 12 fps, shared 256-color palette, sy
 - [x] SHA-1 verification, frame count/fps/duration via `pack.properties`
 - [x] Spectator lock, per-player midnight, restore on stop/quit/restart
 - [x] Fallback when the pack is declined
-- [x] 60-second show from 0:19 (single cut, 12 fps, shared 256-color palette)
+- [x] 30-second show from 0:10 (single cut, 12 fps, shared 256-color palette)
 - [x] Synced lyrics on the action bar (LRC timestamps)
-- [x] Boss-bar countdown timer (0:60 to 0:00, notched)
+- [x] Boss-bar countdown timer (0:30 to 0:00, notched)
 - [x] `ActivityService` suppression for casino tables, Creeper PvP, weddings and the cinema
 - [x] Cinema lease suppresses pranks/rickroll/kill plane and hides the HUD sidebar/nametag
 - [x] Deprecated `trigger.ignore-worlds` remains as an empty fallback
 - [x] Mark the first block in-game with `/rickroll setblock`
 - [x] Report every show to the shared stats tracker
-- [x] Decide full video vs loop: 60-second cut, no loop
+- [x] Decide full video vs loop: 30-second cut, no loop
 - [x] VHS tracking beat, projector sounds and a short particle burst
 - [x] `/settings` opt-out and reduced-motion preference; staff tests still work
 - [ ] Check the new 10-block screen, red frame, lights, and stair direction
-- [ ] Full 60-second show test, including disconnect mid-show
+- [ ] Full 30-second show test, including disconnect mid-show
 
 ## guab-gambling — `█████████░` 90% (18/20)
 

@@ -125,8 +125,8 @@ final class CreeperKit {
             inventory.setLeggings(leggings);
         }
         ItemStack boots = tag(plugin, armour(Material.CHAINMAIL_BOOTS,
-                new Enchantment[]{Enchantment.PROTECTION, Enchantment.FEATHER_FALLING},
-                new int[]{3, 3}));
+                new Enchantment[]{Enchantment.PROTECTION},
+                new int[]{3}));
         if (canWriteSlot(overwriteOccupied, isEmpty(inventory.getBoots()))) {
             inventory.setBoots(boots);
         }
@@ -167,9 +167,8 @@ final class CreeperKit {
         ItemStack stack = new ItemStack(material);
         ItemMeta meta = stack.getItemMeta();
         if (meta != null) {
-            // The armour is deliberately breakable; only the sword and shield
-            // in unbreakableSlot(...) are protected.
-            meta.addEnchant(Enchantment.UNBREAKING, 2, true);
+            // Protection III only and deliberately breakable; the sword and
+            // shield in unbreakableSlot(...) are the protected pieces.
             for (int index = 0; index < enchantments.length; index++) {
                 meta.addEnchant(enchantments[index], levels[index], true);
             }
