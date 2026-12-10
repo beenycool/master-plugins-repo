@@ -71,9 +71,9 @@ The hub is **owned by `guab-core`**: `GuabCore/plugin.yml` declares `/guab`
 (alias `/menu`), `HubCommand` opens it, and `HubService` is registered in the
 services manager. Do not redeclare `/guab` in a feature plugin.
 
-- The dialog has up to eight tiles: **Pub**, **Casino**, **Creeper PvP**,
-  **Darts**, **Marriage**, **Points**, **Stats** and **Settings**. Core owns
-  Points, Stats and Settings; the other plugins register their tile from
+- The dialog has up to nine tiles: **Pub**, **Casino**, **Creeper PvP**,
+  **Darts**, **Marriage**, **Spleens**, **Points**, **Stats** and **Settings**.
+  Core owns Spleens, Points, Stats and Settings; the other plugins register their tile from
   `onEnable` and unregister it in `onDisable`.
 - `HubTile` is an immutable record: id, order, icon/label/tooltip/visibility and
   a live status supplier. Ids are lower-case `[a-z0-9][a-z0-9._-]{0,47}`;
@@ -84,6 +84,8 @@ services manager. Do not redeclare `/guab` in a feature plugin.
   `guab:` key and payload and listen for `PlayerCustomClickEvent`. `/guab <tile>`
   and a real button click share the same activation path, so never route a tile
   through `performCommand`.
+- The Spleens tile is the deliberate third-party bridge (SShop `/shop`, SpleensUtils `/sroulette open` and `/sparkour list`; Plinko help only for `splinko.admin`) because the Spleens plugins expose no API. Do not use it as a template for first-party tiles.
+
 - The Settings tile holds the eight boolean `PlayerPreferencesStore.Toggle`s
   (sidebar, tab list, nametag points, sounds, action bar, arrival titles,
   rickroll reduced motion, rickroll opt-out) with Save/Cancel and an immediate

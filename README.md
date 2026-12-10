@@ -201,11 +201,12 @@ radius, wind-up), `inspect.*` (range, refresh) and `cooldowns.*`.
 
 ## Guab hub
 
-`GuabCore` owns `/guab` (alias `/menu`). It opens a native dialog with up to eight tiles: **Pub**, **Casino**, **Creeper PvP**, **Darts**, **Marriage**, **Points**, **Stats** and **Settings**. Core owns Points, Stats and Settings; `guab-items` registers Pub/Darts, `guab-gambling` Casino, `guab-minigames` Creeper PvP and `guab-marriage` Marriage through the shared `HubService`. A disabled plugin simply drops its tile instead of leaving a dead button.
+`GuabCore` owns `/guab` (aliases `/menu`, `/hub`). It opens a native dialog with up to nine tiles: **Pub**, **Casino**, **Creeper PvP**, **Darts**, **Marriage**, **Spleens**, **Points**, **Stats** and **Settings**. Core owns Spleens, Points, Stats and Settings; `guab-items` registers Pub/Darts, `guab-gambling` Casino, `guab-minigames` Creeper PvP and `guab-marriage` Marriage through the shared `HubService`. A disabled plugin simply drops its tile instead of leaving a dead button.
 
 - **Native actions.** Each tile resolves its own label, icon, tooltip and live status line for the player opening the hub, then opens its native dialog (or joins/leaves Creeper PvP). Tiles do not run commands; feature plugins handle their own custom-click keys and payloads.
+- **Spleens.** The Spleens tile links the third-party plugins: **Shop** (`/shop`, including the Engagement Ring), **Roulette** (`/sroulette open`), **Parkour** (`/sparkour list`) and **Plinko help** for `splinko.admin`; the Plinko/baccarat/roulette boards themselves stay physical in the casino.
 - **Settings.** The Settings tile has eight boolean toggles — sidebar, tab list, nametag points, sounds, action bar, arrival titles, rickroll reduced motion and rickroll opt-out — with Save and Cancel. Saving applies the preferences immediately.
-- **Shortcuts.** `/guab <tile>` jumps straight to a tile and tab completion lists the visible ids (`pub`, `casino`, `creeper`, `darts`, `marriage`, `points`, `stats`, `settings`). The whole hub needs `guab.menu.use`.
+- **Shortcuts.** `/guab <tile>` jumps straight to a tile and tab completion lists the visible ids (`pub`, `casino`, `creeper`, `darts`, `marriage`, `spleens`, `points`, `stats`, `settings`). The whole hub needs `guab.menu.use`.
 - **Read-only pages.** Points shows balance, rank and the top three; Stats shows the four shared counters; Marriage shows partner, wedding date, shared home and spouse-PvP state. Ring actions stay on the wedding ring items.
 
 ## Casino event
@@ -497,7 +498,7 @@ noted in its section above).
 | `/settings` | `/prefs`, `/preferences` | core | Open the eight-toggle settings dialog (`summary` for chat) |
 | `/stats` | `/tracker`, `/records` | core | Player stats and leaderboards |
 | `/spawn` | `/sp`, `/lobby` | core | Teleport to spawn |
-| `/guab` | `/menu`, `/hub` | core | Open the hub or jump to a tile (Pub, Casino, Creeper PvP, Darts, Marriage, Points, Stats, Settings) |
+| `/guab` | `/menu`, `/hub` | core | Open the hub or jump to a tile (Pub, Casino, Creeper PvP, Darts, Marriage, Spleens, Points, Stats, Settings) |
 | `/guabcore` | `/gcore` | core | Save, status and config reload (op) |
 | `/guabblocks` | — | blocks | Add/remove/inspect/test/set/list/tp/reload prank blocks (admin) |
 | `/casino` | `/gcasino` | gambling | Enter/leave, build, setup, dispatch, setspawn, status, snapshot, reload, open/close |
