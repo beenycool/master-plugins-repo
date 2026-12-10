@@ -33,9 +33,9 @@ class TriggerRulesTest {
 
     @Test
     void legacyWorldFallbackIsCaseInsensitiveAndTrimmed() {
-        List<String> legacy = List.of("guab_cinema", " GUAB_DARTS ", " ");
+        List<String> legacy = List.of("guab_cinema", " GUAB_LEGACY ", " ");
         assertTrue(TriggerRules.suppressed(null, false, "guab_cinema", legacy));
-        assertTrue(TriggerRules.suppressed(null, false, "GUAB_DARTS", legacy));
+        assertTrue(TriggerRules.suppressed(null, false, "GUAB_LEGACY", legacy));
         assertFalse(TriggerRules.suppressed(null, false, "world", legacy));
     }
 

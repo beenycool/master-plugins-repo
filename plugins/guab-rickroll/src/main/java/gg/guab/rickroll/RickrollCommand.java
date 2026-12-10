@@ -272,14 +272,14 @@ public final class RickrollCommand implements CommandExecutor, TabCompleter {
             return;
         }
         if (!plugin.packs().available()) {
-            error(sender, "The rickroll pack is disabled or pack.url is blank; shows fall back immediately.");
+            packError(sender, "The show pack is disabled or pack.url is blank; shows fall back immediately.");
             return;
         }
         if (plugin.packs().resend(target)) {
-            info(sender, "Re-requested the rickroll pack for " + target.getName()
+            packInfo(sender, "Re-requested the show pack for " + target.getName()
                     + " (id=" + plugin.packs().packId() + ").");
         } else {
-            error(sender, "Could not send the pack to " + target.getName() + "; check the server log.");
+            packError(sender, "Could not send the pack to " + target.getName() + "; check the server log.");
         }
     }
 
@@ -474,6 +474,17 @@ public final class RickrollCommand implements CommandExecutor, TabCompleter {
 
     private void error(CommandSender sender, String message) {
         sender.sendMessage(Component.text("[Rickroll] ", NamedTextColor.LIGHT_PURPLE)
+                .append(Component.text(message, NamedTextColor.RED)));
+    }
+
+    /** Pack feedback stays under the cinema label so the download button does not reveal the joke. */
+    private void packInfo(CommandSender sender, String message) {
+        sender.sendMessage(Component.text("[Cinema] ", NamedTextColor.RED)
+                .append(Component.text(message, NamedTextColor.WHITE)));
+    }
+
+    private void packError(CommandSender sender, String message) {
+        sender.sendMessage(Component.text("[Cinema] ", NamedTextColor.RED)
                 .append(Component.text(message, NamedTextColor.RED)));
     }
 

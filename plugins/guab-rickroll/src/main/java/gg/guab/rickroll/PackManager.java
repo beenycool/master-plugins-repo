@@ -1,17 +1,25 @@
 package gg.guab.rickroll;
 
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.event.ClickEvent;
+import net.kyori.adventure.text.event.HoverEvent;
+import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
+import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerResourcePackStatusEvent;
 
 import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.UUID;
 
 public final class PackManager implements Listener {
 
     private final GuabRickrollPlugin plugin;
     private final PackTracker tracker = new PackTracker();
+    private final Map<UUID, Long> lastReminder = new HashMap<>();
     private UUID packId;
     private boolean warnedOnSend;
 
@@ -102,6 +110,35 @@ public final class PackManager implements Listener {
         return tracker.isDenied(player.getUniqueId());
     }
 
+    /**
+     * One chat reminder after the client declines the show pack. Rate-limited per player so the decline event and
+     * the show-start check cannot both produce a message. The button resends the pack without revealing the joke.
+     */
+    public boolean remindDeclined(Player player) {
+        RickrollConfig config = plugin.config();
+        if (config == null || !available()) {
+            return false;
+        }
+        long now = System.currentTimeMillis();
+        long last = lastReminder.getOrDefault(player.getUniqueId(), 0L);
+        if (!PackPolicy.shouldRemind(last, now, config.remindOnDecline())) {
+            return false;
+        }
+        lastReminder.put(player.getUniqueId(), now);
+        player.sendMessage(reminderMessage());
+        return true;
+    }
+
+    private Component reminderMessage() {
+        Component button = Component.text(PackPolicy.REMINDER_BUTTON, NamedTextColor.AQUA)
+                .clickEvent(ClickEvent.runCommand("/rickroll pack"))
+                .hoverEvent(HoverEvent.showText(Component.text(PackPolicy.REMINDER_HOVER, NamedTextColor.GRAY)));
+        return Component.text("[Cinema] ", NamedTextColor.RED)
+                .append(Component.text(PackPolicy.REMINDER_TEXT, NamedTextColor.WHITE))
+                .append(Component.space())
+                .append(button);
+    }
+
     public PackTracker.State state(Player player) {
         return tracker.state(player.getUniqueId());
     }
@@ -120,6 +157,7 @@ public final class PackManager implements Listener {
             case SUCCESSFULLY_LOADED -> PackTracker.State.READY;
             case DECLINED, FAILED_DOWNLOAD, FAILED_RELOAD, INVALID_URL, DISCARDED -> PackTracker.State.DENIED;
         };
+        boolean wasDenied = tracker.isDenied(id);
         // Ignore statuses for guab-items.zip and any other pack the server may be serving.
         if (!tracker.recordStatus(id, event.getID(), state, System.currentTimeMillis())) {
             return;
@@ -129,8 +167,19 @@ public final class PackManager implements Listener {
             // Do not wait for SUCCESSFULLY_LOADED, which can arrive a tick later (or after a client reload).
             plugin.shows().onPackReady(player);
         } else if (state == PackTracker.State.DENIED) {
+            // During a show the Show object owns the reminder, so retries cannot produce extra chat lines. Outside a
+            // show (preload) this is the only chance to nudge the player. Consecutive duplicate DENIED events are
+            // ignored because the tracker is already DENIED.
+            if (!wasDenied && !plugin.shows().isActive(player)) {
+                remindDeclined(player);
+            }
             plugin.shows().onPackDenied(player);
         }
+    }
+
+    @EventHandler
+    public void onQuit(PlayerQuitEvent event) {
+        lastReminder.remove(event.getPlayer().getUniqueId());
     }
 
     public String statusText(Player player) {

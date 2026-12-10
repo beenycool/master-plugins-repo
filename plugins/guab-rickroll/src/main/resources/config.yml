@@ -10,6 +10,13 @@ pack:
   enabled: true
   url: "http://145.241.198.214:39002/rickroll.zip"
   preload: true
+  # Send one chat reminder when the client declines the show pack. The reminder
+  # has a clickable download button; set false to stay silent.
+  remind-on-decline: true
+  # Automatically re-request a declined pack during a show. 0 disables retries.
+  decline-retries: 2
+  # Delay between a decline and the automatic re-request, in seconds.
+  decline-retry-seconds: 10
   # How long to wait for the client to accept/download the pack before falling back.
   timeout-seconds: 180
   file: "/resourcepack/rickroll.zip"
@@ -21,7 +28,7 @@ trigger:
   # natural triggers (staff /rickroll test still works) and reduced-motion
   # skips the camera dolly and flashing effects.
   # DEPRECATED (kept for one release): natural triggers are now suppressed
-  # through GuabCore's activity service, so the cinema, darts, casino tables and
+  # through GuabCore's activity service, so the cinema, casino tables and
   # weddings are handled without listing worlds. This list remains as a legacy
   # fallback; leave it empty to rely on activity state only. It will be removed
   # in a future release.

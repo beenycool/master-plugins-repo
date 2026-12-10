@@ -40,11 +40,14 @@ final class Show {
     private BossBar bossBar;
     private BukkitTask task;
     private BukkitTask timeout;
+    private BukkitTask retryTask;
     private CameraIntro cameraIntro;
     private ActivityLease activityLease;
     private String lastLyric;
     private int lastTimerSecond = -1;
     private int tick;
+    private int declineRetries;
+    private boolean declineReminderSent;
     private boolean started;
     private boolean finished;
     private long beganMillis;
@@ -118,36 +121,64 @@ final class Show {
 
         if (!plugin.packs().available()) {
             // pack.enabled=false or a blank URL: do not make the player wait for a pack that will never arrive.
-            startFallback();
+            fallback("pack disabled or url blank");
             return;
         }
         if (plugin.packs().isReady(player)) {
             startShow();
-        } else if (plugin.packs().isDenied(player)) {
-            startFallback();
+            return;
+        }
+        timeout = Bukkit.getScheduler().runTaskLater(plugin, () -> {
+            if (!started && !finished) {
+                fallback("timed out waiting for the show pack");
+            }
+        }, 20L * plugin.config().packTimeoutSeconds());
+        if (plugin.packs().isDenied(player)) {
+            onPackDenied();
         } else if (!plugin.packs().send(player)) {
-            startFallback();
-        } else {
-            timeout = Bukkit.getScheduler().runTaskLater(plugin, () -> {
-                if (!started && !finished) {
-                    startFallback();
-                }
-            }, 20L * plugin.config().packTimeoutSeconds());
+            fallback("could not send the show pack");
         }
     }
 
     void onPackReady() {
         if (!started && !finished) {
             cancelTimeout();
+            cancelRetry();
             startShow();
         }
     }
 
     void onPackDenied() {
-        if (!started && !finished) {
-            cancelTimeout();
-            startFallback();
+        if (started || finished) {
+            return;
         }
+        // The decline event and the show-start check can both reach here. PackManager rate-limits the chat line,
+        // and this flag keeps a retry cycle to one reminder even when the admin configures a long retry delay.
+        if (!declineReminderSent) {
+            declineReminderSent = true;
+            plugin.packs().remindDeclined(player);
+        }
+        if (retryTask != null) {
+            return;
+        }
+        if (!PackPolicy.canRetry(declineRetries, plugin.config().declineRetries())) {
+            fallback("show pack declined " + (declineRetries + 1) + " time(s)");
+            return;
+        }
+        declineRetries++;
+        retryTask = Bukkit.getScheduler().runTaskLater(plugin, () -> {
+            retryTask = null;
+            if (started || finished || plugin.packs().isReady(player)) {
+                return;
+            }
+            if (!plugin.packs().isDenied(player)) {
+                // A manual /rickroll pack already re-requested it; keep waiting for that answer.
+                return;
+            }
+            if (!plugin.packs().send(player)) {
+                fallback("could not re-request the show pack");
+            }
+        }, 20L * plugin.config().declineRetrySeconds());
     }
 
     private void startShow() {
@@ -271,11 +302,22 @@ final class Show {
         world.spawnParticle(Particle.CLOUD, screen, 12, 5.0, 2.5, 0.15, 0.01);
     }
 
+    private void fallback(String reason) {
+        if (started || finished) {
+            return;
+        }
+        plugin.getLogger().info("Show pack unavailable for " + player.getName() + " (" + reason
+                + "); using the fallback screen.");
+        startFallback();
+    }
+
     private void startFallback() {
         if (finished) {
             return;
         }
         started = true;
+        cancelTimeout();
+        cancelRetry();
         stopIntro();
         if (effects != null) {
             effects.stop();
@@ -284,7 +326,7 @@ final class Show {
         player.addPotionEffect(new PotionEffect(PotionEffectType.BLINDNESS, 20 * seconds, 0, false, false));
         player.showTitle(Title.title(
                 Component.text("NEVER GONNA GIVE YOU UP", NamedTextColor.RED),
-                Component.text("resource pack declined", NamedTextColor.DARK_GRAY),
+                Component.text(PackPolicy.FALLBACK_SUBTITLE, NamedTextColor.DARK_GRAY),
                 Title.Times.times(Duration.ZERO, Duration.ofSeconds(4), Duration.ofSeconds(1))));
         player.playSound(player, Sound.MUSIC_DISC_PIGSTEP, SoundCategory.MASTER, 1.0f, 1.0f);
         task = Bukkit.getScheduler().runTaskLater(plugin, this::finish, 20L * seconds);
@@ -298,6 +340,11 @@ final class Show {
         // Deregister before restoring: TriggerListener cancels any teleport
         // that leaves the cinema while the show is still active.
         plugin.shows().remove(this);
+        // Drop a pending/denied handshake so a late DECLINED event after a stop or fallback cannot
+        // produce a stray reminder. A loaded pack stays ready for the next show.
+        if (!plugin.packs().isReady(player)) {
+            plugin.packs().forget(player);
+        }
         cleanup(true);
     }
 
@@ -329,6 +376,7 @@ final class Show {
             task = null;
         }
         cancelTimeout();
+        cancelRetry();
         if (display != null) {
             try {
                 display.remove();
@@ -373,13 +421,20 @@ final class Show {
         }
     }
 
+    private void cancelRetry() {
+        if (retryTask != null) {
+            retryTask.cancel();
+            retryTask = null;
+        }
+    }
+
     private String formatTime(int seconds) {
         return String.format("%d:%02d", seconds / 60, seconds % 60);
     }
 
     /**
      * Lyrics and show captions go through GuabCore's shared action-bar channel at CRITICAL priority so points,
-     * darts hints and other HUD messages cannot overwrite them. Falls back to a direct action bar when GuabCore's
+     * venue hints and other HUD messages cannot overwrite them. Falls back to a direct action bar when GuabCore's
      * service is unavailable.
      */
     private void actionBar(Component message, int durationTicks) {

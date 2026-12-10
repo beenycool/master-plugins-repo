@@ -86,8 +86,8 @@ public final class TriggerListener implements Listener {
         if (plugin.rickrollOptOut(player)) {
             return false;
         }
-        // GuabCore's activity ledger is authoritative (cinema, darts, casino
-        // tables, weddings); the world list is only a deprecated fallback.
+        // GuabCore's activity ledger is authoritative (cinema, casino tables,
+        // weddings); the world list is only a deprecated fallback.
         if (plugin.rickrollSuppressed(player)) {
             return false;
         }
