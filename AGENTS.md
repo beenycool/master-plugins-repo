@@ -17,19 +17,20 @@ minigames earn points → gambling risks them → items/blocks are the rewards.
 |---|---|---|
 | `plugins/guab-core` | `guab-core` | Points ledger (`PointsService`), Vault economy bridge, stats, HUD/sidebar/tab/nametag, preferences, `ActivityService`, pack handshake, native `/guab` hub (`HubService`/`HubTile`), `/points`, `/hud`, `/guab`, `/guabcore` |
 | `plugins/guab-blocks` | `guab-blocks` | Physical fake/jinx/swap traps, admin inspector |
-| `plugins/guab-items` | `guab-items` | Pub, beer/drunk meter, darts, quiz, Cloud Step/Gale Charge, Pub/Darts hub tiles |
+| `plugins/guab-items` | `guab-items` | Pub, beer/drunk meter, quiz, Cloud Step/Gale Charge, Pub hub tile |
 | `plugins/guab-gambling` | `guab-gambling` | Casino venue, felt-table blackjack, wagers, Casino hub tile |
 | `plugins/guab-minigames` | `guab-minigames` | Desert Creeper PvP (`guab_creeper`), kits, kill plane, saved inventories, Creeper PvP hub tile |
-| `plugins/guab-marriage` | `guab-marriage` | Item-only engagement/wedding rings, proposals, homes, divorce (only op `/marriagering`), read-only Marriage hub tile |
+| `plugins/guab-marriage` | `guab-marriage` | Item-only engagement/wedding rings, proposals, homes, divorce (only op `/marriagering`) |
 | `plugins/guab-rickroll` | `guab-rickroll` | Rickroll block, cinema video, activity-based suppression |
 | `plugins/guab-webconsole` | `guab-webconsole` | Token-protected HTTP command endpoint |
 
-`guab-core` is the foundation. Every other module `depend`s on it; some also
+`guab-core` is the foundation. Every gameplay module depends on it;
+`guab-webconsole` is standalone and does not. Some gameplay modules also
 `softdepend` on Vault, MineGames or SShop. Do not duplicate ledger logic in a
 feature plugin — resolve `PointsService` from Bukkit's `ServicesManager`
 (`GuabCore` registers `PointsService`, `StatsService`, `HudChannel`,
-`PlayerPreferencesStore`, `PackStatusService`, `ActivityService` and
-`HubService`).
+`PlayerPreferencesStore`, `PackStatusService`, `ActivityService`, `ProfileService`
+and `HubService`).
 
 ### ActivityService (cross-plugin state)
 
@@ -50,13 +51,16 @@ boolean suppresses(UUID player, Predicate<ActivityFlags> flag);
 void clear(Plugin owner);
 ```
 
-Rules: the **activity owner** creates the lease (Creeper Pit on join, darts room
-while seated, cinema while a show plays, casino while seated at a table, wedding
-while the retained scene runs) and closes it on every exit path (leave, quit,
-kick, reset, world unload, plugin disable). Consumers only read. Leases are
+Rules: the **activity owner** creates the lease (Creeper Pit on join, cinema
+while a show plays, casino while seated at a table, wedding while the retained
+scene runs) and closes it on every exit path (leave, quit, kick, reset, world
+unload, plugin disable). Consumers only read. Leases are
 idempotent; resolving the service must be null-safe for older core jars.
 `busyElsewhere` is how an owner refuses entry while another venue already has
 the player.
+
+`DARTS` survives only as a legacy enum constant from the removed darts room; no
+current plugin leases it, and no darts command, tile or permission should return.
 
 ### HUD config
 
@@ -65,40 +69,62 @@ the player.
 `ActivityFlags.areaLabel` wins over both; unlisted worlds fall back to
 `hud.area.default`. Keep new venue worlds in both places.
 
-### Hub (`/guab` and `/menu`)
+### Hub (`/guab`, `/menu` and `/hub`)
 
 The hub is **owned by `guab-core`**: `GuabCore/plugin.yml` declares `/guab`
-(alias `/menu`), `HubCommand` opens it, and `HubService` is registered in the
-services manager. Do not redeclare `/guab` in a feature plugin.
+(aliases `/menu` and `/hub`), `HubCommand` opens it, and `HubService` is
+registered in the services manager. Do not redeclare `/guab` in a feature
+plugin.
 
-- The dialog has up to nine tiles: **Pub**, **Casino**, **Creeper PvP**,
-  **Darts**, **Marriage**, **Spleens**, **Points**, **Stats** and **Settings**.
-  Core owns Spleens, Points, Stats and Settings; the other plugins register their tile from
-  `onEnable` and unregister it in `onDisable`.
+- The travel menu has five buttons: **Pub**, **Casino**, **Creeper PvP**,
+  **Services** and **Spleens**. Core owns Services and Spleens; the other
+  plugins register their venue tile from `onEnable` and unregister it in
+  `onDisable`.
 - `HubTile` is an immutable record: id, order, icon/label/tooltip/visibility and
   a live status supplier. Ids are lower-case `[a-z0-9][a-z0-9._-]{0,47}`;
   duplicate ids from another plugin are rejected and every tile owned by a
-  disabling plugin is dropped.
-- Tiles open **native dialogs**, not commands. Core handlers use
-  `HubAction.Core`; feature plugins use `HubAction.CustomClick` with their own
-  `guab:` key and payload and listen for `PlayerCustomClickEvent`. `/guab <tile>`
-  and a real button click share the same activation path, so never route a tile
-  through `performCommand`.
-- The Spleens tile is the deliberate third-party bridge (SShop `/shop`, SpleensUtils `/sroulette open` and `/sparkour list`; Plinko help only for `splinko.admin`) because the Spleens plugins expose no API. Do not use it as a template for first-party tiles.
-
-- The Settings tile holds the eight boolean `PlayerPreferencesStore.Toggle`s
-  (sidebar, tab list, nametag points, sounds, action bar, arrival titles,
-  rickroll reduced motion, rickroll opt-out) with Save/Cancel and an immediate
-  HUD refresh. Keep it in sync with `/hud` and `/settings`.
+  disabling plugin is dropped. The dialog caps at six visible tiles, so the
+  five-button menu fits with room to spare.
+- Tiles open **native dialogs**, not commands. The Pub and Spleens tiles are the
+  only exceptions: they dispatch the third-party command because SShop and
+  SpleensUtils expose no API. Core handlers use `HubAction.Core`; feature
+  plugins use `HubAction.CustomClick` with their own `guab:` key and payload and
+  listen for `PlayerCustomClickEvent`. `/guab <tile>` and a real button click
+  share the same activation path, so never route a first-party tile through
+  `performCommand`.
+- Pub and Casino **teleport first**; Pub opens SShop's `/shop`, Casino opens its
+  compact dialog, and Creeper joins/leaves the pit. Live state belongs in the
+  tile tooltip, not the label. The menu must not yank a player out of a live pit,
+  blackjack hand, cinema show or wedding; the relevant button becomes
+  Leave/Resume.
+- The Spleens tile is the deliberate third-party bridge (SShop `/shop`,
+  SpleensUtils `/sroulette open` and `/sparkour list`; Plinko help only for
+  `splinko.admin`). The Pub tile's `/shop` hop is the other deliberate bridge
+  now that beer buying is SShop-only. Do not use them as a template for new
+  first-party tiles.
+- **Services** opens one read-only **Profile** page (points, rank, combat
+  counters, pub records and marriage status, fed by `ProfileService`) and
+  **Settings**, split into **Display** (sidebar, tab, nametag, action bar,
+  titles) and **Feedback** (sounds, rickroll motion, rickroll opt-out) pages.
+  Save applies immediately; keep labels in sync with `/hud` and `/settings`.
+- All player-facing dialogs should use the public `GuabDialogs` builder in
+  core, not a private copy of the Paper boilerplate.
 
 ### Creeper PvP arena and kit
 
-- `creeper.biome` defaults to `desert`: the arena relocates its centre to the
-  flattest safe desert patch within the seed search, keeps an explicit anchor at
-  that validated land centre, and prefers seeds within
-  `creeper.max-height-variation` (15 blocks). `any` keeps the historical
-  `0.5, 0.5` normal-terrain centre. The square border is clamped to **16–1024**
-  blocks. `/pit status` reports the centre, biome and anchor.
+- `creeper.biome` defaults to `desert`: the arena relocates its centre to a
+  safe desert patch within the seed search, keeps an explicit anchor at that
+  validated land centre, and prefers seeds within
+  `creeper.max-height-variation` (15 blocks). Acceptance samples the **whole
+  square** on a bounded sparse grid: 9×9 for borders up to 256 and 11×11 above
+  (at most 121 samples), with the outermost samples inset one block; at least
+  half the samples must be safe land. The limit is inclusive (15 passes, 16
+  fails), and the value is clamped to **1–64**; missing, zero, negative or
+  non-numeric input falls back or clamps. Existing marked arenas are kept even
+  above the preference — the limit only drives new seed selection, and the log
+  says so. `any` keeps the historical `0.5, 0.5`
+  normal-terrain centre. The square border is clamped to **16–1024** blocks.
+  `/pit status` reports the centre, biome and anchor.
 - Creeper spawn eggs prime a charged creeper with a **1.5s fuse**
   (`creeper.fuse-ticks: 30`), not an instant blast; placed TNT stays credited
   with `creeper.tnt-fuse-ticks: 40`.
@@ -121,9 +147,15 @@ services manager. Do not redeclare `/guab` in a feature plugin.
   (Nausea 10s, Weakness 10s, Slowness 5s) on wake/respawn; Wrecked+ gets an
   amber foot ring and a rare stumble, not constant blindness.
 - The `Tipsy · 3.4u` pill persists everywhere while units remain when
-  `beer.status-bar: true` (default). Battle Pit, Darts and Cinema own the action
-  bar, so the pill is suppressed there. `beer.status-bar: false` restores the
-  old tier-change/pub-only meter.
+  `beer.status-bar: true` (default). Battle Pit and Cinema own the action bar, so
+  the pill is suppressed there. `beer.status-bar: false` restores the old
+  tier-change/pub-only meter.
+- Beer is **SShop-only** to buy: the Pub tile teleports to the bar and opens
+  `/shop`. The bar purchase menu, `/round`, Golden Round/rickroll contracts,
+  milk and tap/shelf purchase paths are gone. `/beer` is information only
+  (`list`, `stats`); keep `/pints`, the leaderboard/hologram, pub protection,
+  bartender flavour and the quiz. Do not add a purchase command or a second shop
+  in `guab-items`.
 - Beer and blackjack debug logging has been removed. Do not add ad-hoc chat or
   log dumps back; use the existing message helpers and keep one line per event.
 
@@ -144,10 +176,10 @@ player command surfaces.
 - Rings cannot be dropped, survive death, are repaired on join (inventory,
   offhand, ender chest), and are stripped if the partnership no longer exists.
   An offline partner's ring is cleaned on login after a divorce. Spouse PvP is
-  peaceful except in `BATTLE_PIT`, `DARTS` and `CINEMA`.
-- The `/guab` Marriage tile opens a read-only status dialog (partner online/
-  offline, wedding date, shared home, spouse-PvP state); it must not become a
-  second command surface for rings.
+  peaceful except in `BATTLE_PIT` and `CINEMA`.
+- Marriage has no hub tile. Its read-only status is a `ProfileService` section
+  on the core Profile page (partner online/offline, wedding date, shared home,
+  spouse-PvP state); it must not become a second command surface for rings.
 - `/marriagering export` writes `plugins/GuabMarriage/engagement-ring-shop.yml`;
   the plugin also refreshes it on startup when missing/outdated.
 - Config migration: `config-version: 2`, a missing or legacy `0`
@@ -197,6 +229,7 @@ python3 tools/check-docs.py          # non-fatal: README vs plugin.yml coverage
 python3 tools/build-guab-hud-assets.py          # regenerate pack/hud assets
 sudo python3 tools/build-guab-items-pack.py     # build both zips, print SHA-1s
 sudo tools/build-rickroll-pack.sh <video.mp4>   # build the rickroll pack
+python3 tools/merge-sshop-beer.py --shop shop.yml --beers beer-shop.yml  # merge exported pints
 ```
 
 `tools/verify.sh` checks shell/Python syntax, YAML, jar ↔ `plugin.yml` versions,
@@ -209,10 +242,16 @@ and the optional rickroll pack. Keep it green; CI runs it on every push.
   Gradle expands the version during `processResources`.
 - Register commands and listeners in `onEnable`; cancel tasks and flush stores in
   `onDisable`.
-- Use Paper's Dialog API for chest/dialog UIs. `GuabDialogFactory` (in
-  `guab-items`) is fine for feature dialogs whose buttons really are commands;
+- Use Paper's Dialog API for chest/dialog UIs. `GuabDialogs` (in
+  `guab-core`) is the shared builder;
   `/guab` tiles must open native dialogs through `HubAction` and
-  `PlayerCustomClickEvent`, not `performCommand`.
+  `PlayerCustomClickEvent`, not `performCommand`. The Pub and Spleens tiles are
+  the deliberate command-bridge exceptions because SShop and SpleensUtils expose
+  no API.
+- Beer buying is **SShop-only**. Do not add a purchase command, bar menu,
+  `/round`, Golden Round/rickroll contract or tap/shelf purchase path to
+  `guab-items`; the Pub tile opens `/shop` instead. Keep `/beer` to information
+  (`list`, `stats`) and leave drinking/effects in `guab-items`.
 - Read config through typed `*Config` classes where they exist; put every new
   key in `config.yml` with a comment and sensible default.
 - Unit-test pure logic (payout maths, parsing, stores) with JUnit; do not spin
@@ -252,7 +291,7 @@ and the optional rickroll pack. Keep it green; CI runs it on every push.
 
 Two packs are stacked by the server:
 
-- `guab-items.zip` — always on: 3D beer/dart/card/chip items, wedding ring,
+- `guab-items.zip` — always on: 3D beer/card/chip items, wedding ring,
   dialog icons, HUD bitmap font, custom sounds.
 - `rickroll.zip` — show-only, stacked on top: video frames, `rickroll.ogg`,
   `pack.properties`. It must not duplicate item/HUD assets.
@@ -269,6 +308,14 @@ Then copy both zips into the pack directory (`PACK_DIR` in `.env`, served at
 `server.properties` equal the **exact SHA-1 of the new `guab-items.zip`**. The
 rickroll plugin's `pack.properties` SHA-1 must match `rickroll.zip`. A mismatched
 hash makes clients reject the pack (they silently play without textures).
+
+Show-pack declines get a spoiler-free, rate-limited `[Cinema]` reminder —
+`[Cinema] The show pack was declined. Download it to watch the screen. [Download show pack]`.
+Keep that wording free of the joke. The reminder
+is gated by `pack.remind-on-decline: true` (default); `pack.decline-retries`
+(default 2, clamped 0–5) and `pack.decline-retry-seconds` (default 10, clamped
+1–60) drive automatic re-requests, and `pack.timeout-seconds` (default 180) ends
+the wait with the fallback screen once the retries or timeout run out.
 
 Media (`.mp4`, etc.) is gitignored and lives on the pack host.
 
@@ -312,6 +359,11 @@ Rules:
 - Baccarat/SpleensUtils rigging behaviour is intentionally out of scope; do not
   "fix" or document it as a bug.
 - A jar swap only replaces the `guab-*` jars; worlds and plugin data survive.
+- Darts is retired: back up and delete the `guab_darts` world and
+  `plugins/GuabItems/darts.yml`; replace the old darts sidebar line and remove
+  the `hud.areas.guab_darts`/arrival entries from the live `GuabCore/config.yml`.
+  Do not recreate the world or declare `/darts`; `Activity.DARTS` is a legacy
+  enum constant only.
 
 ### Spleens plugins (third-party)
 
@@ -341,6 +393,14 @@ as-is and do not rebuild or patch them.
   `plugins/GuabMarriage/engagement-ring-shop.yml`. Run `/marriagering export`
   to rewrite it (the plugin also refreshes it on startup when missing/outdated);
   restore that entry and run `/shop reload` if the shop is ever reset.
+- SShop is also the **only beer purchase surface**: the branded pints and the
+  Baileys are `items.<slot>` entries in `plugins/SShop/shop.yml`, and the Pub
+  tile opens `/shop`. Keep beer stock and prices there, not in
+  `GuabItems/config.yml`. `/guabitems beerexport` writes
+  `plugins/GuabItems/beer-shop.yml`; the separate
+  `tools/merge-sshop-beer.py` merges those entries into the live `shop.yml`
+  (timestamped backup, matched by brand PDC), then run `/shop reload`. The merge
+  is a repo tool, not a plugin command and must not be presented as one.
 - There is no separate Baccarat jar in `plugins/` right now; SpleensUtils also
   contains roulette/baccarat code. Check `plugins` before assuming a plugin
   exists.
@@ -349,7 +409,7 @@ Current live facts (verified 2026-12-09):
 
 - Paper 26.3, `server-port=25565`, `max-players=20`, `online-mode=true`,
   `difficulty=easy`, `enable-command-block=false`.
-- Worlds: `world`, `guab_casino`, `guab_darts`, `guab_cinema`, plus the
+- Worlds: `world`, `guab_casino`, `guab_cinema`, plus the
   disposable `guab_creeper` arena (regenerated on `/pit reset`).
 - Data lives in the PebbleHost server root (`plugins/`, `world*`,
   `server.properties`, `logs/latest.log`), not `/opt/guab-server`.
@@ -401,17 +461,25 @@ tests passing.
   disable and have a crash-safe restore for frozen players on join.
 - Do not commit `build/`, `.env`, or media files.
 - Marriage has no player commands; the only declared command is op-only
-  `/marriagering`. The `/guab` Marriage tile is a read-only status dialog, not a
-  command launcher. The Pub tile keeps delegating to the two-step
-  `BeerMenuDialog`; do not rebuild it as a flat brand wall.
+  `/marriagering`. Marriage status lives on the core Profile page, not a
+  command surface.
+- The Pub tile teleports to the bar and opens SShop's `/shop`; do not rebuild a
+  Guab bar purchase menu, `/round` or a flat brand wall. Beer stock and prices
+  live in SShop's `shop.yml`, not in `GuabItems/config.yml`. `/guabitems
+  beerexport` writes `GuabItems/beer-shop.yml`; the merge belongs to
+  `tools/merge-sshop-beer.py`, never a plugin command.
+- Blackjack live-hand actions are a dealer/seat dialog (**Hit**, **Stand**,
+  **Double** when legal, **Close**; then **Deal again** / **Change bet** after a
+  result), not felt HIT/STAND/DOUBLE holograms. Hotbar `1`/`2`/`3`/`9` remain
+  shortcuts; do not reintroduce the holograms or a chest GUI.
 - `WeddingScene`, `PreviewPartner` and `WeddingVowDialog` are retained but not
   reachable from the item-only flow; do not wire them up without a product
   decision.
-- The `/guab` hub is complete and owned by `guab-core`; do not reintroduce
+- The `/guab` travel menu is owned by `guab-core`; do not reintroduce
   `GuabMenuCommand`, `GuabMenuDialog` or a feature-plugin `/guab` declaration.
   Register a `HubTile` instead and unregister it in `onDisable`.
 - Clean up every display/Mannequin in `onDisable`; a missing cleanup leaves
-  ghost cards, darts, rings or villagers after `/reload`.
+  ghost cards, rings or villagers after `/reload`.
 
 ## 13. Where the truth lives
 

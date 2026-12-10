@@ -10,7 +10,7 @@ Small Paper plugins for the Guab Christmas server. Built for Paper `26.3` on Jav
 | ------------------------ | -------------------------------------------------- |
 | `plugins/guab-core`      | Shared points ledger, stats, HUD, activity state and the native `/guab` hub |
 | `plugins/guab-blocks`    | Physical fake pitfalls, attribute jinxes and swap traps |
-| `plugins/guab-items`     | Pub, beer, darts, quiz, Gale Charge, Cloud Step and pub/darts hub tiles |
+| `plugins/guab-items`     | Pub, beer, quiz, Gale Charge, Cloud Step and the Pub hub tile |
 | `plugins/guab-rickroll`  | The rickroll block and cinema show                 |
 | `plugins/guab-gambling`  | Casino venue, felt-table blackjack and wagers      |
 | `plugins/guab-minigames` | Creeper PvP, kits, kill plane and saved inventories |
@@ -24,8 +24,8 @@ Small Paper plugins for the Guab Christmas server. Built for Paper `26.3` on Jav
 ```
 
 Jars are written to `plugins/<module>/build/libs/`. Hub tiles/payloads/settings,
-darts scoring/throws/slots, blackjack maths, seats and bet input, drunk-beer
-effect/status rules and quiz rules, marriage rings/store and config migration,
+blackjack maths, seats and bet input, drunk-beer effect/status rules and quiz
+rules, marriage rings/store and config migration,
 creeper kit layout and arena scans, trap grouping, and the
 points/HUD/preferences/activity helpers have unit tests; none of them needs a
 live server:
@@ -106,6 +106,12 @@ rolling `deploy-latest` release of the jars; it does not touch the live server.
   and survive jar swaps
 - Resource pack: `PACK_URL/guab-items.zip`; `resource-pack-sha1` in
   `server.properties` must match the served file after every pack change
+- The retired darts feature leaves a `guab_darts` world folder and
+  `plugins/GuabItems/darts.yml`; back them up, then delete them. Replace the old
+  darts sidebar line and remove the `hud.areas.guab_darts`/arrival entries in
+  the live `GuabCore/config.yml`. Old keys from removed features (for example
+  `pub.darts`, `blackjack.gui`) are ignored by the current jars and can be
+  cleaned from the live configs by hand
 - 20 slots; command blocks are disabled in `server.properties`
 - Take a panel backup before risky world or plugin changes. To restore, stop the
   server, unpack the backup over the server root, then start it again.
@@ -116,8 +122,9 @@ rolling `deploy-latest` release of the jars; it does not touch the live server.
 
 - **Commands.** `/rickroll setblock|remove|test [player]|stop [player|all]|stopall|pause|resume|status [player]|pack [player]|verify|reload`. `/rickroll stop` lets a victim end their own show without staff; `/rickroll status` shows the chance, cooldown, pack id/hash and the caller's opt-out/reduced-motion state. `/rickroll pack [player]` re-requests the pack, and `/rickroll verify` checks every frame model/texture, duration, SHA-1, sound event and the live screen.
 - **Pause and opt-out.** `/rickroll pause` stops natural triggers while leaving `/rickroll test` available; `/rickroll resume` re-enables them. Players can use `/settings` (or `/hud rickroll on|off`) to opt out of natural triggers, and `/hud rickroll-motion on|off` for reduced motion, which keeps the film and lyrics but skips the camera dolly and flashing effects. Staff tests still work on opted-out players.
-- **When it can fire.** Natural triggers are suppressed by the shared `ActivityService`: darts, casino tables, Creeper PvP and the cinema all hold a lease, so a player is left alone while any of them owns them. The cinema holds a `CINEMA` lease for the whole show, which also hides the HUD sidebar/nametag and stands the kill plane down. Spectators and creative players, the join/teleport grace period, the pause switch and the player's opt-out are separate checks. `trigger.ignore-worlds` is a deprecated fallback (empty by default); activity state is authoritative.
+- **When it can fire.** Natural triggers are suppressed by the shared `ActivityService`: casino tables, Creeper PvP and the cinema all hold a lease, so a player is left alone while any of them owns them. The cinema holds a `CINEMA` lease for the whole show, which also hides the HUD sidebar/nametag and stands the kill plane down. Spectators and creative players, the join/teleport grace period, the pause switch and the player's opt-out are separate checks. `trigger.ignore-worlds` is a deprecated fallback (empty by default); activity state is authoritative.
 - **Pack handshake.** The server also serves `guab-items.zip`, so pack status events are UUID-scoped: only the UUID most recently requested for that player is accepted. Status events from the items pack are ignored instead of being mistaken for the rickroll pack.
+- **Pack decline and retries.** If the client declines the show pack, the player gets a spoiler-free, rate-limited chat reminder: `[Cinema] The show pack was declined. Download it to watch the screen. [Download show pack]`. The button re-requests the pack. `pack.remind-on-decline: true` (default) enables the reminder; `pack.decline-retries` (default `2`, clamped `0`–`5`) and `pack.decline-retry-seconds` (default `10`, clamped `1`–`60`) drive automatic re-requests. When the retries are used up, or the `pack.timeout-seconds` wait (default `180`) expires, the show continues on the fallback screen instead of waiting forever.
 
 ### Building the video pack
 
@@ -181,8 +188,8 @@ radius, wind-up), `inspect.*` (range, refresh) and `cooldowns.*`.
 - Your balance appears in the sidebar, the tab-list header and under your nametag, refreshed every second.
 - Point gains and losses play a short pickup/bass sound and a green `+50` / red `-25` action bar; rapid changes are netted over a quarter second so a bet and its payout read as one result.
 - Action-bar messages share a priority stack (`critical` > `timer` > `points` > `meter` > `hint` > `ambient`), so a kill flash or blackjack timer can interrupt a hint and the hint returns when it expires instead of leaving a blank bar.
-- `ActivityService` is the cross-plugin "is this player busy?" ledger. Darts, the battle pit, casino seats and the cinema hold leases; consumers use them to suppress pranks, rickrolls, the kill plane, spouse PvP and HUD sections without world-name checks.
-- The tab header supports `%area%`: a live activity label (or a venue's context label) wins, then `hud.areas.<world>` (`Casino`, `Darts`, `Cinema` by default), then `hud.area.default`. Worlds in `hud.arrival.worlds` get a first-visit title and chime. The sidebar and nametag balance hide while spectating or while an activity asks for a quiet HUD (the cinema, for example).
+- `ActivityService` is the cross-plugin "is this player busy?" ledger. The battle pit, casino seats and the cinema hold leases; consumers use them to suppress pranks, rickrolls, the kill plane, spouse PvP and HUD sections without world-name checks.
+- The tab header supports `%area%`: a live activity label (or a venue's context label) wins, then `hud.areas.<world>` (`Casino`, `Cinema` by default), then `hud.area.default`. Worlds in `hud.arrival.worlds` get a first-visit title and chime. The sidebar and nametag balance hide while spectating or while an activity asks for a quiet HUD (the cinema, for example).
 - Points lines carry a small coin icon from the Guab bitmap font (`guab:hud`). Set `hud.font-icons: false` in `GuabCore/config.yml` to fall back to plain text if the resource pack is not installed.
 - `/points` (aliases `/guabpoints`, `/bal`, `/balance`) shows your balance with your rank and the points gained or lost this session. `/points top [count]` and `/top [count]` (aliases `/pointstop`, `/pointleaderboard`) show the leaderboard; the count is clamped to 1–20 and tab completion offers 5/10/15/20.
 - `/points history [player]` lists recent changes newest-first with the time, amount, reason and before/after balance, e.g. `+50  Battle Pit (kill)`. The last 20 entries per player persist to `plugins/GuabCore/history/<uuid>.yml`, so history survives restarts. Looking at another player's history needs `guab.points.others`.
@@ -190,10 +197,10 @@ radius, wind-up), `inspect.*` (range, refresh) and `cooldowns.*`.
 - Staff with `guab.points.admin` can use `/points set|add|take <player> <amount>` and `/points reset <player|all>`. A reset first shows a 30-second `[Confirm]`/`[Cancel]` prompt instead of wiping a balance immediately.
 - Every staff mutation, payment and reset is written to the server log with an `[audit]` prefix, including the actor and the before/after balance.
 - `/guabcore save|status|reload` (alias `/gcore`) needs `guab.core.admin`. `save` flushes points, stats, player preferences and points history immediately; `status` reports the ledger, stat player count, save interval, HUD state and Vault; `reload` reapplies dynamic config and restarts the save timer. HUD `enabled` and `update-ticks` changes still need a restart; sidebar lines, tab text, area/arrival labels and welcome messages apply on reload.
-- `/hud` (alias `/sidebar`) with no arguments still flips the sidebar. `/hud [sidebar|tab|nametag|sounds|actionbar|titles|rickroll-motion|rickroll] [on|off|toggle]` toggles one HUD or feedback channel; `/settings` (aliases `/prefs`, `/preferences`) opens the eight-toggle settings dialog; `/settings summary` prints the old clickable summary. The `/guab` Settings tile opens the same dialog. Preferences are stored per player and survive relogs.
+- `/hud` (alias `/sidebar`) with no arguments still flips the sidebar. `/hud [sidebar|tab|nametag|sounds|actionbar|titles|rickroll-motion|rickroll] [on|off|toggle]` toggles one HUD or feedback channel; `/settings` (aliases `/prefs`, `/preferences`) opens the split settings menu; `/settings summary` prints the old clickable summary. The `/guab` Services tile opens a Profile/Settings landing page; Settings opens the same menu. Preferences are stored per player and survive relogs.
 - Hiding the sidebar leaves the nametag balance in place. `rickroll` opts out of natural rickrolls and `rickroll-motion` enables reduced motion; both default to off.
 - `/stats [player]` (aliases `/tracker`, `/records`) shows deaths, void deaths, kills and rickrolls, and `/stats top [metric] [count]` shows a leaderboard (count tab completion offers 5/10/15/20, clamped to 1–20). Your own stats need `guab.stats.use`; other players and leaderboards need `guab.stats.others`.
-- `/spawn` (aliases `/sp`, `/lobby`) teleports to the configured spawn; `/guab` (aliases `/menu`, `/hub`) opens the hub. Spawn needs `guab.spawn.use`; the hub needs `guab.menu.use`.
+- `/spawn` (aliases `/sp`, `/lobby`) teleports to the configured spawn; `/guab` (aliases `/menu`, `/hub`) opens the travel menu. Spawn needs `guab.spawn.use`; the menu needs `guab.menu.use`.
 - Joining is quiet for returning players: only a first-time player sees the one-line welcome (with points and a clickable `/guab` hint). There is no join balance dump, `[Open menu]`/`[Settings]` row or `[Enter casino]` button.
 - Balances are stored in `plugins/GuabCore/points.yml`, flushed every minute and on shutdown.
 - If Vault is installed, GuabCore registers the ledger as the server's Vault economy, so third-party plugins spend Guab points directly.
@@ -201,13 +208,13 @@ radius, wind-up), `inspect.*` (range, refresh) and `cooldowns.*`.
 
 ## Guab hub
 
-`GuabCore` owns `/guab` (aliases `/menu`, `/hub`). It opens a native dialog with up to nine tiles: **Pub**, **Casino**, **Creeper PvP**, **Darts**, **Marriage**, **Spleens**, **Points**, **Stats** and **Settings**. Core owns Spleens, Points, Stats and Settings; `guab-items` registers Pub/Darts, `guab-gambling` Casino, `guab-minigames` Creeper PvP and `guab-marriage` Marriage through the shared `HubService`. A disabled plugin simply drops its tile instead of leaving a dead button.
+`GuabCore` owns `/guab` (aliases `/menu`, `/hub`). It opens a five-button travel menu: **Pub**, **Casino**, **Creeper PvP**, **Services** and **Spleens**. Core owns Services and Spleens; `guab-items` registers Pub, `guab-gambling` Casino and `guab-minigames` Creeper PvP through the shared `HubService`. A disabled plugin simply drops its button instead of leaving a dead one.
 
-- **Native actions.** Each tile resolves its own label, icon, tooltip and live status line for the player opening the hub, then opens its native dialog (or joins/leaves Creeper PvP). Tiles do not run commands; feature plugins handle their own custom-click keys and payloads.
+- **Travel, then act.** Pub teleports you to the bar and opens SShop's `/shop`; Casino teleports you to the hall when you are outside it, then opens its compact dialog (an existing casino visitor or live hand is not moved); Creeper joins or leaves the pit. Venue buttons carry live state in their tooltips, not in their labels.
+- **Services.** **Profile** merges points, balance/rank, combat counters, pub records and marriage status into one read-only page. **Settings** splits into **Display** (sidebar, tab list, nametag points, action bar, arrival titles) and **Feedback** (sounds, rickroll reduced motion, rickroll opt-out), each with Save and Cancel.
 - **Spleens.** The Spleens tile links the third-party plugins: **Shop** (`/shop`, including the Engagement Ring), **Roulette** (`/sroulette open`), **Parkour** (`/sparkour list`) and **Plinko help** for `splinko.admin`; the Plinko/baccarat/roulette boards themselves stay physical in the casino.
-- **Settings.** The Settings tile has eight boolean toggles — sidebar, tab list, nametag points, sounds, action bar, arrival titles, rickroll reduced motion and rickroll opt-out — with Save and Cancel. Saving applies the preferences immediately.
-- **Shortcuts.** `/guab <tile>` jumps straight to a tile and tab completion lists the visible ids (`pub`, `casino`, `creeper`, `darts`, `marriage`, `spleens`, `points`, `stats`, `settings`). The whole hub needs `guab.menu.use`.
-- **Read-only pages.** Points shows balance, rank and the top three; Stats shows the four shared counters; Marriage shows partner, wedding date, shared home and spouse-PvP state. Ring actions stay on the wedding ring items.
+- **Shortcuts.** `/guab <tile>` jumps straight to a tile and tab completion lists the visible ids (`pub`, `casino`, `creeper`, `services`, `spleens`). The whole menu needs `guab.menu.use`.
+- **Safety.** `/guab` never yanks you out of a live pit, blackjack hand, cinema show or wedding; the relevant button becomes **Leave** or **Resume** instead.
 
 ## Casino event
 
@@ -236,12 +243,12 @@ The casino is a walk-in venue for the one-night event. `GuabGambling` builds it 
 `event.enabled`, reload the plugin and broadcast the change. `/casino close`
 blocks new blackjack hands and the dealer, but hands already in play can still
 hit, stand or double and settle normally. `/casino status` is also admin-only
-and reports the world, event, blackjack GUI, active hands, dealer, MineGames,
-Vault and the points ledger.
+and reports the world, event, blackjack enabled/disabled state, active hands,
+dealer, MineGames, Vault and the points ledger.
 
 Players then walk in with `/casino` (alias `/gcasino`). `/casino leave` (alias `/casino exit`)
-closes any open menu and returns them to `venue.exit-*`, or the default world
-spawn when that is blank. The venue blocks non-admin building and cancels
+closes any open inventory and returns them to `venue.exit-*`, or the default
+world spawn when that is blank. The venue blocks non-admin building and cancels
 damage and hunger.
 
 ### Station pads
@@ -258,14 +265,13 @@ All pads are in the `guab_casino` world at `y=65` (relative to `0, 64, 0`).
 
 ### Blackjack
 
-The blackjack table is a physical felt table in the casino hall, with a **Mannequin** dealer behind it (`-5.5, 65, -13` by default, outside the pub). The table seats three. Right-click the dealer or a seat to sit down and open the compact **bet dialog** (or reopen a live hand): a **Bet: N points** slider, an optional exact-bet field, **Last bet**, **Min**, **All in** and **Deal**. New hands need the event open and the player at the table; another activity always wins.
+The blackjack table is a physical felt table in the casino hall, with a **Mannequin** dealer behind it (`-5.5, 65, -13` by default, outside the pub). The table seats three. Right-click the dealer or a seat to sit down and open the compact **bet dialog**: **Last bet**, **Min**, **All in**, **Custom bet** and **Deal**. During a live hand the same click reopens the **hand dialog** with **Hit**, **Stand**, **Double** (when legal) and **Close**; after a result it offers **Deal again** or **Change bet**. New hands need the event open and the player at the table; another activity always wins.
 
-- **The felt.** Cards use generated `guab:card_*` models and slide out of the shoe; chips stack on the felt per seat; red/black suits and a real card back are drawn; dealer/player totals float beside each hand. Live hands show clickable **HIT / STAND / DOUBLE** felt tokens labelled with their hotbar key.
-- **Bet entry.** The slider renders `Bet: 1,000 points` and stops at **2^24**, the largest integer a float represents exactly. Type a bigger or precise stake in the exact field (`1,000` is accepted); a typed bet overrides the slider and is validated against the minimum, maximum and live balance instead of being silently clamped. Deal re-checks the table and balance, and a rejected bet stays in the field so it can be corrected.
-- **Hotbar.** While seated, keys **1 = hit**, **2 = stand**, **3 = double** and **9 = deal again** (configurable in `blackjack.table.keys`; set a key to `0` to disable it). A token click and its hotbar key do the same action.
-- **Chest fallback.** `/bj gui` (also `/bj menu`, `/bj table`) opens the optional 54-slot chest table with bet/table/result screens. It is never opened by default, and `blackjack.gui.enabled: false` removes it.
+- **The felt.** Cards use generated `guab:card_*` models and slide out of the shoe; chips stack on the felt per seat; red/black suits and a real card back are drawn; dealer/player totals float beside each hand.
+- **Bet entry.** Quick stakes cover the usual amounts; **Custom bet** opens a text field for any exact 64-bit stake (`1,000` is accepted). The typed bet is validated against the minimum, maximum and live balance instead of being silently clamped. Deal re-checks the table and balance, and a rejected bet stays in the field so it can be corrected.
+- **Hotbar.** While seated, keys **1 = hit**, **2 = stand**, **3 = double** and **9 = deal again** (configurable in `blackjack.table.keys`; set a key to `0` to disable it). A dialog button and its hotbar key do the same action.
 - **Commands.** `/blackjack <bet>` (aliases `/bj`, `/21`) deals a hand, and `/bj again [bet]` repeats your last bet without retyping it. `/bj hit`, `/bj stand`, `/bj double` and `/bj history` play it out from chat. `/new` has been removed; use `/bj again`.
-- **Rules.** Blackjack pays 3:2 (`blackjack-payout: 1.5`), the dealer stands on 17, the shoe uses six decks, the minimum is 10 points and there is no maximum by default. Hands auto-stand after `blackjack.timeout-seconds` (120 seconds); a disconnect settles the hand.
+- **Rules.** Blackjack pays 3:2 (`blackjack-payout: 1.5`), the dealer stands on 17, the shoe uses six decks, the minimum is 10 points and there is no maximum by default. Hands auto-settle after `blackjack.timeout-seconds` (120 seconds); a disconnect settles the hand.
 - **Venue signs.** `/casino build` writes clean station labels. `/casino build --guides` adds the setup commands to the signs (including the blackjack sign beside the dealer); rebuild without it to hide them again.
 - Staff move the dealer and table to their current position with `/blackjack setdealer` (also `/bj setdealer`).
 
@@ -279,73 +285,49 @@ If the chicken sticks at `1.00×`, set `multiplier-increase-per-second: 0.03` an
 
 ### Wetherspoons
 
-A small Wetherspoons pub sits in the north-west corner of the casino hall (`x -24..-16`, `z -16..-10`). A **Mannequin bartender** stands behind the bar with a pint in his off hand; he watches the nearest customer, cannot be hurt or pushed, and right-clicks open the **two-step bar dialog**. Page one is four taps — **Draught lagers**, **Stouts, ales & cider**, **Specials & milk**, **Rounds & contracts** — plus a **Same again** button after your first order. Pick a tap, then a pint; each page carries 3D previews and prices. Shift-right-click a barrel for a quick random **1-point house pint**, or run `/beer` / right-click a menu shelf to open the same dialog.
+A small Wetherspoons pub sits in the north-west corner of the casino hall (`x -24..-16`, `z -16..-10`). A **Mannequin bartender** stands behind the bar with a pint in his off hand; he watches the nearest customer, cannot be hurt or pushed, and mutters his flavour lines. Beer is bought from **SShop**: the **Pub** tile or `/shop` opens the chest shop, which stocks the branded pints and the lethal Baileys and Lime. The tap, pumps and back-bar shelves are set dressing and protected.
 
-The pub is a **hand-built structure**. `/casino build` leaves its footprint untouched, but it does not recreate the walls, bar, shelves, dartboard or tap, so a fresh world needs the pub restored from a snapshot or rebuilt by hand.
+The pub is a **hand-built structure**. `/casino build` leaves its footprint untouched, but it does not recreate the walls, bar, shelves or tap, so a fresh world needs the pub restored from a snapshot or rebuilt by hand.
 
-The menu has **16 branded pints** across six styles: Lager, Stout, Ale, Cider, Alcohol-Free and the lethal **Baileys and Lime**. Every pint carries its own real brand name and matching bottle/can picture in the inventory — Stella, Guinness, Carling, Peroni, Strongbow and the rest — instead of all saying just “Beer”. Each style still has its own ABV, price, flavour lines and potion effects. Beer stacks to **64 per brand**. Drinking is a real 26.3 `CONSUMABLE` component with the full gulp animation; right-clicking a barrel, shelf or dealer no longer drinks the pint in your hand by accident. Old tagged pints are migrated to their branded item the first time they are used or when the player logs in.
+The shop has **16 branded pints** across six styles: Lager, Stout, Ale, Cider, Alcohol-Free and the lethal **Baileys and Lime**. Every pint carries its own real brand name and matching bottle/can picture in the inventory — Stella, Guinness, Carling, Peroni, Strongbow and the rest — instead of all saying just “Beer”. Each style still has its own ABV, flavour lines and potion effects; `beer.styles.*.price` seeds the SShop entries, and the live stock and prices are in `plugins/SShop/shop.yml`. Beer stacks to **64 per brand**. Drinking is a real 26.3 `CONSUMABLE` component with the full gulp animation; a pint in hand takes priority, so sneak-right-click a barrel or shelf to use the block instead. Old tagged pints are migrated to their branded item the first time they are used or when the player logs in.
 
 Staff can hand out stacks with `/guabitems give <player> beer 64` (alias `/gi give`), a specific brand with `/guabitems give <player> beer:stella 64`, or a style with `/guabitems give <player> beer:stout 64` (styles pick a random brand).
 
-The item textures live in `guab-items.zip` on the pack host (`:39002`) and are applied as the server resource pack; the server stacks `rickroll.zip` on top, so beer and HUD assets stay available during a show without being duplicated into the rickroll pack. The branded pint textures are real product photos from Open Food Facts (CC BY-SA 3.0) where a clean cutout exists, the Baileys bottle is a public-domain Wikimedia Commons photo, and the dartboard face is Wikimedia Commons' unlabelled dartboard (CC BY-SA 3.0). Brands whose OFF photo is a scene shot, plus the generic house pint, are drawn procedurally so they still look like a clean 3D pint.
+The item textures live in `guab-items.zip` on the pack host (`:39002`) and are applied as the server resource pack; the server stacks `rickroll.zip` on top, so beer and HUD assets stay available during a show without being duplicated into the rickroll pack. The branded pint textures are real product photos from Open Food Facts (CC BY-SA 3.0) where a clean cutout exists, and the Baileys bottle is a public-domain Wikimedia Commons photo. Brands whose OFF photo is a scene shot, plus the generic house pint, are drawn procedurally so they still look like a clean 3D pint.
 
-The same packs also carry the HUD bitmap font (`assets/guab/font/hud.json` plus `assets/guab/textures/font/hud.png`), the generated card/chip/UI/dart/milk/wedding-ring item models, and thirteen custom sound events (including the `guab:wedding_bell` peal). Regenerate those source assets deterministically with:
+The same packs also carry the HUD bitmap font (`assets/guab/font/hud.json` plus `assets/guab/textures/font/hud.png`), the generated card/chip/UI/milk/wedding-ring item models, and ten custom sound events (including the `guab:wedding_bell` peal). Regenerate those source assets deterministically with:
 
 ```bash
 python3 tools/build-guab-hud-assets.py
 ```
 
-That writes the font PNG, generated item models and the thirteen OGG files under `pack/hud/`. It needs Pillow, numpy and ffmpeg. Then rebuild the packs with:
+That writes the font PNG, generated item models and the ten OGG files under `pack/hud/`. It needs Pillow, numpy and ffmpeg. Then rebuild the packs with:
 
 ```bash
 sudo tools/build-guab-items-pack.py
 ```
 
-It copies the HUD assets into the guab-items zip, merges the custom sound events into `assets/guab/sounds.json` without removing the `guab:rickroll` entry, and validates that every referenced OGG exists. It writes `/tmp/guab-pack/guab-items.zip` and `/tmp/guab-pack/rickroll.zip` and prints their SHA-1 values. Copy them into `/opt/guab-server/resourcepack/`, update `resource-pack-sha1` in `data/server.properties` and `sha1` in `data/plugins/GuabRickroll/pack.properties`, then restart Paper. Run this after `tools/build-rickroll-pack.sh`, because the rickroll script recreates the base zip.
+It copies the HUD assets into the guab-items zip, merges the custom sound events into `assets/guab/sounds.json` without removing the `guab:rickroll` entry, and validates that every referenced OGG exists. It writes `/tmp/guab-pack/guab-items.zip` and `/tmp/guab-pack/rickroll.zip` and prints their SHA-1 values. Copy both zips into the pack directory (`PACK_DIR` in `.env`, served at `PACK_URL`) with a dated backup, set `resource-pack-sha1` in the live server's `server.properties` to the new `guab-items.zip` SHA-1, and update `sha1` in the live `plugins/GuabRickroll/pack.properties` to the new `rickroll.zip` SHA-1. Then restart Paper. Run this after `tools/build-rickroll-pack.sh` so the rickroll base carries the current frames.
 
-Beer items use generated 3D models: each 4-pixel row of the 64×64 texture becomes a 1-unit-tall cuboid following the alpha silhouette, with 1.5–4 units of depth, label art wrapped around the sides, and full GUI/hand/ground display transforms. The builder flood-fills photo backgrounds with tolerance, keeps the largest connected component, pads/crops the subject, and falls back to a brand-coloured procedural can/bottle (or a drawn house pint) when a photo has no usable cutout. Only the guab-items pack carries the generic `guab:beer` pint, every brand model/texture and the generated card/chip/UI/milk/dart/wedding-ring assets; the rickroll pack is frames + audio only and stacks on top. Item→model and texture→PNG references, coordinates (0–16) and UVs (0–16) are validated before zipping, and sorted JSON plus fixed ZIP timestamps keep hashes reproducible. Pass `--preview DIR` for flat depth-offset previews.
+Beer items use generated 3D models: each 4-pixel row of the 64×64 texture becomes a 1-unit-tall cuboid following the alpha silhouette, with 1.5–4 units of depth, label art wrapped around the sides, and full GUI/hand/ground display transforms. The builder flood-fills photo backgrounds with tolerance, keeps the largest connected component, pads/crops the subject, and falls back to a brand-coloured procedural can/bottle (or a drawn house pint) when a photo has no usable cutout. Only the guab-items pack carries the generic `guab:beer` pint, every brand model/texture and the generated card/chip/UI/milk/wedding-ring assets; the rickroll pack is frames + audio only and stacks on top. Item→model and texture→PNG references, coordinates (0–16) and UVs (0–16) are validated before zipping, and sorted JSON plus fixed ZIP timestamps keep hashes reproducible. Pass `--preview DIR` for flat depth-offset previews.
 
 **Pub features**
 
-- **Weighted drunk meter** — every pint contributes real alcohol units based on ABV and volume. They decay over the configured window (15 minutes by default), and every pint immediately applies its style signature: **lager Speed I**, **stout Resistance I**, **ale Strength I**, **cider Jump Boost I** and **alcohol-free Regeneration I**. `beer.effects.abv-scaling` stretches or shortens the duration by brand strength (0.8×–1.4×, base 4%). The tier ladder is `Tipsy → Merry → Drunk → Wrecked → Absolutely Wetherspoons`: refreshed slowness and short entry effects replace constant blindness, while Wrecked and Absolutely Wetherspoons get an amber ring at the feet and a rare stumble instead of taking the room away. Waking from a bed or respawning after Drunk+ applies a short **hangover** (Nausea 10s, Weakness 10s, Slowness 5s). Effects step down as the meter drops and disappear when you sober up; milk clears the meter and every pub effect immediately.
-- **Tipsy pill** — a compact `Tipsy · 3.4u` pill stays above the hotbar everywhere when the meter is at Tipsy or above; below that it reads `Buzz · 2.4u` (or hides under 0.5u) while there are units in the meter, including outside the pub. With `beer.status-bar: true` (the default) it refreshes every second; set it to `false` for the old tier-change/pub-only behaviour. Battle Pit, Darts and the Cinema own the action bar, so the pill is suppressed there and returns when the activity ends.
-- **Tactile pour** — a 3D pint lands on the bar counter with bubbles and one pour sound, then clinks into your hand. Remote orders (outside the pub or with the bypass) skip the counter and arrive immediately; if you disconnect mid-pour the charge is refunded. A purchase shows one action-bar toast, not a second chat scroll.
-- **Happy Hour** — staff can run `/pub happyhour <minutes|off>`. Pints are half price, drinks contribute double units and quiz prizes are doubled for the duration.
+- **Weighted drunk meter** — every pint contributes real alcohol units based on ABV and volume. They decay over the configured window (15 minutes by default), and every pint immediately applies its style signature: **lager Speed I**, **stout Resistance I**, **ale Strength I**, **cider Jump Boost I** and **alcohol-free Regeneration I**. `beer.effects.abv-scaling` stretches or shortens the duration by brand strength (0.8×–1.4×, base 4%). The tier ladder is `Tipsy → Merry → Drunk → Wrecked → Absolutely Wetherspoons`: refreshed slowness and short entry effects replace constant blindness, while Wrecked and Absolutely Wetherspoons get an amber ring at the feet and a rare stumble instead of taking the room away. Waking from a bed or respawning after Drunk+ applies a short **hangover** (Nausea 10s, Weakness 10s, Slowness 5s). Effects step down as the meter drops and disappear when you sober up.
+- **Tipsy pill** — a compact `Tipsy · 3.4u` pill stays above the hotbar everywhere when the meter is at Tipsy or above; below that it reads `Buzz · 2.4u` between 0.5u and Tipsy, `Sober · x.xu` below 0.5u, and hides under 0.05u while there are units in the meter, including outside the pub. With `beer.status-bar: true` (the default) it refreshes every second; set it to `false` for the old tier-change/pub-only behaviour. Battle Pit and the Cinema own the action bar, so the pill is suppressed there and returns when the activity ends.
+- **Happy Hour** — staff can run `/pub happyhour <minutes|off>` (needs `guab.pub.quiz.admin` or `guab.pub.admin`). Drinks contribute double units and quiz prizes are doubled for the duration; SShop prices are unaffected.
 - **Pints leaderboard** — lifetime pints and units are saved to `pints.yml`, `/pints [top|units]` lists them with clickable **Top pints** / **Top units** buttons, and a hologram above the bar shows the top three plus total pints served.
 - **Milestones** — the 1st, 10th, 25th, 50th and 100th lifetime pint each pay a one-off points reward.
-- **`/round [beer]`** — buys that brand (or a random brand from a style) for everyone within 14 blocks of the pub centre. It first posts a **cost preview** with clickable **Confirm** / **Cancel** buttons and a 30-second expiry; no points are taken until `/round confirm`. The default house round stays 1 point each.
-- **`/beer`** (aliases `/pint`, `/spoons`) — opens the dialog menu; `/beer list` shows every branded pint with clickable buy buttons, `/beer buy <beer> [amount]`, `/beer milk`, `/beer stats` and `/beer again [amount]` (repeat your last order, optionally with a new amount).
-- **`/pub happyhour <minutes|off>`** — starts or stops the pub-wide Happy Hour: half-price pints, double drunk units and doubled quiz prizes. Needs `guab.pub.quiz.admin` or `guab.pub.admin`.
-- **Golden Round** — a 500-point social purchase in the bar menu: every eligible player online gets a house pint, with fireworks and a server-wide announcement.
-- **Rickroll contract** — a 1,500-point purchase in the bar menu that hires a rickroll on another online player, respecting a five-minute buyer cooldown and the rickroll plugin's own opt-outs.
-- **Milk** — sold from the bar menu for 5 points. It is only available when `beer.milk.enabled` is true, needs `guab.pub.use`, refuses spectators and players who are already sober, and is blocked outside the pub unless the player has `guab.pub.menu.remote`. Drinking it clears the drunk meter and the nausea/slowness effects, so you can sober up without waiting.
-- **Pub setup commands** — staff with `guab.items.admin` can use `/guabitems tapinfo` (tap block and radius), `/guabitems status` (pub centre, tap, board, shelves and worlds), and `/guabitems shelf <add|remove>` while looking at a shelf block.
-- **Baileys and Lime** — a 3-point cursed cocktail, menu-only and deliberately excluded from the random house tap. Drinking it runs a 1.5-second sequence: the Baileys curdles, the screen inverts, a lightning bolt lands, then you drop dead with a custom death message. It still counts as a pint on the leaderboard.
+- **`/beer`** (aliases `/pint`, `/spoons`) — read-only beer information. `/beer list` lists every branded pint and `/beer stats` shows your drinking record; there is no purchase path in the command.
+- **Pub cleanup** — a Pint of Milk clears the drunk meter and the nausea/slowness effects; it is only available as an item (staff can give it with `/guabitems give <player> milk [amount]`), not a Guab purchase.
+- **Pub setup commands** — staff with `guab.items.admin` can use `/guabitems tapinfo` (tap block and radius), `/guabitems status` (pub centre, tap, display shelves and worlds), `/guabitems shelf <add|remove>` while looking at a display shelf, and `/guabitems beerexport` to write the SShop beer fragment.
+- **Baileys and Lime** — a 3-point cursed cocktail, stocked in SShop and deliberately excluded from the random house pints. Drinking it runs a 1.5-second sequence: the Baileys curdles, the screen inverts, a lightning bolt lands, then you drop dead with a custom death message. It still counts as a pint on the leaderboard.
 - **Gale Charge and Cloud Step** — the tagged gadget items. **Gale Charge** launches you along your look direction, shoves nearby players away and softens your landing; **Cloud Step** (the old jump feather) banks three mid-air jumps, spends one per fresh jump press while airborne (up to nine banked) and grants four seconds of fall-damage immunity. Staff hand them out with `/guabitems give <player> <wind_charge|cloud_step> [amount]`.
 - **Pub quiz** — every 10 minutes (or `/quiz`) a question goes out in chat; the first correct answer wins 100 points.
-- **Beer menu shelves** — right-click a shelf to open the dialog menu; left-click still refuses to let anyone take the display bottles. The shelves are stocked with persistent branded `ItemDisplay` bottles, so the bar looks like a real back bar; set `pub.menu.shelf-displays: false` to keep them empty.
+- **Back-bar shelves** — the shelves are stocked with persistent branded `ItemDisplay` bottles, so the bar looks like a real back bar; they are decoration and cannot be taken.
 - **Carpet** — the pack overrides `red_carpet` with the Wetherspoons-style pattern, so the pub rug and the casino aisles share it.
 
-### Darts
-
-The pub dartboard is the **entrance** to the dedicated `guab_darts` room. Right-click it (or run `/darts`, alias `/dart`) and pick **101, 301 or 501** (default **101**). You are teleported to a physical railed oche and handed a custom **thrown Dart** item — the old bow-and-arrow kit is gone. Right-click to throw a low-gravity projectile with a visible dart display; it pins into the board and a floating label (`T20`, `BULL 50`, `BUST`, `CHECKOUT`, `MISS`) drifts up. Scoring uses the real board geometry.
-
-**How to play:** right-click the pub board, pick a leg, then right-click the dart to throw. Each visit is three darts. Beginner assist is on by default: an impossible finish is ignored rather than busting the whole visit, and any dart can check out. With `pub.darts.beginner-assist: false`, a bust stands and the last dart must be a double (bullseye 50 counts). `/darts help` prints the rules, `/darts quit` returns you to the pub, and the checkout hint appears on the action bar.
-
-- **Physical room.** The `guab_darts` world has four oak-railed oches, a lit 3×3 target, pinned darts and floating hit labels, and no mobs or PvP. The rails are real blocks, not a movement lock, so you can step away from the oche.
-- **Capacity and forfeits.** A 1v1 claims two of the four oches; a fifth player is told the room is full. Leaving a 1v1, `/darts quit` during one, disconnecting mid-leg or changing world ends the leg; a 1v1 world change is a forfeit and the opponent is credited with the win.
-- **Quick commands.** `/darts again` (aliases `/darts rematch`, `/darts replay`) starts the last mode/legs again; `/darts practice [101|301|501]` starts a practice leg with no stats or rewards; `/darts status` shows your score, darts left, opponent, drunk tier and whether you are away from the oche.
-- **Records.** `/darts stats [player]` works for offline players from `darts.yml` and needs no admin permission. `/darts top [legs|180s|checkout|best]` lists the leaderboard.
-- **Resume dialog.** Right-clicking the board while a leg is live opens a contextual dialog with **Resume**, **Quit** (a forfeit in a 1v1) and **My stats** instead of starting a second leg.
-- **Shared hit board.** A floating board between the oches shows every active player's current score and last hit.
-- **Proper legs.** Each visit is three darts and the score counts down. Checkout hints show the shortest finish, e.g. `T20 T20 BULL` for 170.
-- **Drunk wobble.** Every pint in the last window adds Gaussian aim error, so the target genuinely gets harder as the night goes on.
-- **Career records.** `darts.yml` stores legs played/won, darts thrown, best leg, 180s, checkouts, highest checkout and best visit.
-- **Match night.** `/darts start [101|301|501] [legs]` starts directly. Checkouts pay points based on the mode, darts used and checkout value, capped by config. 180s get fireworks and a title; checkouts get a celebration and a pub-wide announcement.
-- **1v1.** `/darts challenge <player> [bet]` escrows both stakes up to `max-stake`; the target accepts with `/darts accept <challenger>`.
-- **Admin.** `/darts board` sets the pub entrance from the block you are looking at; `/darts reload` reloads the rules.
-
-The board face, ring sizes, throw speed/drop/timeout, wobble, rewards, max stake and cooldowns are in `pub.darts` in `GuabItems/config.yml`.
+**Buying beer.** SShop is the only purchase surface: `/shop` (or the **Pub** tile) sells the branded pints and the Baileys, and stock and prices live in `plugins/SShop/shop.yml`. `/guabitems beerexport` writes the current 16 pints to `plugins/GuabItems/beer-shop.yml`; the separate `tools/merge-sshop-beer.py` merges those entries into `plugins/SShop/shop.yml` with a timestamped backup, then run `/shop reload`. That merge is a repo tool, not a plugin command. The drinking side stays in `GuabItems/config.yml`: the `beer.effects`, `beer.status-bar` and `beer.styles` blocks, plus `beer.tap`, `pub.bartender`, `pub.protection`, `pub.menu` (display shelves only), `pub.drunk`, `pub.pints.leaderboard`, `pub.happy-hour`, `pub.milestones` and `pub.quiz`.
 
 ### Snapshots
 
@@ -373,15 +355,22 @@ only replace the `guab-*` jars and leave these alone.
 `guab_creeper` world. The command is `/battlepit` (aliases `/pit`, `/bp`).
 
 - **The arena.** `guab_creeper` is real vanilla terrain, regenerated from scratch
-  with a fresh seed. By default it relocates its centre to the flattest safe
-  patch of the nearest **desert** (`creeper.biome: desert`; set `any` to keep the
-  historical `0.5, 0.5` normal-terrain centre) and prefers seeds whose sampled
-  surface varies by no more than `creeper.max-height-variation` (15 blocks). The
-  square border is clamped to 16–1024 blocks (180 by default), hard difficulty,
-  no structures, no natural mobs, block drops off, keep-inventory from
-  `battlepit.keep-inventory` (true by default) and immediate respawn. Explosions
-  and water behave normally, so craters are real. The validated land centre is
-  kept as an explicit anchor for status and the world spawn.
+  with a fresh seed. By default it relocates its centre to a safe patch of the
+  nearest **desert** (`creeper.biome: desert`; set `any` to keep the historical
+  `0.5, 0.5` normal-terrain centre) and prefers seeds whose safe sampled surface
+  across the whole square stays within `creeper.max-height-variation` (15
+  blocks). The limit is inclusive — 15 passes, 16 fails — and is checked on a
+  bounded sparse grid across the arena: 9×9 for borders up to 256 blocks and
+  11×11 above that (at most 121 samples), with the outermost points inset one
+  block. At least half of those samples must be safe land for the measurement to
+  count. The setting is clamped to 1–64; a missing, zero, negative or non-numeric
+  value falls back or clamps. Existing marked arenas are kept even above the preference: the limit
+  only drives new seed selection, and the log says when a marked arena was kept.
+  The square border is clamped to 16–1024 blocks (180 by default), hard
+  difficulty, no structures, no natural mobs, block drops off, keep-inventory
+  from `battlepit.keep-inventory` (true by default) and immediate respawn.
+  Explosions and water behave normally, so craters are real. The validated land
+  centre is kept as an explicit anchor for status and the world spawn.
 - **Spawning.** `/battlepit join` picks a random safe surface spot in the inner
   60% of the border, at least 18 blocks from every other fighter, and grants 4
   seconds of spawn protection (cancelled early if you attack). Deaths respawn
@@ -449,7 +438,7 @@ op-only `/marriagering` recovery tool.
     the bell and Regeneration I for 4 seconds, on a 30-second cooldown;
   - right-click air = **travel**: stand still for the 3-second warm-up, then
     teleport to an online partner, on a 60-second cooldown. Moving cancels it,
-    and it is blocked while either spouse is in Creeper PvP, darts or the
+    and it is blocked while either spouse is in Creeper PvP or the
     cinema;
   - sneak + right-click = **Ring Dialog**: a pink locator waypoint on the
     partner plus their distance, **Couple Home** (Set Here / Teleport Home, 60s
@@ -460,8 +449,8 @@ op-only `/marriagering` recovery tool.
   checks the inventory, offhand and ender chest, repairs a missing or duplicated
   ring, and strips stale rings when the marriage no longer exists. An offline
   partner's ring is cleaned up on their next login after a divorce.
-- **Spouse PvP** is peaceful everywhere except Creeper PvP (`guab_creeper`),
-  darts and the cinema, decided from `ActivityService` rather than a toggle.
+- **Spouse PvP** is peaceful everywhere except Creeper PvP (`guab_creeper`) and
+  the cinema, decided from `ActivityService` rather than a toggle.
 - **Storage and config.** Couples live in `plugins/GuabMarriage/marriages.yml`;
   fees, cooldowns, ranges and the proposal timeout live in
   `GuabMarriage/config.yml` and are shown in the dialogs. The config is migrated
@@ -477,9 +466,9 @@ op-only `/marriagering` recovery tool.
   is in Guab points. SShop's editor preserves the ring's PDC and item model. If
   `SShop/shop.yml` is ever reset, restore the entry from
   `plugins/GuabMarriage/engagement-ring-shop.yml` and run `/shop reload`.
-- The core `/guab` hub has a **Marriage** tile that opens a read-only status
-  dialog: partner online/offline, wedding date, shared home and spouse-PvP state.
-  Rings remain the only way to propose, kiss, travel or divorce.
+- The core **Profile** page shows the marriage status: partner online/offline,
+  wedding date, shared home and spouse-PvP state. There is no separate Marriage
+  screen; rings remain the only way to propose, kiss, travel or divorce.
 - The ring model and bell ship in `guab-items.zip`. After changing pack assets,
   rebuild it with `tools/build-guab-items-pack.py` (see the Wetherspoons pack
   section) and update `resource-pack-sha1`.
@@ -495,20 +484,18 @@ noted in its section above).
 | `/points` | `/guabpoints`, `/bal`, `/balance` | core | Balance, top, history, pay and staff set/add/take/reset |
 | `/top` | `/pointstop`, `/pointleaderboard` | core | Points leaderboard |
 | `/hud` | `/sidebar` | core | Toggle the sidebar or one HUD/feedback preference |
-| `/settings` | `/prefs`, `/preferences` | core | Open the eight-toggle settings dialog (`summary` for chat) |
+| `/settings` | `/prefs`, `/preferences` | core | Open the split settings menu (`summary` for chat) |
 | `/stats` | `/tracker`, `/records` | core | Player stats and leaderboards |
 | `/spawn` | `/sp`, `/lobby` | core | Teleport to spawn |
-| `/guab` | `/menu`, `/hub` | core | Open the hub or jump to a tile (Pub, Casino, Creeper PvP, Darts, Marriage, Spleens, Points, Stats, Settings) |
+| `/guab` | `/menu`, `/hub` | core | Open the travel menu or jump to a tile (Pub, Casino, Creeper PvP, Services, Spleens) |
 | `/guabcore` | `/gcore` | core | Save, status and config reload (op) |
 | `/guabblocks` | — | blocks | Add/remove/inspect/test/set/list/tp/reload prank blocks (admin) |
 | `/casino` | `/gcasino` | gambling | Enter/leave, build, setup, dispatch, setspawn, status, snapshot, reload, open/close |
-| `/blackjack` | `/bj`, `/21` | gambling | Deal a hand, `again`, hit/stand/double/history, `gui`, `setdealer` |
-| `/guabitems` | `/gi` | items | Give items, reload, tapinfo/status, shelf add/remove (admin) |
-| `/round` | — | items | Buy a round with a Confirm/Cancel preview |
+| `/blackjack` | `/bj`, `/21` | gambling | Deal a hand, `again`, hit/stand/double/history, `setdealer` |
+| `/guabitems` | `/gi` | items | Give items, reload, `tapinfo`/`status`/`shelf`, export beer stock (admin) |
 | `/pints` | — | items | Pint count and leaderboard |
-| `/beer` | `/pint`, `/spoons` | items | Open the bar dialog or buy/list/stats/milk/again |
-| `/pub` | — | items | `happyhour <minutes|off>` and pub admin |
-| `/darts` | `/dart` | items | Start/again/practice/challenge/accept/quit/status/stats/top/help, board/reload (admin) |
+| `/beer` | `/pint`, `/spoons` | items | List branded pints and show your drinking stats |
+| `/pub` | — | items | Start/stop Happy Hour (needs `guab.pub.admin` or `guab.pub.quiz.admin`) |
 | `/quiz` | — | items | Start/stop/skip/status the pub quiz |
 | `/marriagering` | — | marriage | `give [player]` or `export` (op only) |
 | `/battlepit` | `/pit`, `/bp` | minigames | Join/leave/quit/kit/status/stats/top/bounty, plus admin setexit/kick/purge/reset/reload |
@@ -531,17 +518,14 @@ The gameplay permissions are enforced in code as well as on the commands, so a p
 | `guab.core.admin` | op | `/guabcore save\|status\|reload` (`/gcore`) |
 | `guab.blocks.admin` | op | `/guabblocks add\|remove\|info\|inspect\|test\|set\|list\|tp\|reload` |
 | `guab.blocks.bypass` | false | Never trigger fake, jinx or swap blocks |
-| `guab.items.admin` | op | `/guabitems give\|reload\|tapinfo\|status\|shelf` |
+| `guab.items.admin` | op | `/guabitems give\|reload\|tapinfo\|status\|shelf\|beerexport` |
 | `guab.items.use` | true | The tagged prank items (Gale Charge and Cloud Step) only |
-| `guab.pub.use` | true | Beer, milk, `/beer`, `/round`, `/pints`, the tap and shelves |
-| `guab.pub.protection.bypass` | op | Break the pub's protected tap, shelves and dartboard |
-| `guab.pub.menu.remote` | op | Order beer or milk outside the pub radius |
-| `guab.pub.darts.use` | true | The dartboard, `/darts` legs, practice, 1v1 invites and records |
-| `guab.pub.darts.admin` | op | `/darts board\|reload` |
+| `guab.pub.use` | true | Drinking beer, `/beer`, `/pints` and pub interactions |
+| `guab.pub.protection.bypass` | op | Break the pub's protected tap, shelves and fittings |
 | `guab.pub.quiz.start` | op | Start a pub quiz question with `/quiz start` |
 | `guab.pub.quiz.admin` | op | Stop, skip and inspect the pub quiz |
 | `guab.pub.admin` | op | Pub-wide controls such as Happy Hour |
-| `guab.menu.use` | true | `/guab`, `/menu`, `/hub` and the feature dialogs' Back to hub buttons |
+| `guab.menu.use` | true | `/guab`, `/menu`, `/hub` and the feature dialogs' Back buttons |
 | `guab.casino.use` | true | `/casino enter`, blackjack, the felt table and the dealer NPC |
 | `guab.casino.admin` | op | `/casino open\|close\|build\|setup\|dispatch\|setspawn\|status\|snapshot\|reload` and `/blackjack setdealer` |
 | `guab.casino.build` | op | Changing blocks inside `guab_casino` |
@@ -555,7 +539,7 @@ The gameplay permissions are enforced in code as well as on the commands, so a p
 | `guab.killplane.bypass` | false | Never be killed by the kill plane |
 | `guab.rickroll.admin` | op | `/rickroll` management, other players' shows and verification |
 
-`guab.items.use` no longer gates beer; a player with `guab.items.use` but without `guab.pub.use` cannot buy or drink at the pub. `/rickroll stop` on your own show and `/rickroll status` for yourself work without `guab.rickroll.admin`; staff-only actions check it in code.
+`guab.items.use` does not gate beer; drinking a pint needs `guab.pub.use`. Buying is handled by SShop's `/shop` through Vault and the Guab points ledger, not by a Guab purchase command. `/rickroll stop` on your own show and `/rickroll status` for yourself work without `guab.rickroll.admin`; staff-only actions check it in code. `/quiz` itself is gated by `guab.pub.quiz.start` in `plugin.yml`; its stop, skip and status subcommands additionally check `guab.pub.quiz.admin`.
 
 ## Web console
 

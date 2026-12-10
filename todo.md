@@ -2,13 +2,13 @@
 
 Last updated: 2026-12-10
 
-Overall: `█████████░` **96%** (127/132 checklist items)
+Overall: `█████████░` **96%** (124/129 checklist items)
 
 | Plugin            | Progress                    |
 | ----------------- | --------------------------- |
-| guab-core        | `██████████` 100% (20/20)   |
+| guab-core        | `██████████` 100% (22/22)   |
 | guab-blocks      | `██████████` 100% (12/12)   |
-| guab-items       | `██████████` 100% (21/21)   |
+| guab-items       | `██████████` 100% (16/16)   |
 | guab-rickroll    | `█████████░` 92% (23/25)    |
 | guab-gambling    | `█████████░` 90% (18/20)    |
 | guab-minigames   | `█████████░` 95% (18/19)    |
@@ -18,11 +18,11 @@ Progress is per checklist line, updated by hand.
 
 The loop: **minigames earn points → gambling risks them → items and blocks are the rewards.**
 
-## guab-core — `██████████` 100% (20/20)
+## guab-core — `██████████` 100% (22/22)
 
 **What it does:** the shared foundation. Holds the 64-bit player points ledger, stats, HUD, preferences, the cross-plugin activity ledger and the native `/guab` hub. Every other plugin depends on it.
 
-Status: live. `PointsService` is registered, `/points` and `/points top` work, the ledger backs the Vault economy, and the sidebar carries a top-3 leaderboard. Balances flush every 60 seconds; ledger reasons travel on events and persist to `history/<uuid>.yml`. `ActivityService` is the sanctioned "is this player busy?" state. `HubService`/`HubTile` now backs `/guab` and `/menu` with eight tiles. Joining is quiet for returning players; only first-timers get the welcome line.
+Status: live. `PointsService` is registered, `/points` and `/points top` work, the ledger backs the Vault economy, and the sidebar carries a top-3 leaderboard. Balances flush every 60 seconds; ledger reasons travel on events and persist to `history/<uuid>.yml`. `ActivityService` is the sanctioned "is this player busy?" state. `HubService`/`HubTile` now backs `/guab` and `/menu` with a five-button travel menu (Pub, Casino, Creeper PvP, Services, Spleens); Services merges points/stats/pub records/marriage into a Profile page and splits settings into Display/Feedback. Joining is quiet for returning players; only first-timers get the welcome line.
 
 - [x] 64-bit `PointsService` interface: `get`, `set`, `add`, `take`, `transfer`, `top`
 - [x] YAML-backed store (`points.yml`), clamp at zero, loads old int values
@@ -32,7 +32,8 @@ Status: live. `PointsService` is registered, `/points` and `/points top` work, t
 - [x] Vault `Economy` bridge over the ledger (offline refunds, long amounts)
 - [x] Sidebar balance, top-3 leaderboard, online count and tab-list header
 - [x] Shared stats tracker (`stats.yml`, `/stats`, `/stats top`)
-- [x] `/settings` clickable summary and `/hud` per-feature toggles
+- [x] `/settings` clickable summary, split Display/Feedback dialogs and `/hud` per-feature toggles
+- [x] Five-button `/guab` travel menu with Services > Profile and Settings pages
 - [x] `/points history|pay|reset`, rank/session delta and `[audit]` logging
 - [x] `history/<uuid>.yml` (last 20 entries) with reason text and coalesced async flush
 - [x] `/top`, `/spawn`/`/lobby` and `/guab`/`/hub` shortcuts
@@ -42,8 +43,9 @@ Status: live. `PointsService` is registered, `/points` and `/points top` work, t
 - [x] `ActivityFlags` suppression for pranks, rickroll, kill plane, spouse PvP and HUD sections
 - [x] `HudChannel` priority stack with queued lower-priority messages
 - [x] Config-driven `hud.areas.<world>`, `hud.arrival.worlds`, first-visit titles and quiet returning joins
-- [x] `HubService`/`HubTile` registry and `/guab`/`/menu` with eight tiles (Pub, Casino, Creeper PvP, Darts, Marriage, Points, Stats, Settings)
-- [x] Settings tile with eight boolean preference toggles, Save/Cancel and immediate HUD refresh
+- [x] `HubService`/`HubTile` registry and `/guab`/`/menu` with a five-button travel menu (Pub, Casino, Creeper PvP, Services, Spleens)
+- [x] Services > Settings with Display/Feedback pages, Save/Cancel and immediate HUD refresh
+- [x] Services > Profile merging points, stats, pub records and marriage status
 
 ## guab-blocks — `██████████` 100% (12/12)
 
@@ -64,11 +66,11 @@ Status: implemented and built. `/guabblocks add|remove|info|inspect|test|set|lis
 - [x] Tab completion + `guab.blocks.admin` / `guab.blocks.bypass`
 - [x] Config and unit tests for the new keys
 
-## guab-items — `██████████` 100% (21/21)
+## guab-items — `██████████` 100% (16/16)
 
-**What it does:** the Wetherspoons pub, beer, milk, darts room, quiz, the tagged gadget items and the Pub/Darts hub tiles.
+**What it does:** the Wetherspoons pub, beer and drunk meter, quiz, the tagged gadget items and the Pub hub tile.
 
-Status: live. PDC-tagged items, Gale Charge, Cloud Step, the two-step bar dialog, Mannequin bartender, tactile pour, style effects, persistent tipsy pill, Baileys sequence, 16 branded pints, four-oche darts room with thrown darts, and the core `/guab` Pub/Darts tiles are in. Darts use a physical dart, pinned impacts and floating hit labels; world changes end a leg and forfeit a 1v1.
+Status: live. PDC-tagged items, Gale Charge, Cloud Step, Mannequin bartender flavour, style effects, the persistent tipsy pill, the Baileys sequence and 16 branded pints are in. Beer buying is SShop-only: the Pub tile teleports to the bar and opens `/shop`, and the old bar menu, `/round`, Golden Round/rickroll contracts, milk and tap/shelf purchase paths are gone. `/beer` and `/pints` remain read-only info and leaderboards.
 
 - [x] PDC-tagged items so names cannot be faked
 - [x] Gale Charge (`wind_charge`): forward launch, nearby knockback, soft landing
@@ -77,20 +79,15 @@ Status: live. PDC-tagged items, Gale Charge, Cloud Step, the two-step bar dialog
 - [x] Right-click handling for main and off hand, cooldowns and config values
 - [x] Block crafting/renaming from producing fake copies
 - [x] 16 branded pints across six styles, 3D models and 64-per-brand stacking
-- [x] Mannequin bartender behind the bar, gaze, damage immunity and menu click
-- [x] Two-step bar groups + **Same again**
-- [x] Tactile pour with counter display, two sounds and disconnect refund
+- [x] Mannequin bartender behind the bar, gaze, damage immunity and flavour lines
 - [x] Style signatures (Speed/Resistance/Strength/Jump Boost/Regeneration), ABV-scaled durations, reworked tiers, hangover and amber tier particles
-- [x] Persistent `Tipsy · 3.4u` pill with `beer.status-bar`, one action-bar toast and pit/darts/cinema suppression
-- [x] Baileys and Lime 30-tick curdle/invert/lightning/death sequence
-- [x] Milk sober-up, lethal-drink leaderboard count and house-tap exclusion
-- [x] Pub quiz (71 questions), Happy Hour and milestones
-- [x] Darts thrown Dart item, hidden projectile + visible dart display
-- [x] Physical railed oches, four-oche capacity and full-room refusal
-- [x] Pinned darts, floating `T20`/`BULL`/`BUST` labels and shared live board
-- [x] Real board geometry, double-out/beginner assist, checkout hints and drunk wobble
-- [x] `/darts again|practice|challenge|accept|quit|status|stats|top`, offline records and world-change forfeits
-- [x] Pub/Darts tiles on the core `/guab` hub (old `GuabMenuCommand`/`GuabMenuDialog` removed) plus pub admin commands
+- [x] Persistent `Tipsy · 3.4u` pill with `beer.status-bar` and pit/cinema suppression
+- [x] Baileys and Lime 30-tick curdle/invert/lightning/death sequence (SShop stock)
+- [x] Pub quiz, Happy Hour (double units and quiz prizes) and milestones
+- [x] Pint leaderboard and hologram above the bar
+- [x] `/pints` plus read-only `/beer list|stats` information
+- [x] Pub tile teleports to the bar and opens SShop `/shop`; bar purchase menu, `/round`, Golden Round/rickroll contracts, milk and tap/shelf purchases removed
+- [x] `/guabitems beerexport` writes `GuabItems/beer-shop.yml`; `tools/merge-sshop-beer.py` merges it into `SShop/shop.yml` (not a plugin command)
 
 ## guab-rickroll — `█████████░` 92% (23/25)
 
@@ -104,8 +101,8 @@ Status: live. 60-second show cut from 0:19, 12 fps, shared 256-color palette, sy
 - [x] ItemDisplay screen with per-frame `ITEM_MODEL` swapping
 - [x] Resource pack build script + pack server (`:39002`)
 - [x] Additive pack stacking: `rickroll.zip` contains only frames + audio
-- [x] Per-player pack acceptance (`PackStatusService`) with ASCII fallback
-- [x] Generated card/chip/UI/dart/milk item models and thirteen custom sounds
+- [x] Per-player show-pack handshake (`PackManager`/`PackTracker`) with ASCII fallback, decline reminder and bounded retries
+- [x] Generated card/chip/UI/milk item models and ten custom sounds
 - [x] Shared-palette 256-color pipeline (dedupe, oxipng/advpng, `zip -9 -X`)
 - [x] SHA-1 verification, frame count/fps/duration via `pack.properties`
 - [x] Spectator lock, per-player midnight, restore on stop/quit/restart
@@ -113,7 +110,7 @@ Status: live. 60-second show cut from 0:19, 12 fps, shared 256-color palette, sy
 - [x] 60-second show from 0:19 (single cut, 12 fps, shared 256-color palette)
 - [x] Synced lyrics on the action bar (LRC timestamps)
 - [x] Boss-bar countdown timer (0:60 to 0:00, notched)
-- [x] `ActivityService` suppression for darts, casino tables, Creeper PvP, weddings and the cinema
+- [x] `ActivityService` suppression for casino tables, Creeper PvP, weddings and the cinema
 - [x] Cinema lease suppresses pranks/rickroll/kill plane and hides the HUD sidebar/nametag
 - [x] Deprecated `trigger.ignore-worlds` remains as an empty fallback
 - [x] Mark the first block in-game with `/rickroll setblock`
@@ -128,7 +125,7 @@ Status: live. 60-second show cut from 0:19, 12 fps, shared 256-color palette, sy
 
 **What it does:** the point sink. A walk-in casino for the one-night event: MineGames runs the physical tables (slots, mines, chicken, mob fights, dice) on top of the Guab points ledger, inside a venue built by this plugin.
 
-Status: live in production. Venue built, all five station types placed, event open, points flowing through Vault. The blackjack table is now a physical felt table with a Mannequin dealer, card/chip/total displays, a compact bet dialog (slider plus exact-bet field) and hotbar controls; the chest GUI remains as `/bj gui`. The Casino hub tile shows open/hands/dealer state. `/casino close` stops new hands and the dealer while in-flight hands finish.
+Status: live in production. Venue built, all five station types placed, event open, points flowing through Vault. The blackjack table is now a physical felt table with a Mannequin dealer, card/chip/total displays, quick bets plus a custom-bet page, a dealer/seat hand dialog (Hit/Stand/Double, then Deal again/Change bet) and hotbar controls; the legacy 54-slot chest GUI is gone. The Casino hub tile teleports into the hall when outside and shows open/hands/dealer state; a live hand or an existing casino visitor is not moved. `/casino close` stops new hands and the dealer while in-flight hands finish.
 
 - [x] Load `PointsService` from GuabCore
 - [x] Vault economy bridge so MineGames spends and refunds Guab points
@@ -141,11 +138,11 @@ Status: live in production. Venue built, all five station types placed, event op
 - [x] Fix fight holograms duplicating across chunk unloads
 - [x] Retune slots: 8 weighted reels (3 diamonds), 1.5x pair / 10x triple, ~92% RTP
 - [x] Retune chicken: 4.6x colour bonus, live multiplier and pickups, offline winners paid
-- [x] Felt blackjack table: Mannequin dealer, three seats, felt tokens, card/chip/total displays and bet dialog
-- [x] Bet slider (`Bet: N points`), exact-bet field above the 2^24 float cap, min/max/balance validation and deal-time re-checks
-- [x] Casino `/guab` tile with native dialog and live open/hands/dealer status
+- [x] Felt blackjack table: Mannequin dealer, three seats, card/chip/total displays and bet dialog
+- [x] Quick bets plus a custom-bet page for the full 64-bit range, min/max/balance validation and deal-time re-checks
+- [x] Casino `/guab` tile with travel, native dialog and live open/hands/dealer status
 - [x] Hotbar `1` hit / `2` stand / `3` double / `9` again
-- [x] `/bj gui` chest fallback and `/bj again` (no separate `/new` command)
+- [x] `/bj again` (no separate `/new` command); the legacy chest GUI was removed
 - [x] `/casino leave|exit`, `/casino open|close` and closed-event gating for new hands/dealer
 - [x] `/casino snapshot [list]` flushes GuabCore first and lists existing snapshots
 - [ ] Rehearse with two accounts, including a disconnect mid-round refund
@@ -160,7 +157,7 @@ Event-night ops: pause auto-deploy with `.deploy-paused`, snapshot `points.yml`,
 Status: live. The Creeper Pit runs in the disposable `guab_creeper` vanilla-terrain world, now centred on a flat desert patch by default, with a clamped square border, explicit anchor, random safe spawns, charged creeper eggs, auto-primed TNT, a rebalanced kit, kill restock and saved inventories. The arena regenerates after two minutes empty or on `/pit reset`.
 
 - [x] Disposable `guab_creeper` world: fresh seed, 180 border, hard, no structures, no mobs, block drops off
-- [x] Desert-centred arena by default (`creeper.biome: any` opt-out), 15-block height preference, explicit anchor and 16–1024 border clamp
+- [x] Desert-centred arena by default (`creeper.biome: any` opt-out), whole-arena 9×9/11×11 height sampling, inclusive 15/16 preference, 1–64 clamp, existing arenas kept, explicit anchor and 16–1024 border clamp
 - [x] Keep-inventory from config and immediate respawn
 - [x] Random safe surface spawns, 18-block spacing and 4s spawn protection
 - [x] `/battlepit join` / `leave` / `quit` and activity lease
@@ -183,7 +180,7 @@ Status: live. The Creeper Pit runs in the disposable `guab_creeper` vanilla-terr
 
 **What it does:** item-only marriage. An SShop Engagement Ring proposes, two Bound Wedding Rings handle kissing, travel, the couple home and divorce, and the shared points ledger pays the fees.
 
-Status: implemented and built. The proposal is a right-click item with an Accept/Decline dialog; accepting consumes the ring, creates the marriage, gives both players bound rings, a 4s halo and the bell. Ring repair, stale-ring cleanup, offline divorce cleanup, the two-step ring dialog and the read-only Marriage hub tile are in. `/marriagering` is the only command and is op-only.
+Status: implemented and built. The proposal is a right-click item with an Accept/Decline dialog; accepting consumes the ring, creates the marriage, gives both players bound rings, a 4s halo and the bell. Ring repair, stale-ring cleanup, offline divorce cleanup, the two-step ring dialog and the read-only Marriage Profile section are in. `/marriagering` is the only command and is op-only.
 
 - [x] `marriages.yml` couple store (sorted UUID key, home, since)
 - [x] SShop Engagement Ring (`guabmarriage:engagement_ring`, `guab:wedding_ring` model)
@@ -199,22 +196,22 @@ Status: implemented and built. The proposal is a right-click item with an Accept
 - [x] `/marriagering give [player]` and `/marriagering export`
 - [x] Startup refresh of `plugins/GuabMarriage/engagement-ring-shop.yml`
 - [x] `config-version: 2` migration (warmup `0` → 3, legacy keys removed) and unit tests
-- [x] Read-only Marriage tile on the core `/guab` hub (partner, date, home, spouse-PvP state)
+- [x] Read-only Marriage section on the core Profile page (partner, date, home, spouse-PvP state)
 
 ## Hub and polish pass (2026-12-10)
 
 Done in this pass:
 
-- **Core:** native `/guab`/`/menu` hub moved into `guab-core` (`HubService`/`HubTile`) with eight tiles; Settings dialog with the eight boolean toggles. The old items-side `GuabMenuCommand`/`GuabMenuDialog` are gone.
-- **Items:** style signature effects with ABV scaling, reworked tiers, hangover, amber particles, persistent `Tipsy · 3.4u` pill (`beer.status-bar`, suppressed in the pit/darts/cinema), and Pub/Darts hub tiles. Beer debug logging removed.
-- **Gambling:** Casino hub tile with live status; blackjack slider label and exact-bet field with 2^24 cap handling, validation and deal-time re-checks. Debug logging removed.
-- **Minigames:** desert-centred arena by default (`any` opt-out), 15-block height preference, explicit anchor, 16–1024 border clamp and a `/pit status` centre/biome line; creeper eggs keep the configured 1.5s fuse.
+- **Core:** native `/guab`/`/menu` hub moved into `guab-core` (`HubService`/`HubTile`) with a five-button travel menu; Services > Profile plus split Display/Feedback Settings pages carrying the eight boolean toggles. The old items-side `GuabMenuCommand`/`GuabMenuDialog` are gone.
+- **Items:** style signature effects with ABV scaling, reworked tiers, hangover, amber particles, persistent `Tipsy · 3.4u` pill (`beer.status-bar`, suppressed in the pit/cinema), and the Pub hub tile. The tile opens SShop `/shop`; the bar purchase menu and its purchase paths are gone. Beer debug logging removed.
+- **Gambling:** Casino hub tile teleports into the hall when outside and opens its compact dialog; blackjack quick bets plus a custom-bet page with 64-bit validation and deal-time re-checks; the legacy chest GUI was removed, and live hands now use a dealer/seat dialog with Hit/Stand/Double plus Deal again/Change bet after a result.
+- **Minigames:** desert-centred arena by default (`any` opt-out), whole-arena 9×9/11×11 height sampling with the inclusive 15/16 preference and 1–64 clamp (existing arenas kept), explicit anchor, 16–1024 border clamp and a `/pit status` centre/biome line; creeper eggs keep the configured 1.5s fuse.
 - **Minigames kit:** sword/shield/armour unbreakable, bow/crossbow/golden pickaxe/netherite axe breakable, with the lower IV/III enchant set.
-- **Marriage:** read-only Marriage hub tile added to the core hub.
+- **Marriage:** read-only Marriage section added to the core Profile page; the old hub tile was removed.
 
 Remaining:
 
-- Live server verification of the hub, the new beer effects/status pill, the desert arena and the blackjack exact-bet dialog.
+- Live server verification of the five-button hub, the Pub tile → SShop `/shop` handoff, the new beer effects/status pill, the desert arena and the blackjack action dialog.
 - Rehearse the live slots, mines, chicken, fight and blackjack stations with two accounts.
 - Rebuild the rickroll pack from the current media and deploy the new SHA-1/hash; finish the screen/show QA.
 
@@ -224,8 +221,8 @@ Done in this pass:
 
 - **Core:** `ActivityService` leases/flags/`busyElsewhere`, HUD priority stack, ledger reasons and `history/<uuid>.yml`, quiet returning joins, config-driven `hud.areas` and `hud.arrival.worlds`.
 - **Blocks:** physical grouped fake pitfalls, four attribute jinxes with guaranteed restore, silent safe swaps and the inspect overlay/editor.
-- **Items:** Mannequin bartender, two-step bar with Same again, tactile pour, tipsy pill, no double chat, Baileys sequence, thrown darts with pinned impacts/labels, and activity-aware darts capacity/forfeits.
-- **Gambling:** felt blackjack table with Mannequin dealer, seat bet dialog, card/chip/total displays, hotbar keys, felt tokens, optional chest GUI and clean/`--guides` venue signs.
+- **Items:** Mannequin bartender flavour, style effects, tipsy pill, no double chat and the Baileys sequence.
+- **Gambling:** felt blackjack table with Mannequin dealer, seat bet dialog, card/chip/total displays, hotbar keys, felt chips and clean/`--guides` venue signs.
 - **Minigames:** Creeper Pit in `guab_creeper`, charged creeper eggs, auto-primed TNT, exact kit, kill restock, random spawns/protection, empty reset and saved inventories.
 - **Marriage:** item-only rings, proposal/ring dialogs, halo/bell, repair/cleanup rules, config v2 migration and `/marriagering` recovery.
 - **Rickroll:** activity-based suppression and the cinema lease; `trigger.ignore-worlds` demoted to a deprecated fallback.
