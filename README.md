@@ -385,8 +385,8 @@ only replace the `guab-*` jars and leave these alone.
 - **Bounties.** `/battlepit bounty <player> <amount>` escrows the placer's
   points, gives the target a glowing outline and pays whoever kills them.
 - **The kit.** `/kit` or `/battlepit kit` takes the 30-second-cooldown Creeper
-  loadout: **unbreakable** chainmail (Protection III helmet, Blast Protection III
-  chest/legs, Protection III + Feather Falling III boots, all Unbreaking II), an
+  loadout: **breakable** chainmail (Protection III helmet, chestplate and leggings,
+  Protection III + Feather Falling III boots, all Unbreaking II), an
   **unbreakable** Netherite Sword (Sharpness IV, Knockback I, Sweeping Edge II,
   Unbreaking II), four stacks of 64 charged creeper spawn eggs, 32 TNT, two
   stacks of 16 ender pearls, 64 golden apples, two stacks of 64 cobblestone, an

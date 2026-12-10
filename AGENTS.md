@@ -128,14 +128,14 @@ plugin.
 - Creeper spawn eggs prime a charged creeper with a **1.5s fuse**
   (`creeper.fuse-ticks: 30`), not an instant blast; placed TNT stays credited
   with `creeper.tnt-fuse-ticks: 40`.
-- Kit breakability is deliberate: sword, shield and armour are **unbreakable**;
+- Kit breakability is deliberate: sword and shield are **unbreakable**; armour,
   bow, crossbow, golden pickaxe and netherite axe are **breakable**. Enchants:
   sword Sharpness IV/Knockback I/Sweeping Edge II/Unbreaking II; armour
-  Protection III/Blast Protection III/Feather Falling III/Unbreaking II; bow
+  Protection III/Protection III/Feather Falling III/Unbreaking II; bow
   Power IV/Punch I/Flame/Unbreaking II; crossbow Quick Charge II/Multishot/
   Unbreaking II; pickaxe Efficiency III/Unbreaking II; axe Sharpness IV/
   Efficiency III/Unbreaking II. Do not restore the old level-V levels or make
-  the bow/pickaxe unbreakable again.
+  the armour/bow/pickaxe unbreakable again.
 
 ### Beer effects and status bar
 

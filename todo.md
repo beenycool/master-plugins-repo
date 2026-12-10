@@ -165,7 +165,7 @@ Status: live. The Creeper Pit runs in the disposable `guab_creeper` vanilla-terr
 - [x] Charged creeper spawn eggs with a 1.5s fuse and credited explosion kills
 - [x] Placed TNT becomes credited primed TNT with a 2s fuse
 - [x] Exact Creeper kit (`/kit` / `/battlepit kit`) with tagged gear and 30s cooldown
-- [x] Kit rebalance: unbreakable sword/shield/armour, breakable bow/crossbow/pickaxe/axe, and the lower IV/III enchant set
+- [x] Kit rebalance: unbreakable sword/shield, breakable armour/bow/crossbow/pickaxe/axe, and the lower IV/III enchant set
 - [x] Kill restock of consumables and +8 HP
 - [x] `/battlepit stats|top|bounty` and persisted `pit-stats.yml`
 - [x] Saved inventory restore on leave, disconnect, crash and graceful stop
@@ -206,7 +206,7 @@ Done in this pass:
 - **Items:** style signature effects with ABV scaling, reworked tiers, hangover, amber particles, persistent `Tipsy · 3.4u` pill (`beer.status-bar`, suppressed in the pit/cinema), and the Pub hub tile. The tile opens SShop `/shop`; the bar purchase menu and its purchase paths are gone. Beer debug logging removed.
 - **Gambling:** Casino hub tile teleports into the hall when outside and opens its compact dialog; blackjack quick bets plus a custom-bet page with 64-bit validation and deal-time re-checks; the legacy chest GUI was removed, and live hands now use a dealer/seat dialog with Hit/Stand/Double plus Deal again/Change bet after a result.
 - **Minigames:** desert-centred arena by default (`any` opt-out), whole-arena 9×9/11×11 height sampling with the inclusive 15/16 preference and 1–64 clamp (existing arenas kept), explicit anchor, 16–1024 border clamp and a `/pit status` centre/biome line; creeper eggs keep the configured 1.5s fuse.
-- **Minigames kit:** sword/shield/armour unbreakable, bow/crossbow/golden pickaxe/netherite axe breakable, with the lower IV/III enchant set.
+- **Minigames kit:** sword/shield unbreakable, armour/bow/crossbow/golden pickaxe/netherite axe breakable, all armour Protection III with the lower IV/III enchant set.
 - **Marriage:** read-only Marriage section added to the core Profile page; the old hub tile was removed.
 
 Remaining:
