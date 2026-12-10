@@ -131,8 +131,7 @@ final class DrunkEffects {
 
     /**
      * The tier 4+ look: a slow amber ring at the player's feet. It is subtle on
-     * purpose and never sits at eye level, so the dartboard and the bar stay
-     * readable.
+     * purpose and never sits at eye level, so the bar and shelves stay readable.
      */
     static void ambient(Player player, Tier tier, int tickCounter) {
         if (tier.level() < Tier.WRECKED.level() || player.getWorld() == null) {

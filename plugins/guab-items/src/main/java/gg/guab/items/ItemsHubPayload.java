@@ -5,11 +5,10 @@ import net.kyori.adventure.nbt.api.BinaryTagHolder;
 import java.util.regex.Pattern;
 
 /**
- * The custom-click payload shared by the {@code pub} and {@code darts} hub
- * tiles. The key already identifies the feature, so the payload only has to
- * say what to open: {@code {action:"open"}}. Keeping the encoder and check
- * together lets the listener reject a stale or foreign payload without a
- * second parser.
+ * The custom-click payload for the {@code pub} hub tile. The key already
+ * identifies the feature, so the payload only has to say what to open:
+ * {@code {action:"open"}}. Keeping the encoder and check together lets the
+ * listener reject a stale or foreign payload without a second parser.
  */
 final class ItemsHubPayload {
 
@@ -21,7 +20,7 @@ final class ItemsHubPayload {
     private ItemsHubPayload() {
     }
 
-    /** The static payload baked into both tiles' dialog buttons. */
+    /** The static payload baked into the pub tile's dialog button. */
     static BinaryTagHolder open() {
         return BinaryTagHolder.binaryTagHolder("{action:\"" + OPEN + "\"}");
     }

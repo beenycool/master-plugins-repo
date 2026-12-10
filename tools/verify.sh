@@ -63,6 +63,9 @@ else
   echo "ok: ${pys[*]}"
 fi
 
+step "SShop beer merge tests"
+python3 tools/test_merge_sshop_beer.py
+
 step "YAML parse"
 yaml_files=(.github/workflows/*.yml .github/workflows/*.yaml)
 if [ "${#yaml_files[@]}" -eq 0 ]; then

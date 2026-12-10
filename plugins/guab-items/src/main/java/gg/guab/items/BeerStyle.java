@@ -7,8 +7,8 @@ import java.util.Locale;
 import java.util.concurrent.ThreadLocalRandom;
 
 /**
- * A beer on the Wetherspoons menu. The item still stacks by style, but the ABV,
- * flavour text and effects are all driven by this record.
+ * A beer on the Wetherspoons list. The brand item stacks separately, but the
+ * ABV, flavour text and effects are driven by this record.
  */
 public record BeerStyle(
         String id,

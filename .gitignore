@@ -7,6 +7,10 @@ plugins/*/build/
 run/
 .env
 
+# Python caches from the tool scripts
+__pycache__/
+*.pyc
+
 # media is never committed
 *.mp4
 *.mkv

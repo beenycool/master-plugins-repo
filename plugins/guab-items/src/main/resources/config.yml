@@ -34,38 +34,31 @@ jump-boost:
   # Fallback cooldown when cloud-step.cooldown-seconds is absent.
   cooldown-seconds: 30
 
-# Beer from the Wetherspoons tap in the casino.
+# Beer from the Wetherspoons tap in the casino. Buying is handled by SShop's
+# /shop; these values still define the pints, their drinking effects and the
+# drunk meter.
 beer:
   # Drink on the server instead of relying on the client CONSUMABLE state.
   # This is what keeps GrimAC NoSlow happy; set false only for testing.
   manual-drink: true
-  # Points charged for a house pint from the barrel. The menu can price styles
-  # separately with beer.styles.<id>.price.
-  cost: 1
   # Per-player cooldown between drinks, in seconds. Applied server-side with
   # Player#setCooldown, not the item's USE_COOLDOWN component: the client can
   # refuse to start the use while GrimAC still sees a use packet, which leaves
   # Grim stuck in its "using item" simulation and flags NoSlow.
   cooldown-seconds: 2
-  # Per-player cooldown between pulls of the tap, in seconds.
-  tap-cooldown-seconds: 1
-  # The tactile pour: the 3D pint that appears on the bar counter before it
-  # reaches the hand.
-  pour:
-    # How long the pint sits on the counter, in ticks. 0 delivers immediately.
-    display-ticks: 10
-    # Height above the bartender's feet for the display.
-    height: 1.15
   # How long the DRINK animation takes. Written into the CONSUMABLE component.
   consume-seconds: 1.1
   # If true, drinking leaves an empty glass bottle in the inventory.
   return-empty-bottle: false
   # Keep the compact drunk pill (tier and units) visible everywhere while the
-  # player has alcohol in them, not only inside the pub. Battle Pit, Darts and
-  # Cinema own the action bar, so the meter stays out of those. Set false for
-  # the old tier-change/pub-only behaviour.
+  # player has alcohol in them, not only inside the pub. Battle Pit and Cinema
+  # own the action bar, so the meter stays out of those. Set false for the old
+  # tier-change/pub-only behaviour.
   status-bar: true
-  # The cheap tap pint picks from this weighted list.
+  # The default house pint. `house-style` is the fallback style and
+  # `house-weights` is the weighted pool used when a brand or style is not
+  # supplied (for example `/guabitems give <player> beer`). The barrel no
+  # longer pours pints itself.
   house-style: lager
   house-weights:
     lager: 40
@@ -73,14 +66,8 @@ beer:
     ale: 25
     cider: 15
     alcohol_free: 5
-    # The lethal cocktail is menu-only, never a random house pint.
+    # The lethal cocktail is special-only, never a random house pint.
     baileys_lime: 0
-  menu:
-    enabled: true
-  # Milk sobers you up and clears the drunk meter. Sold from the bar menu.
-  milk:
-    enabled: true
-    cost: 5
   # Legacy house-pint pools. Style-specific pools below override these.
   names:
     - "Stella Artois"
@@ -133,17 +120,20 @@ beer:
       ale: 12
       cider: 15
       alcohol_free: 6
-  # The barrel that acts as the tap.
+  # The barrel that acts as the tap. Right-clicking it only points players at
+  # SShop's /shop; it does not pour or charge for a pint.
   tap:
     world: guab_casino
     x: -20
     y: 66
     z: -14
-    # Any barrel within this radius of the pub centre works as a tap.
+    # Any barrel within this radius of the pub centre is treated as the tap.
     radius: 12.0
-  # The full menu. Unknown style IDs in this section are ignored. Set
+  # The full beer list. Unknown style IDs in this section are ignored. Set
   # enabled: false on a style to take it off the bar. Item models are set per
   # brand in BeerRegistry, not per style (beer.styles.*.model was never applied).
+  # price: seeds the SShop export only; the live price is the one in
+  # plugins/SShop/shop.yml after `/guabitems beerexport` and a merge.
   # effects: here is an optional extra list applied on top of the built-in
   # signature from beer.effects above.
   styles:
@@ -201,7 +191,6 @@ pub:
     yaw: 0.0
     pitch: 0.0
     name: "&6Wetherspoons Bartender"
-    menu: true
     # The bartender turns to watch the closest player inside this radius.
     look-radius: 5.0
     messages:
@@ -211,12 +200,12 @@ pub:
       - "You want ice in that? In a pint?"
       - "Cash or points, love."
 
-  # Protect the bar tap, shelves and dartboard from being broken.
+  # Protect the bar tap and display shelves from being broken.
   protection:
     enabled: true
     message: "&cThat's part of the pub. Ask an admin."
 
-  # Centre of the pub, used by /round and the pub radius checks.
+  # Centre of the pub, used by the pub radius checks and the hub travel tile.
   centre:
     world: guab_casino
     x: -20.5
@@ -239,16 +228,6 @@ pub:
     drunk-multiplier: 2
     # Quiz prizes are multiplied by this while happy hour runs.
     quiz-reward-multiplier: 2
-    # Pub prices are divided by this (2 = half price). Commands and menus that
-    # price through PubManager.pubPrice(int) honour the discount.
-    price-divisor: 2
-  # Server-wide social point sinks.
-  golden-round:
-    # Cost to buy every eligible player online a house pint, with fireworks.
-    cost: 500
-  rickroll:
-    # Cost to hire a rickroll on another online player from the pub menu.
-    cost: 1500
   # Points awarded once per lifetime pint milestone.
   milestones:
     rewards:
@@ -257,70 +236,6 @@ pub:
       "25": 100
       "50": 250
       "100": 1000
-  round:
-    radius: 14.0
-    cost-per-pint: 1
-    cooldown-seconds: 30
-    # How long a /round price preview stays valid before /round confirm expires.
-    confirm-seconds: 30
-  darts:
-    enabled: true
-    board:
-      world: guab_casino
-      x: -24
-      y: 66
-      z: -12
-      # The face the players throw at: NORTH, EAST, SOUTH or WEST.
-      face: EAST
-      # Board radius in blocks. 0.5 means the whole target block face.
-      radius: 0.5
-    # Minimum time between throws, in seconds.
-    cooldown-seconds: 0.35
-    # The thrown dart: a low-gravity projectile that pins itself in the board.
-    throw:
-      # Launch speed in blocks per tick.
-      speed: 2.35
-      # Downward drift per tick. Keep it small: a dart is not a balloon.
-      drop: 0.014
-      # Flight time before the dart counts as a miss, in ticks.
-      timeout-ticks: 40
-      # Refuse point-blank throws closer than this to the board, in blocks.
-      min-distance: 3.0
-    # The player must be this close to the board.
-    max-distance: 8.0
-    # Largest stake accepted by /darts challenge <player> [bet].
-    max-stake: 100000
-    default-mode: 101
-    legs-to-win: 1
-    # Beginner assist: an impossible finish is ignored instead of busting the
-    # whole visit, and any dart can check out. Great for first-time players.
-    beginner-assist: true
-    hud-interval-ticks: 10
-    # Aim error in board radii: a sober player is nearly perfect, each pint in
-    # the last window adds a little wobble. The board opens its arms after a few.
-    wobble:
-      sober: 0.008
-      per-drunk-level: 0.012
-      max: 0.25
-    # Ring boundaries as a fraction of the board radius. The outer edge is 1.0.
-    rings:
-      bull: 0.07
-      outer-bull: 0.15
-      treble-inner: 0.52
-      treble-outer: 0.68
-      double-inner: 0.90
-      double-outer: 1.0
-    rewards:
-      enabled: true
-      base-101: 20
-      base-301: 60
-      base-501: 100
-      par-darts-101: 9
-      par-darts-301: 15
-      par-darts-501: 21
-      under-par-per-dart: 2
-      checkout-per-point: 0.1
-      max: 300
   quiz:
     enabled: true
     # Seconds between automatic questions.
@@ -400,11 +315,12 @@ pub:
       - "What is the largest organ in the human body? | Skin"
       - "How many bones are in the adult human body? | 206"
       - "What is the capital of Sweden? | Stockholm"
+  # Back-bar display shelves. The key name is historical; nothing is sold here.
   menu:
     # Spawn branded beer ItemDisplays on the protected shelves.
     shelf-displays: true
-    # Shelves whose contents are display-only and cannot be taken. Right-click
-    # one to open the full beer menu.
+    # Shelves whose contents are display-only and cannot be taken. Buying is
+    # handled by SShop at /shop.
     shelves:
       - "guab_casino;-23;66;-15"
       - "guab_casino;-22;66;-15"

@@ -1,20 +1,18 @@
 package gg.guab.items;
 
 /**
- * The labels, tooltips and live status text for the {@code pub} and
- * {@code darts} hub tiles. Kept free of Bukkit types so the wording can be
- * tested without a running server; the tile callbacks only add colours.
+ * The label and tooltip for the {@code pub} hub tile. Kept free of Bukkit types
+ * so the wording can be tested without a running server; the tile callback only
+ * adds colours.
  */
 final class ItemsHubText {
 
     static final String PUB_LABEL = "Pub";
-    static final String PUB_TOOLTIP = "Beer, rounds, milk and the drunk meter.";
-    static final String DARTS_LABEL = "Darts";
-    static final String DARTS_TOOLTIP = "101, 1v1 and the oche.";
-
     static final String SOBER = BeerStatusRules.SOBER;
-    static final String IN_A_LEG = "In a leg";
-    static final String FREE = "Free";
+    static final String BUSY = "Finish your current game first.";
+
+    private static final String PUB_TELEPORT = "Teleport to the bar";
+    private static final String PUB_HERE = "Open the shop";
 
     private ItemsHubText() {
     }
@@ -30,13 +28,33 @@ final class ItemsHubText {
         return PubText.pints(pints) + " · " + PubText.units(units);
     }
 
-    /** The darts tile's status strip. */
-    static String dartsStatus(boolean inLeg) {
-        return inLeg ? IN_A_LEG : FREE;
+    /**
+     * The pub tile's one-line tooltip. The live pint/unit state is appended to
+     * the action so the travel menu never repeats a static blurb.
+     */
+    static String pubTooltip(boolean inPub, int pints, double units) {
+        String action = inPub ? PUB_HERE : PUB_TELEPORT;
+        return action + " · " + pubState(pints, units);
     }
 
-    /** The darts tooltip carries the live leg state, not just the venue blurb. */
-    static String dartsTooltip(boolean inLeg) {
-        return DARTS_TOOLTIP + " " + dartsStatus(inLeg) + ".";
+    /** Defaults to the travel wording; useful for the static copy tests. */
+    static String pubTooltip(int pints, double units) {
+        return pubTooltip(false, pints, units);
+    }
+
+    private static String pubState(int pints, double units) {
+        if (units < BeerStatusRules.MIN_UNITS) {
+            return PubText.pints(pints) + " · " + SOBER;
+        }
+        return PubText.pints(pints) + " · " + PubText.units(units);
+    }
+
+    /**
+     * Whether the tile must move the player before opening the shop. A missing
+     * destination is not a reason to strand the shop, so the caller still opens
+     * it without a teleport.
+     */
+    static boolean needsTeleport(boolean inPub, boolean destinationAvailable) {
+        return !inPub && destinationAvailable;
     }
 }

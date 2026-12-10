@@ -403,7 +403,7 @@ public final class ItemListener implements Listener {
 
     /**
      * Interactive blocks keep their own right-click (barrels, chests, doors,
-     * the tap and the menu shelves). A solid wall, table or air click is a
+     * the tap and the display shelves). A solid wall, table or air click is a
      * drink for a legacy pint that the client cannot consume.
      */
     private boolean blockTakesClick(PlayerInteractEvent event) {

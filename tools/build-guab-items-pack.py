@@ -4,14 +4,14 @@
 Most beer photos are front-of-pack images from Open Food Facts
 (https://world.openfoodfacts.org, CC BY-SA 3.0, contributed by its
 photographers). Baileys uses the CC0 Wikimedia Commons photo
-"BaileysIrishCream.JPG". The dartboard is Wikimedia Commons
-"Dartboard unlabeled.svg" (CC BY-SA 3.0). The pack icon is a composite of
-those assets.
+"BaileysIrishCream.JPG". The pack icon is the house pint.
 
 Beer items are modern 1.21.4+ item definitions that point at generated 3D
-models: each brand texture is cut out of its photo, then every 4-pixel-tall
-row of the 64x64 texture becomes a 1-unit-tall cuboid whose width follows the
-alpha silhouette and whose depth is 1.5-4 model units. The flat fallback
+models: each brand texture is cut out of its photo, then every run of
+4-pixel-tall rows with the same silhouette becomes a cuboid whose width
+follows the alpha silhouette and whose depth is 1.5-4 model units. Wide runs
+are split into three depth zones (shallow edge, deep centre, shallow edge) so
+the can/bottle reads round instead of as a flat card. The flat fallback
 (dark backdrop + frame) is only used when a photo has no clean background to
 remove; the build prints which textures took that path.
 
@@ -28,7 +28,7 @@ server or ``--rickroll-base``; it is only re-zipped so its frames and audio
 survive.
 
 The server now delivers the two packs stacked (guab-items first, then
-rickroll), so this tool no longer duplicates the beer, dartboard, icon, HUD font
+rickroll), so this tool no longer duplicates the beer, icon, HUD font
 or custom sounds into rickroll.zip. Those assets live only in the guab-items
 pack; rickroll.zip carries just its frames, rickroll.ogg/sounds.json and pack
 metadata. ``build-rickroll-pack.sh`` is the source of that pack.
@@ -88,11 +88,6 @@ BRAND_IMAGES = {
         "BaileysIrishCream.JPG/330px-BaileysIrishCream.JPG"
     ),
 }
-DARTBOARD_IMAGE = (
-    "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/f3/"
-    "Dartboard_unlabeled.svg/960px-Dartboard_unlabeled.svg.png"
-)
-
 # Alpha values below this are treated as empty when finding the silhouette.
 ALPHA_THRESHOLD = 24
 # Increasing tolerances for the border flood fill.  The first colour that
@@ -105,36 +100,47 @@ COMPONENT_KEEP_RATIO = 0.10
 # Fixed ZIP timestamp: makes the SHA-1 values reproducible across rebuilds.
 ZIP_DATE_TIME = (2000, 1, 1, 0, 0, 0)
 
-# Vanilla block-item display transforms, bumped about 20% so the small extruded
-# bottles still read clearly in the inventory and in both hands.
+# Vanilla block-item display transforms, raised about 25% over the previous
+# values so the small extruded bottles still read clearly in the inventory and
+# in both hands.  The 16-unit model stays inside the GUI slot and the first-
+# person view: 0.92 * ~16 units is still under the 16px slot, and the 4-unit
+# depth gives the held can clearance from the camera.
 ITEM_DISPLAY = {
-    "gui": {"rotation": [25, 210, 0], "scale": [0.75, 0.75, 0.75]},
+    "gui": {"rotation": [25, 210, 0], "scale": [0.92, 0.92, 0.92]},
     "ground": {
         "rotation": [0, 0, 0],
         "translation": [0, 3, 0],
-        "scale": [0.3, 0.3, 0.3],
+        "scale": [0.36, 0.36, 0.36],
     },
-    "fixed": {"rotation": [0, 0, 0], "scale": [0.6, 0.6, 0.6]},
+    "fixed": {"rotation": [0, 0, 0], "scale": [0.72, 0.72, 0.72]},
     "on_shelf": {"rotation": [0, 180, 0], "scale": [1, 1, 1]},
     "thirdperson_righthand": {
         "rotation": [75, 45, 0],
         "translation": [0, 2.5, 0],
-        "scale": [0.45, 0.45, 0.45],
+        "scale": [0.55, 0.55, 0.55],
     },
     "thirdperson_lefthand": {
         "rotation": [75, -45, 0],
         "translation": [0, 2.5, 0],
-        "scale": [0.45, 0.45, 0.45],
+        "scale": [0.55, 0.55, 0.55],
     },
     "firstperson_righthand": {
         "rotation": [0, 45, 0],
-        "scale": [0.48, 0.48, 0.48],
+        "scale": [0.58, 0.58, 0.58],
     },
     "firstperson_lefthand": {
         "rotation": [0, 225, 0],
-        "scale": [0.48, 0.48, 0.48],
+        "scale": [0.58, 0.58, 0.58],
     },
 }
+
+# Horizontal depth profile for a wide row: (start fraction, end fraction,
+# depth factor).  The two outer strips step back so the front face has three
+# depth zones; the label continues across the steps instead of being a flat
+# card.  Narrow rows (bottle necks) stay a single full-depth cuboid.
+BEVEL_EDGE_FRACTION = 0.24
+BEVEL_EDGE_DEPTH = 0.62
+BEVEL_MIN_WIDTH = 2.5
 
 
 def download(url: str) -> bytes:
@@ -286,6 +292,41 @@ def corner_opacity(image: Image.Image, bbox, alpha_threshold: int = ALPHA_THRESH
     return [float((corner >= alpha_threshold).mean()) for corner in corners]
 
 
+def rim_shade(image: Image.Image) -> Image.Image:
+    """Add a one-pixel inner rim so a cutout reads as a solid object.
+
+    The left/top contour catches a little light and the right/bottom contour
+    falls into shadow.  Only the outermost opaque pixel is touched, so the
+    brand label and the photo's interior colours survive untouched.
+    """
+    rgba = np.asarray(image.convert("RGBA")).astype(np.float32)
+    alpha = rgba[:, :, 3]
+    solid = alpha >= 128
+    if not solid.any():
+        return image
+
+    padded = np.pad(solid, 1, constant_values=False)
+    left = padded[1:-1, :-2]
+    right = padded[1:-1, 2:]
+    top = padded[:-2, 1:-1]
+    bottom = padded[2:, 1:-1]
+
+    light = np.zeros_like(alpha)
+    light += np.where(solid & ~left, 0.18, 0.0)
+    light += np.where(solid & ~top, 0.10, 0.0)
+    light = np.clip(light, 0.0, 0.26)
+    dark = np.zeros_like(alpha)
+    dark += np.where(solid & ~right, 0.20, 0.0)
+    dark += np.where(solid & ~bottom, 0.14, 0.0)
+    dark = np.clip(dark, 0.0, 0.28)
+
+    rgb = rgba[:, :, :3]
+    rgb = rgb * (1.0 - dark[..., None]) + np.array([16, 12, 9]) * dark[..., None]
+    rgb = rgb * (1.0 - light[..., None]) + np.array([255, 250, 235]) * light[..., None]
+    result = np.dstack((np.clip(rgb, 0, 255), alpha)).astype(np.uint8)
+    return Image.fromarray(result, "RGBA")
+
+
 def cutout_subject(image: Image.Image, *, max_border_edges=None):
     """Find the product silhouette or return None when the photo is unsuitable.
 
@@ -357,6 +398,7 @@ def compose_texture(image: Image.Image, size: int = 64, *, max_border_edges=None
         # faces sort badly in the GUI.
         canvas.putalpha(
             canvas.getchannel("A").point(lambda alpha: 255 if alpha >= 128 else 0))
+        canvas = rim_shade(canvas)
         return canvas, {
             "cutout": True,
             "tolerance": tolerance,
@@ -388,10 +430,21 @@ BRAND_LABELS = {
     "thatchers": ("Thatchers Gold", (226, 194, 74), (34, 82, 50), "can"),
     "londonpride": ("London Pride", (126, 24, 34), (226, 194, 122), "bottle"),
 }
-LABEL_FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+LABEL_FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSansCondensed-Bold.ttf"
+LABEL_FONT_FALLBACK = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+LABEL_CREAM = (246, 240, 224, 255)
 # Brands whose OFF photos are scene shots rather than cutouts.  They get a
 # clean procedural label instead of an extruded rectangle of background.
 LABEL_FALLBACK = {"johnsmiths", "strongbow", "thatchers", "londonpride"}
+# Manual line breaks keep long names large enough to read instead of shrinking
+# the whole label to a three-pixel smear.
+BRAND_LABEL_LINES = {
+    "fosters": ("FOSTER'S",),
+    "johnsmiths": ("JOHN", "SMITH'S"),
+    "strongbow": ("STRONG", "BOW"),
+    "thatchers": ("THATCHERS", "GOLD"),
+    "londonpride": ("LONDON", "PRIDE"),
+}
 
 
 def _label_lines(name: str, limit: int = 10):
@@ -410,35 +463,92 @@ def _label_lines(name: str, limit: int = 10):
     return lines[:2]
 
 
+def _luminance(colour) -> float:
+    return 0.299 * colour[0] + 0.587 * colour[1] + 0.114 * colour[2]
+
+
+def _label_ink(base, accent):
+    """Pick the darker brand colour so text stays readable on the cream band."""
+    ink = base if _luminance(base) <= _luminance(accent) else accent
+    if _luminance(ink) > 130:
+        ink = tuple(int(channel * 0.38) for channel in ink)
+    return (*ink, 255)
+
+
+def _fit_label_font(draw: ImageDraw.ImageDraw, lines, max_width: int,
+                    max_height: int):
+    for path in (LABEL_FONT, LABEL_FONT_FALLBACK):
+        try:
+            if not Path(path).is_file():
+                continue
+            for size in range(10, 2, -1):
+                font = ImageFont.truetype(path, size)
+                boxes = [draw.textbbox((0, 0), line, font=font) for line in lines]
+                widths = [box[2] - box[0] for box in boxes]
+                heights = [box[3] - box[1] for box in boxes]
+                total_height = sum(heights) + max(0, len(lines) - 1)
+                if max(widths) <= max_width and total_height <= max_height:
+                    return font
+        except OSError:
+            continue
+    return ImageFont.load_default()
+
+
+def _draw_label_text(canvas: Image.Image, lines, rect, ink) -> None:
+    """Centre the text in ``rect`` and clip it to that rectangle."""
+    x0, y0, x1, y1 = rect
+    width = x1 - x0 + 1
+    height = y1 - y0 + 1
+    layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(layer)
+    # Leave two pixels between the text and the label's one-pixel border so
+    # the outer letters never look clipped by the frame.
+    font = _fit_label_font(draw, lines, width - 5, height - 5)
+    boxes = [draw.textbbox((0, 0), line, font=font) for line in lines]
+    heights = [box[3] - box[1] for box in boxes]
+    total = sum(heights) + max(0, len(lines) - 1)
+    y = max(2, (height - total) // 2)
+    for line, box, line_height in zip(lines, boxes, heights):
+        x = max(2, (width - (box[2] - box[0])) // 2 - box[0])
+        draw.text((x, y - box[1]), line, font=font, fill=ink)
+        y += line_height + 1
+    canvas.alpha_composite(layer, (x0, y0))
+
+
 def brand_label_texture(brand: str, size: int = 64) -> Image.Image:
     """Draw a clean branded can/bottle when the photo cutout is unusable."""
     name, base, accent, shape = BRAND_LABELS[brand]
     canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     draw = ImageDraw.Draw(canvas)
+    ink = _label_ink(base, accent)
+    border = tuple(int(channel * 0.58) for channel in base)
+
     if shape == "bottle":
-        draw.polygon([(22, 20), (42, 20), (42, 58), (22, 58)], fill=base)
-        draw.polygon([(27, 6), (37, 6), (37, 21), (27, 21)], fill=base)
-        draw.rectangle((26, 3, 38, 8), fill=accent)
-        draw.rectangle((23, 30, 41, 46), fill=(246, 240, 224, 255))
+        # Body, tapered shoulder, neck and cap.  Keeping the shoulder as a
+        # polygon makes the row extrusion read as a bottle, not a steppy box.
+        draw.rectangle((19, 23, 45, 58), fill=base)
+        draw.polygon([(19, 24), (45, 24), (37, 15), (27, 15)], fill=base)
+        draw.rectangle((27, 9, 37, 16), fill=base)
+        draw.rectangle((26, 4, 38, 9), fill=accent)
+        draw.line((23, 20, 23, 54), fill=(255, 255, 255, 80), width=1)
+        label = (21, 30, 43, 49)
+        draw.rounded_rectangle(label, radius=1, fill=LABEL_CREAM, outline=border)
     else:
-        draw.rounded_rectangle((20, 7, 44, 58), radius=4, fill=base)
-        draw.rectangle((20, 7, 44, 13), fill=accent)
-        draw.rectangle((21, 25, 43, 47), fill=(246, 240, 224, 255))
-    try:
-        font = ImageFont.truetype(LABEL_FONT, 9)
-    except OSError:
-        font = ImageFont.load_default()
-    lines = _label_lines(name)
-    top = 26 if shape == "can" else 31
-    for index, line in enumerate(lines):
-        box = draw.textbbox((0, 0), line, font=font)
-        x = (size - (box[2] - box[0])) // 2
-        draw.text((x, top + index * 10), line, font=font, fill=base)
-    # A soft highlight down the left edge.
-    draw.line((23, 16, 23, 54), fill=(255, 255, 255, 90), width=1)
+        # Draw the accent first and the body over it, so the top band follows
+        # the rounded can shoulders instead of squaring them off.  The wide
+        # label keeps even "Thatchers" large enough to read at item scale.
+        draw.rounded_rectangle((16, 7, 48, 58), radius=5, fill=accent)
+        draw.rounded_rectangle((16, 12, 48, 58), radius=5, fill=base)
+        draw.rectangle((16, 50, 48, 58), fill=tuple(int(c * 0.82) for c in base))
+        draw.line((20, 15, 20, 52), fill=(255, 255, 255, 80), width=1)
+        label = (17, 23, 47, 48)
+        draw.rounded_rectangle(label, radius=1, fill=LABEL_CREAM, outline=border)
+
+    lines = BRAND_LABEL_LINES.get(brand, tuple(_label_lines(name)))
+    _draw_label_text(canvas, lines, label, ink)
     canvas.putalpha(
         canvas.getchannel("A").point(lambda alpha: 255 if alpha >= 128 else 0))
-    return canvas
+    return rim_shade(canvas)
 
 
 def procedural_pint(size: int = 64) -> Image.Image:
@@ -465,9 +575,13 @@ def procedural_pint(size: int = 64) -> Image.Image:
     # A few bubbles.
     for x, y, r in ((31, 30, 1), (36, 42, 1), (29, 47, 1), (34, 22, 1)):
         draw.ellipse((x - r, y - r, x + r, y + r), fill=(240, 196, 110, 255))
+    # Condensation on the glass edge and a warmer foam/beer seam.
+    for x, y in ((22, 26), (24, 38), (42, 30), (40, 44)):
+        draw.point((x, y), fill=(236, 248, 255, 255))
+    draw.line((22, 15, 42, 15), fill=(246, 216, 156, 255), width=1)
     # Keep the sprite in the cutout pass.
     canvas.putalpha(canvas.getchannel("A").point(lambda alpha: 255 if alpha >= 128 else 0))
-    return canvas
+    return rim_shade(canvas)
 
 
 def pint_texture(size: int = 64):
@@ -505,67 +619,117 @@ def row_spans(image: Image.Image):
     return spans
 
 
+def row_runs(image: Image.Image):
+    """Return merged (start_row, first_px, last_px, height_rows) runs.
+
+    Consecutive 4px rows with an identical silhouette become one cuboid.  That
+    keeps the element count low enough to spend it on the depth bevel instead
+    of on dozens of duplicate boxes down a straight can body.
+    """
+    runs = []
+    for row, first, last in row_spans(image):
+        if (runs
+                and runs[-1][0] + runs[-1][3] == row
+                and runs[-1][1] == first
+                and runs[-1][2] == last):
+            start, run_first, run_last, height = runs[-1]
+            runs[-1] = (start, run_first, run_last, height + 1)
+        else:
+            runs.append((row, first, last, 1))
+    return runs
+
+
 def build_beer_model(texture: Image.Image, texture_ref: str) -> dict:
-    """Extrude every 4px texture row into a 1-unit-tall cuboid."""
-    spans = row_spans(texture)
-    if not spans:
+    """Extrude the silhouette into beveled cuboids.
+
+    Every run of 4px rows becomes one to three boxes.  Wide runs use three
+    depth zones: a full-depth centre with shallower left and right edges.  The
+    front (and back) label is one continuous texture across all three, so the
+    can reads round from the side without the label breaking up.  Narrow runs
+    (bottle necks, can rims) stay a single box.
+    """
+    runs = row_runs(texture)
+    if not runs:
         raise ValueError(f"texture {texture_ref} has no opaque pixels to extrude")
 
     elements = []
-    for row, first, last in spans:
+    for start, first, last, height in runs:
         span = last - first
+        width = span / 4.0
         # Half the row width reads as a round can/bottle without turning a
         # narrow bottle into a box.  Depth is centred on z=8.
-        depth = round(min(4.0, max(1.5, span * 0.5)), 3)
-        x0 = round(first / 4.0, 3)
-        x1 = round(last / 4.0, 3)
-        y0 = 16 - (row + 1)
-        y1 = 16 - row
-        z0 = round(8.0 - depth / 2.0, 3)
-        z1 = round(8.0 + depth / 2.0, 3)
+        base_depth = round(min(4.0, max(1.5, span * 0.5)), 3)
+        x0 = first / 4.0
+        x1 = last / 4.0
+        y0 = 16 - (start + height)
+        y1 = 16 - start
         # Model UVs are always in 0..16 space, regardless of the PNG
         # resolution: the 64px texture maps to 16 units, so one texel is 0.25.
         uv_first = round(first * 16 / 64, 3)
         uv_last = round(last * 16 / 64, 3)
-        uv_top = round(row * 4 * 16 / 64, 3)
-        uv_bottom = round((row + 1) * 4 * 16 / 64, 3)
-        # North is the readable front; the GUI transform can also show the
-        # south or an east/west side, so all four vertical faces carry the label.
-        faces = {
-            # Keep the label readable from both sides; the GUI transform can
-            # show either the north or south face depending on the item pose.
-            "north": {
-                "texture": "#beer",
-                "uv": [uv_first, uv_top, uv_last, uv_bottom],
-            },
-            "south": {
-                "texture": "#beer",
-                "uv": [uv_first, uv_top, uv_last, uv_bottom],
-            },
-            # Wrap the same art around the sides instead of stretching one
-            # edge column, so the can reads as printed all the way round.
-            "east": {
-                "texture": "#beer",
-                "uv": [uv_first, uv_top, uv_last, uv_bottom],
-            },
-            "west": {
-                "texture": "#beer",
-                "uv": [uv_first, uv_top, uv_last, uv_bottom],
-            },
-            "up": {
-                "texture": "#beer",
-                "uv": [uv_first, uv_top, uv_last, uv_bottom],
-            },
-            "down": {
-                "texture": "#beer",
-                "uv": [uv_first, uv_top, uv_last, uv_bottom],
-            },
-        }
-        elements.append({
-            "from": [x0, y0, z0],
-            "to": [x1, y1, z1],
-            "faces": faces,
-        })
+        uv_top = round(start * 4 * 16 / 64, 3)
+        uv_bottom = round((start + height) * 4 * 16 / 64, 3)
+
+        def slice_uv(fraction_start: float, fraction_end: float):
+            return (
+                round(uv_first + (uv_last - uv_first) * fraction_start, 3),
+                round(uv_first + (uv_last - uv_first) * fraction_end, 3),
+            )
+
+        if width >= BEVEL_MIN_WIDTH:
+            segments = (
+                (0.0, BEVEL_EDGE_FRACTION, BEVEL_EDGE_DEPTH),
+                (BEVEL_EDGE_FRACTION, 1.0 - BEVEL_EDGE_FRACTION, 1.0),
+                (1.0 - BEVEL_EDGE_FRACTION, 1.0, BEVEL_EDGE_DEPTH),
+            )
+        else:
+            segments = ((0.0, 1.0, 1.0),)
+
+        for fraction_start, fraction_end, depth_factor in segments:
+            depth = round(base_depth * depth_factor, 3)
+            z0 = round(8.0 - depth / 2.0, 3)
+            z1 = round(8.0 + depth / 2.0, 3)
+            segment_x0 = round(x0 + width * fraction_start, 3)
+            segment_x1 = round(x0 + width * fraction_end, 3)
+            segment_uv0, segment_uv1 = slice_uv(fraction_start, fraction_end)
+            # North looks at the model from the other side, so its horizontal
+            # UV order is reversed: the world-left segment shows the right
+            # slice.  Without this the three depth zones would scramble the
+            # label on the north face even though each box looks right alone.
+            mirror_uv0, mirror_uv1 = slice_uv(
+                1.0 - fraction_end, 1.0 - fraction_start)
+            # The caps only need a thin strip of the run, otherwise a tall
+            # merged body would paint the whole label onto the can's top.
+            cap = min(1.0, uv_bottom - uv_top)
+            label_uv = [segment_uv0, uv_top, segment_uv1, uv_bottom]
+            # North is the readable front; the GUI transform can also show the
+            # south or an east/west side, so all four vertical faces carry the
+            # label.  Each segment maps its own horizontal slice, keeping the
+            # artwork continuous across the depth steps.
+            faces = {
+                "north": {"texture": "#beer",
+                          "uv": [mirror_uv0, uv_top, mirror_uv1, uv_bottom]},
+                "south": {"texture": "#beer", "uv": label_uv},
+                # Wrap the same art around the sides instead of stretching one
+                # edge column, so the can reads as printed all the way round.
+                "east": {"texture": "#beer", "uv": label_uv},
+                "west": {"texture": "#beer", "uv": label_uv},
+                "up": {
+                    "texture": "#beer",
+                    "uv": [segment_uv0, uv_top, segment_uv1,
+                           round(uv_top + cap, 3)],
+                },
+                "down": {
+                    "texture": "#beer",
+                    "uv": [mirror_uv0, round(uv_bottom - cap, 3),
+                           mirror_uv1, uv_bottom],
+                },
+            }
+            elements.append({
+                "from": [segment_x0, y0, z0],
+                "to": [segment_x1, y1, z1],
+                "faces": faces,
+            })
 
     return {
         "gui_light": "side",
@@ -586,20 +750,6 @@ def write_json(path: Path, data) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
         json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-
-
-def dartboard_texture(data: bytes, size: int = 128) -> Image.Image:
-    image = Image.open(io.BytesIO(data)).convert("RGBA")
-    box = image.getchannel("A").getbbox()
-    if box:
-        image = image.crop(box)
-    canvas = Image.new("RGBA", (size, size), (22, 20, 18, 255))
-    ImageDraw.Draw(canvas).rectangle(
-        (0, 0, size - 1, size - 1), outline=(64, 52, 34, 255), width=2)
-    image.thumbnail((size - 10, size - 10), Image.LANCZOS)
-    canvas.alpha_composite(
-        image, ((size - image.width) // 2, (size - image.height) // 2))
-    return canvas
 
 
 def split_resource_location(reference: str):
@@ -938,13 +1088,60 @@ def merge_sounds_json(pack_root: Path, fragment: Path) -> None:
         json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
+# Darts was removed from the server.  A legacy --items-base or HUD source may
+# still carry these files, so the build strips them before validation instead
+# of silently shipping dead models and sounds again.
+DART_ASSET_PATHS = (
+    "assets/guab/items/dart.json",
+    "assets/guab/items/dart_hand.json",
+    "assets/guab/items/dartboard.json",
+    "assets/guab/models/item/dart.json",
+    "assets/guab/models/item/dart_hand.json",
+    "assets/guab/models/item/dartboard.json",
+    "assets/guab/textures/item/dart.png",
+    "assets/guab/textures/item/dart_hand.png",
+    "assets/guab/textures/item/dartboard.png",
+    "assets/minecraft/textures/block/target_side.png",
+    "assets/guab/sounds/guab/dart_miss.ogg",
+    "assets/guab/sounds/guab/dart_thud.ogg",
+    "assets/guab/sounds/guab/one_eighty.ogg",
+)
+DART_SOUND_EVENTS = ("dart_miss", "dart_thud", "one_eighty")
+
+
+def prune_dart_assets(pack_root: Path) -> None:
+    """Drop leftover darts models, textures and sounds from a base pack."""
+    for relative in DART_ASSET_PATHS:
+        (pack_root / relative).unlink(missing_ok=True)
+
+    sounds_json = pack_root / "assets" / "guab" / "sounds.json"
+    if not sounds_json.is_file():
+        return
+    try:
+        data = json.loads(sounds_json.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if not isinstance(data, dict):
+        return
+    removed = [event for event in DART_SOUND_EVENTS if event in data]
+    if not removed:
+        return
+    for event in removed:
+        data.pop(event, None)
+    sounds_json.write_text(
+        json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
 def prune_rickroll_duplicates(pack_root: Path) -> None:
     """Strip base-pack assets the rickroll pack no longer needs.
 
     The packs stack, so beer/item models, the HUD font and custom sounds belong
     only to guab-items.zip. Old rickroll bases may still contain them; removing
-    them keeps the rickroll download to frames + rickroll.ogg.
+    them keeps the rickroll download to frames + rickroll.ogg. Darts assets
+    (including the target_side block override) are pruned here too, because a
+    legacy rickroll base can outlive the removed darts room.
     """
+    prune_dart_assets(pack_root)
     keep = {"frame"}
     for relative in ("assets/guab/items", "assets/guab/models/item",
                      "assets/guab/textures/item"):
@@ -1006,8 +1203,9 @@ def install_hud_assets(pack_root: Path, hud_source: Path) -> None:
     validate_guab_sounds(pack_root)
 
     # Generated item definitions, models and textures (cards, chips, UI icons,
-    # milk, darts, prank items) live in the HUD source tree and belong in the
-    # base guab-items pack. The rickroll pack deliberately does not duplicate them.
+    # milk, wedding ring, prank items) live in the HUD source tree and belong
+    # in the base guab-items pack. The rickroll pack deliberately does not
+    # duplicate them.
     for relative in ("assets/guab/items", "assets/guab/models/item", "assets/guab/textures/item"):
         source = hud_source / relative
         if not source.is_dir():
@@ -1090,18 +1288,19 @@ def main() -> None:
             raise SystemExit(
                 "items base not found: expected a directory at "
                 f"{items_base_dir} or a ZIP via --items-base")
+        # Legacy bases can still contain the removed darts models and sounds.
+        prune_dart_assets(items)
         # The rickroll zip is delivered stacked on top of guab-items, so it gets
-        # no duplicated beer, dartboard, icon, HUD font or custom sounds.  Keep
-        # the extracted base (frames, rickroll.ogg, pack metadata) as-is.
+        # no duplicated beer, icon, HUD font or custom sounds.  Keep the
+        # extracted base (frames, rickroll.ogg, pack metadata) as-is.
         with zipfile.ZipFile(args.rickroll_base) as archive:
             archive.extractall(rickroll)
         prune_rickroll_duplicates(rickroll)
 
         beer_dir = items / "assets/guab/textures/item"
-        target_dir = items / "assets/minecraft/textures/block"
         item_models = items / "assets/guab/models/item"
         item_definitions = items / "assets/guab/items"
-        for directory in (beer_dir, target_dir, item_models, item_definitions):
+        for directory in (beer_dir, item_models, item_definitions):
             directory.mkdir(parents=True, exist_ok=True)
 
         # Generic pint first, then every brand.  The texture, 3D model and item
@@ -1126,34 +1325,26 @@ def main() -> None:
                        item_definition(f"guab:item/beer_{name}"))
             print(f"beer_{name}: {describe_texture(info)}")
 
-        dartboard_texture(download(DARTBOARD_IMAGE)).save(
-            target_dir / "target_side.png", optimize=True)
-        shutil.copy2(target_dir / "target_side.png", beer_dir / "dartboard.png")
-        write_json(item_models / "dartboard.json", {
-            "parent": "minecraft:item/generated",
-            "textures": {"layer0": "guab:item/dartboard"},
-        })
-        write_json(item_definitions / "dartboard.json",
-                   item_definition("guab:item/dartboard"))
-
         icon = Image.new("RGBA", (128, 128), (24, 22, 20, 255))
+        ImageDraw.Draw(icon).rectangle(
+            (0, 0, 127, 127), outline=(120, 96, 44, 255), width=2)
+        pint = Image.open(beer_dir / "beer.png").convert("RGBA")
+        bbox = pint.getchannel("A").getbbox()
+        if bbox:
+            pint = pint.crop(bbox)
+        pint.thumbnail((100, 112), Image.LANCZOS)
         icon.alpha_composite(
-            Image.open(target_dir / "target_side.png").convert("RGBA").resize(
-                (64, 64), Image.LANCZOS),
-            (0, 32))
-        icon.alpha_composite(
-            Image.open(beer_dir / "beer.png").convert("RGBA").resize(
-                (64, 64), Image.LANCZOS),
-            (64, 32))
+            pint, ((128 - pint.width) // 2, (128 - pint.height) // 2))
         icon.save(items / "pack.png", optimize=True)
 
         # HUD font and custom sounds belong to the stacked guab-items pack only.
         install_hud_assets(items, hud_source)
+        prune_dart_assets(items)
 
         # Validate the items pack, then whatever the rickroll base supplied
-        # (its frame definitions/models).  rickroll no longer carries beer,
-        # dartboard, HUD or custom-sound assets, so nothing here should expect
-        # guab-items assets inside it.
+        # (its frame definitions/models).  rickroll no longer carries beer, HUD
+        # or custom-sound assets, so nothing here should expect guab-items
+        # assets inside it.
         validate_pack(items)
         validate_pack(rickroll)
 

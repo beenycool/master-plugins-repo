@@ -13,6 +13,9 @@ import org.bukkit.command.TabCompleter;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -43,6 +46,7 @@ public final class GuabItemsCommand implements CommandExecutor, TabCompleter {
             case "tapinfo", "tap" -> tapInfo(sender);
             case "status", "where" -> status(sender);
             case "shelf", "shelves" -> shelf(sender, label, args);
+            case "beerexport", "exportbeer" -> beerExport(sender);
             default -> usage(sender, label);
         }
         return true;
@@ -160,26 +164,39 @@ public final class GuabItemsCommand implements CommandExecutor, TabCompleter {
     private void status(CommandSender sender) {
         Location centre = plugin.pub() == null ? null : plugin.pub().centre();
         Location tap = plugin.beerTap() == null ? null : plugin.beerTap().tapLocation();
-        DartsConfig darts = plugin.darts().config();
         info(sender, "Pub centre: " + (centre == null ? "not loaded" : format(centre)
-                + " · radius " + plugin.getConfig().getDouble("pub.round.radius", 14.0)));
+                + " · radius " + plugin.getConfig().getDouble("beer.tap.radius", 12.0)));
         info(sender, "Tap: " + (tap == null ? "not loaded" : format(tap)));
-        info(sender, "Board: " + darts.world() + " " + darts.x() + " " + darts.y() + " "
-                + darts.z() + " facing " + darts.face() + " · enabled " + darts.enabled());
         List<String> shelves = plugin.getConfig().getStringList("pub.menu.shelves");
-        info(sender, "Menu shelves: " + shelves.size());
+        info(sender, "Display shelves: " + shelves.size());
         for (String shelf : shelves) {
             sender.sendMessage(Component.text("  · " + shelf, NamedTextColor.DARK_GRAY));
         }
         info(sender, "Worlds: pub=" + worldName(centre)
                 + " tap=" + worldName(tap)
-                + " board=" + darts.world()
-                + " darts-room=" + (Bukkit.getWorld("guab_darts") == null ? "not created" : "guab_darts")
                 + " leaderboard=" + plugin.getConfig().getString("pub.pints.leaderboard.world",
                         "guab_casino"));
-        info(sender, "Beer menu enabled=" + plugin.getConfig().getBoolean("beer.menu.enabled", true)
-                + " · quiz enabled=" + plugin.getConfig().getBoolean("pub.quiz.enabled", true)
+        info(sender, "Beer sales: SShop (/shop) · quiz enabled="
+                + plugin.getConfig().getBoolean("pub.quiz.enabled", true)
                 + " · " + PubText.pints(plugin.pub().totalPints()) + " served.");
+    }
+
+    private void beerExport(CommandSender sender) {
+        List<BeerShopExport.Entry> entries = BeerShopExport.entries(plugin.beer().allBrands());
+        if (entries.isEmpty()) {
+            error(sender, "No branded beers are configured, so there is nothing to export.");
+            return;
+        }
+        Path file = new File(plugin.getDataFolder(), BeerShopExport.FILE_NAME).toPath();
+        try {
+            BeerShopExport.write(file, entries, brand -> plugin.items().createBeer(brand, 1));
+            info(sender, "Wrote " + entries.size() + " pints to " + file + ".");
+            info(sender, "Run tools/merge-sshop-beer.py on it, then /shop reload.");
+        } catch (IOException | RuntimeException exception) {
+            plugin.getLogger().warning("Could not write the beer shop export: "
+                    + exception.getMessage());
+            error(sender, "Could not write the beer shop export: " + exception.getMessage());
+        }
     }
 
     private void shelf(CommandSender sender, String label, String[] args) {
@@ -206,7 +223,7 @@ public final class GuabItemsCommand implements CommandExecutor, TabCompleter {
         } else if (!add) {
             shelves.remove(key);
         } else {
-            info(sender, "That block is already a menu shelf.");
+            info(sender, "That block is already a display shelf.");
             return;
         }
         plugin.getConfig().set("pub.menu.shelves", shelves);
@@ -214,7 +231,7 @@ public final class GuabItemsCommand implements CommandExecutor, TabCompleter {
         if (plugin.menuShelves() != null) {
             plugin.menuShelves().reload();
         }
-        info(sender, (add ? "Added" : "Removed") + " menu shelf " + key + " (now "
+        info(sender, (add ? "Added" : "Removed") + " display shelf " + key + " (now "
                 + shelves.size() + ").");
     }
 
@@ -232,7 +249,8 @@ public final class GuabItemsCommand implements CommandExecutor, TabCompleter {
         sender.sendMessage(Component.text(
                 "/" + label + " give <player> <wind_charge|cloud_step|beer[:brand|style]|milk> [amount]",
                 NamedTextColor.GRAY));
-        sender.sendMessage(Component.text("/" + label + " reload | tapinfo | status", NamedTextColor.GRAY));
+        sender.sendMessage(Component.text(
+                "/" + label + " reload | tapinfo | status | beerexport", NamedTextColor.GRAY));
         sender.sendMessage(Component.text("/" + label + " shelf <add|remove> (at the targeted block)",
                 NamedTextColor.GRAY));
     }
@@ -255,7 +273,8 @@ public final class GuabItemsCommand implements CommandExecutor, TabCompleter {
             return List.of();
         }
         if (args.length == 1) {
-            return matching(List.of("give", "reload", "tapinfo", "status", "shelf"), args[0]);
+            return matching(List.of("give", "reload", "tapinfo", "status", "shelf", "beerexport"),
+                    args[0]);
         }
         if (args[0].equalsIgnoreCase("shelf") && args.length == 2) {
             return matching(List.of("add", "remove"), args[1]);

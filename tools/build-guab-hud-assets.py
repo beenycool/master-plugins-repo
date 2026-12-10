@@ -252,21 +252,6 @@ ITEM_DISPLAY = {
     },
 }
 
-# A held dart is drawn diagonally, so it only needs hand transforms.
-DART_HAND_DISPLAY = {
-    "thirdperson_righthand": {
-        "rotation": [0, -90, 25],
-        "translation": [1.13, 3.2, 1.13],
-        "scale": [0.68, 0.68, 0.68],
-    },
-    "firstperson_righthand": {
-        "rotation": [0, -90, 25],
-        "translation": [1.13, 3.2, 1.13],
-        "scale": [0.68, 0.68, 0.68],
-    },
-}
-
-
 def write_json(path: Path, data) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
@@ -535,30 +520,6 @@ def wedding_ring_texture() -> Image.Image:
     return image
 
 
-def dart_texture() -> Image.Image:
-    image = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(image)
-    draw.line((17, 47, 50, 12), fill=(210, 214, 220, 255), width=4)
-    draw.line((20, 50, 53, 15), fill=(160, 166, 174, 255), width=1)
-    # Steel tip.
-    draw.polygon([(50, 12), (58, 4), (53, 15)], fill=(198, 204, 212, 255))
-    # Red flight at the tail.
-    draw.polygon([(10, 54), (22, 42), (26, 52), (18, 58)],
-                 fill=(214, 50, 58, 255))
-    draw.polygon([(12, 52), (20, 44), (14, 58)], fill=(246, 236, 220, 255))
-    # Grip rings.
-    for step in range(3):
-        x = 30 + step * 4
-        draw.line((x, 36 - step * 4, x + 4, 40 - step * 4),
-                  fill=(54, 54, 60, 255), width=2)
-    return image
-
-
-def dart_hand_texture() -> Image.Image:
-    """A slightly angled dart so the held item does not mirror the HUD icon."""
-    return dart_texture().rotate(10, resample=Image.NEAREST, expand=False)
-
-
 def row_spans(image: Image.Image):
     """Return (row, first, last) for each 4px row of a 64x64 sprite."""
     if image.size != (64, 64):
@@ -619,7 +580,7 @@ CARD_IDS = ["card_back"] + [
 CHIP_IDS = ["chip_10", "chip_100", "chip_500", "chip_1000", "chip_10000"]
 UI_IDS = ["ui_hit", "ui_stand", "ui_double"]
 PROP_IDS = [
-    "milk", "wind_charge", "jump_feather", "dart", "dart_hand", "wedding_ring",
+    "milk", "wind_charge", "jump_feather", "wedding_ring",
 ]
 ITEM_IDS = CARD_IDS + CHIP_IDS + UI_IDS + PROP_IDS
 
@@ -666,10 +627,6 @@ def render_items() -> dict[str, int]:
                       generated_model("guab:item/wind_charge"))
     write_item_assets("jump_feather", jump_feather_texture(),
                       generated_model("guab:item/jump_feather"))
-    write_item_assets("dart", dart_texture(),
-                      generated_model("guab:item/dart"))
-    write_item_assets("dart_hand", dart_hand_texture(),
-                      generated_model("guab:item/dart_hand", DART_HAND_DISPLAY))
     write_item_assets("wedding_ring", wedding_ring_texture(),
                       generated_model("guab:item/wedding_ring"))
 
@@ -763,18 +720,6 @@ def chime(notes: tuple[float, ...], gap: float, volume: float, decay: float) -> 
 
 def quiz_correct() -> np.ndarray:
     return chime((1318.51, 1567.98), 0.015, 0.20, 7.0)
-
-
-def one_eighty() -> np.ndarray:
-    return sequence(
-        silence(0.01),
-        tone(783.99, 0.11, 0.18, 8.0),
-        tone(987.77, 0.11, 0.18, 8.0),
-        tone(1174.66, 0.13, 0.19, 8.0),
-        tone(1567.98, 0.40, 0.22, 4.0,
-             harmonics=((1.0, 1.0), (2.0, 0.30), (3.0, 0.12), (4.0, 0.05))),
-        tone(1975.53, 0.40, 0.08, 4.0),
-    )
 
 
 def beer_pour() -> np.ndarray:
@@ -882,27 +827,6 @@ def blackjack() -> np.ndarray:
     )
 
 
-def dart_thud() -> np.ndarray:
-    return sequence(
-        low_pass_noise(0.18, seed=411, smoothing=0.08, volume=0.34,
-                       attack=0.002, release=0.14),
-        tone(96.0, 0.20, 0.38, decay=16.0,
-             harmonics=((1.0, 1.0), (2.0, 0.12))),
-        silence(0.02),
-        tone(1500.0, 0.04, 0.04, decay=34.0),
-    )
-
-
-def dart_miss() -> np.ndarray:
-    return sequence(
-        low_pass_noise(0.16, seed=412, smoothing=0.55, volume=0.16,
-                       attack=0.005, release=0.12),
-        tone(440.0, 0.07, 0.10, decay=18.0),
-        silence(0.03),
-        tone(311.13, 0.11, 0.08, decay=14.0),
-    )
-
-
 def pit_kill() -> np.ndarray:
     return sequence(
         low_pass_noise(0.30, seed=413, smoothing=0.05, volume=0.30,
@@ -934,15 +858,12 @@ def hiccup() -> np.ndarray:
 
 SOUNDS = {
     "quiz_correct": quiz_correct,
-    "one_eighty": one_eighty,
     "beer_pour": beer_pour,
     "milestone": milestone,
     "wedding_bell": wedding_bell,
     "card_flip": card_flip,
     "chip_click": chip_click,
     "blackjack": blackjack,
-    "dart_thud": dart_thud,
-    "dart_miss": dart_miss,
     "pit_kill": pit_kill,
     "drink_clink": drink_clink,
     "hiccup": hiccup,

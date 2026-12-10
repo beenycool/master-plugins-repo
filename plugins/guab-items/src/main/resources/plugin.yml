@@ -2,38 +2,30 @@ name: GuabItems
 version: '${version}'
 main: gg.guab.items.GuabItemsPlugin
 api-version: '26.3'
-description: Wind charges, Cloud Step, the Wetherspoons beer menu and darts.
+description: Wind charges, Cloud Step, the Wetherspoons pub and the SShop beer export.
 authors: [Guab]
 depend: [GuabCore]
+softdepend: [SShop]
 
 commands:
   guabitems:
-    description: Give or reload the Guab prank items, and inspect the pub setup.
-    usage: /guabitems give <player> <wind_charge|cloud_step|beer[:brand|style]|milk> [amount] | /guabitems reload | /guabitems tapinfo|status | /guabitems shelf <add|remove>
+    description: Give or reload the Guab prank items, inspect the pub setup and export beer stock.
+    usage: /guabitems give <player> <wind_charge|cloud_step|beer[:brand|style]|milk> [amount] | /guabitems reload | /guabitems tapinfo|status | /guabitems shelf <add|remove> | /guabitems beerexport
     permission: guab.items.admin
     aliases: [gi]
-  round:
-    description: Buy a round of beers for everyone in the pub.
-    usage: /round [style] (confirm with /round confirm)
-    permission: guab.pub.use
   pints:
     description: Show your pint count and the pub leaderboard.
     usage: /pints [top|units]
     permission: guab.pub.use
   beer:
-    description: Open the Wetherspoons beer menu or buy a pint.
-    usage: /beer [menu|list|stats|milk|again [amount]|buy <style> [amount]]
+    description: Read the Wetherspoons beer list or your drinking record. Beer is sold at /shop.
+    usage: /beer [list|stats]
     permission: guab.pub.use
     aliases: [pint, spoons]
   pub:
     description: Pub-wide controls, including the Happy Hour toggle.
     usage: /pub [happyhour <minutes|off>]
     permission: guab.pub.use
-  darts:
-    description: Play the pub dartboard.
-    usage: /darts [menu|start [101|301|501] [legs]|again|practice [101|301|501]|quit|status|stats [player]|top [legs|180s|checkout|best]]
-    permission: guab.pub.darts.use
-    aliases: [dart]
   quiz:
     description: Start or manage the pub quiz.
     usage: /quiz [start|stop|skip|status]
@@ -41,26 +33,17 @@ commands:
 
 permissions:
   guab.items.admin:
-    description: Give Guab items and reload their configuration.
+    description: Give Guab items, reload their configuration and export the SShop beer stock.
     default: op
   guab.items.use:
     description: Use tagged Guab prank items.
     default: true
   guab.pub.protection.bypass:
-    description: Break the pub's protected tap, shelves and dartboard.
+    description: Break the pub's protected tap and shelves.
     default: op
   guab.pub.use:
-    description: Buy beer, milk and rounds, open the beer menu and check the pint leaderboard.
+    description: Drink beer, check the pint leaderboard and use the pub commands and items.
     default: true
-  guab.pub.darts.use:
-    description: Play the pub dartboard.
-    default: true
-  guab.pub.darts.admin:
-    description: Move the dartboard and reload pub configuration.
-    default: op
-  guab.pub.menu.remote:
-    description: Buy from the beer menu outside the pub radius.
-    default: op
   guab.pub.quiz.start:
     description: Start a pub quiz question.
     default: op

@@ -27,20 +27,6 @@
       }
     ]
   },
-  "dart_miss": {
-    "sounds": [
-      {
-        "name": "guab:dart_miss"
-      }
-    ]
-  },
-  "dart_thud": {
-    "sounds": [
-      {
-        "name": "guab:dart_thud"
-      }
-    ]
-  },
   "drink_clink": {
     "sounds": [
       {
@@ -59,13 +45,6 @@
     "sounds": [
       {
         "name": "guab:milestone"
-      }
-    ]
-  },
-  "one_eighty": {
-    "sounds": [
-      {
-        "name": "guab:one_eighty"
       }
     ]
   },

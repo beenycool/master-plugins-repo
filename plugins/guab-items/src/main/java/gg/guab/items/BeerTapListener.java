@@ -14,18 +14,13 @@ import org.bukkit.event.block.Action;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.inventory.EquipmentSlot;
 
-import java.util.HashMap;
-import java.util.Map;
-import java.util.UUID;
-
 /**
- * The Wetherspoons beer tap. Right-click the barrel for a cheap house pint;
- * sneak-right-click opens the full 26.3 beer menu.
+ * The Wetherspoons beer tap. It is flavour now: right-clicking the barrel points
+ * the player at SShop instead of pouring a pint from this plugin.
  */
 public final class BeerTapListener implements Listener {
 
     private final GuabItemsPlugin plugin;
-    private final Map<UUID, Long> cooldowns = new HashMap<>();
 
     public BeerTapListener(GuabItemsPlugin plugin) {
         this.plugin = plugin;
@@ -33,7 +28,8 @@ public final class BeerTapListener implements Listener {
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onInteract(PlayerInteractEvent event) {
-        if (event.getAction() != Action.RIGHT_CLICK_BLOCK || event.getHand() != EquipmentSlot.HAND) {
+        if (event.getAction() != Action.RIGHT_CLICK_BLOCK
+                || event.getHand() != EquipmentSlot.HAND) {
             return;
         }
         Block block = event.getClickedBlock();
@@ -41,34 +37,9 @@ public final class BeerTapListener implements Listener {
             return;
         }
         event.setCancelled(true);
-
         Player player = event.getPlayer();
-        if (!player.hasPermission("guab.pub.use")) {
-            msg(player, "You are not old enough to drink here.", NamedTextColor.RED);
-            return;
-        }
-        if (!player.isSneaking()) {
-            plugin.beerMenu().open(player);
-            return;
-        }
-
-        long now = System.currentTimeMillis();
-        long cooldown = plugin.config().beerTapCooldownSeconds() * 1000L;
-        long remaining = cooldown - (now - cooldowns.getOrDefault(player.getUniqueId(), 0L));
-        if (remaining > 0L) {
-            msg(player, "The tap is still settling. "
-                    + String.format(java.util.Locale.ROOT, "%.1f", remaining / 1000.0) + "s to go.",
-                    NamedTextColor.GRAY);
-            return;
-        }
-
-        // Shift-right-click is the quick "house pint" shortcut: random style,
-        // cheap tap price. Normal right-click opens the picker.
-        BeerStyle style = plugin.beer().randomHouse();
-        int cost = Math.max(0, plugin.getConfig().getInt("beer.cost", 1));
-        if (plugin.beerService().purchase(player, style, 1, cost, false)) {
-            cooldowns.put(player.getUniqueId(), now);
-        }
+        player.sendMessage(Component.text("[Spoons] ", NamedTextColor.GOLD)
+                .append(Component.text("The landlord takes orders at /shop.", NamedTextColor.GRAY)));
     }
 
     private boolean isTap(Block block) {
@@ -88,11 +59,6 @@ public final class BeerTapListener implements Listener {
                 && block.getX() == x
                 && block.getY() == y
                 && block.getZ() == z;
-    }
-
-    private void msg(Player player, String message, NamedTextColor color) {
-        player.sendMessage(Component.text("[Spoons] ", NamedTextColor.GOLD)
-                .append(Component.text(message, color)));
     }
 
     /** Used by /guabitems tapinfo so staff can check where the tap is. */

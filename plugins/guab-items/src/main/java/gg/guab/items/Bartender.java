@@ -31,8 +31,8 @@ import java.util.concurrent.ThreadLocalRandom;
 
 /**
  * The Wetherspoons barman: an immovable mannequin behind the bar with a pint in
- * his off hand. Right-clicking him opens the two-step bar menu; he cannot be
- * hurt, pushed or set on fire, and he quietly watches whoever walks up.
+ * his off hand. Right-clicking him gets a flavour line; he cannot be hurt,
+ * pushed or set on fire, and he quietly watches whoever walks up.
  */
 public final class Bartender implements Listener {
 
@@ -78,7 +78,7 @@ public final class Bartender implements Listener {
         this.bartender = world.spawn(location, Mannequin.class, mannequin -> {
             mannequin.customName(LEGACY.deserialize(name));
             mannequin.setCustomNameVisible(true);
-            mannequin.setDescription(Component.text("Right-click to order", NamedTextColor.GRAY));
+            mannequin.setDescription(Component.text("Right-click for a word", NamedTextColor.GRAY));
             try {
                 mannequin.setProfile(ResolvableProfile.resolvableProfile()
                         .name(SKIN_NAME)
@@ -183,10 +183,6 @@ public final class Bartender implements Listener {
             String line = messages.get(ThreadLocalRandom.current().nextInt(messages.size()));
             player.sendMessage(Component.text("[Spoons] ", NamedTextColor.GOLD)
                     .append(LEGACY.deserialize(line)));
-        }
-        if (plugin.getConfig().getBoolean("pub.bartender.menu", true)) {
-            plugin.getServer().getScheduler().runTask(plugin,
-                    () -> plugin.beerMenu().open(player));
         }
     }
 

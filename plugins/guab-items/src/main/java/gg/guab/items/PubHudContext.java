@@ -10,11 +10,9 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Contributes the pub and darts sections to the shared sidebar and tab header.
+ * Contributes the pub section to the shared sidebar and tab header.
  */
 public final class PubHudContext implements HudContextService {
-
-    private static final String DARTS_WORLD = "guab_darts";
 
     private final GuabItemsPlugin plugin;
 
@@ -29,11 +27,7 @@ public final class PubHudContext implements HudContextService {
 
     @Override
     public String area(Player player) {
-        String world = player.getWorld().getName();
-        if (world.equals(DARTS_WORLD)) {
-            return "Darts";
-        }
-        if (world.equals(casinoWorld())) {
+        if (player.getWorld().getName().equals(casinoWorld())) {
             return "Casino";
         }
         return null;
@@ -42,22 +36,6 @@ public final class PubHudContext implements HudContextService {
     @Override
     public List<String> lines(Player player) {
         String world = player.getWorld().getName();
-        if (world.equals(DARTS_WORLD)) {
-            DartsManager darts = plugin.darts();
-            if (darts == null) {
-                return List.of();
-            }
-            List<String> dartsLines = darts.hudLines(player);
-            if (dartsLines.isEmpty()) {
-                return dartsLines;
-            }
-            List<String> decorated = new ArrayList<>(dartsLines);
-            String header = decorated.get(0);
-            if (header != null && header.contains("Darts")) {
-                decorated.set(0, "&8" + GuabGlyphs.DART + "&8Darts");
-            }
-            return decorated;
-        }
         if (!world.equals(casinoWorld())) {
             return List.of();
         }
@@ -82,7 +60,7 @@ public final class PubHudContext implements HudContextService {
             long minutes = Math.max(1L, (pub.happyHourRemainingMillis() + 59_999L) / 60_000L);
             lines.add("&6Happy Hour &8» &f" + minutes + "m");
         }
-        lines.add("&7Beer &8» &f/beer");
+        lines.add("&7Shop &8» &f/shop");
         return lines;
     }
 

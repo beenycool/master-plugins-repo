@@ -164,8 +164,8 @@ public final class PubQuiz implements Listener {
         long due = lastFinishedAt + intervalSeconds() * 1000L;
         if (now >= due) {
             if (!ask(false)) {
-                // Everyone online is in a battle pit, darts leg or the cinema;
-                // try again next interval instead of shouting into the void.
+                // Everyone online is in a battle pit or the cinema; try again
+                // next interval instead of shouting into the void.
                 lastFinishedAt = now;
             }
             return;
@@ -179,8 +179,8 @@ public final class PubQuiz implements Listener {
     }
 
     /**
-     * Asks a question. Automatic questions only reach players who are not in a
-     * battle pit, darts leg or cinema showing; a manual /quiz start still uses
+     * Asks a question. Automatic questions only reach players whose activity
+     * does not suppress ambient pub chatter; a manual /quiz start still uses
      * server chat for everyone.
      *
      * @return false when an automatic question had no eligible audience

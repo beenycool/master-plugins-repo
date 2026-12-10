@@ -226,39 +226,12 @@ public final class PubManager {
         happyHourWasActive = true;
     }
 
-    /**
-     * Applies the happy-hour discount to a base pub price for display or a
-     * direct charge. Purchases through {@link BeerService} pass the base
-     * {@link BeerStyle#price()} and let the service apply this exactly once.
-     */
-    public int pubPrice(int basePrice) {
-        return discountedPrice(basePrice, happyHourActive(),
-                plugin.getConfig().getInt("pub.happy-hour.price-divisor", 2));
-    }
-
-    /**
-     * Pure discount maths, shared by the live price and the unit tests. The base
-     * price is discounted once; callers must never feed an already-discounted
-     * price back in.
-     */
-    static int discountedPrice(int basePrice, boolean happyHourActive, int divisor) {
-        int price = Math.max(0, basePrice);
-        if (price == 0 || !happyHourActive) {
-            return price;
-        }
-        return Math.max(1, price / Math.max(2, divisor));
-    }
-
     private static boolean inBattlePit(Player player) {
         return player.hasMetadata("guab.battlepit") || player.hasMetadata("battlepit");
     }
 
-    private boolean dartsPlaying(UUID player) {
-        DartsManager darts = plugin.darts();
-        return darts != null && darts.isPlaying(player);
-    }
-
-    private boolean inPub(Player player) {
+    /** Whether the player is inside the pub radius around {@link #centre()}. */
+    public boolean inPub(Player player) {
         Location centre = centre();
         if (centre == null || !player.getWorld().equals(centre.getWorld())) {
             return false;
@@ -383,7 +356,7 @@ public final class PubManager {
         if (happyHourWasActive && !happyHourActive()) {
             happyHourWasActive = false;
             Bukkit.broadcast(prefix().append(Component.text(
-                    "Happy hour is over. Full prices and normal quiz prizes return.",
+                    "Happy hour is over. Normal units and quiz prizes return.",
                     NamedTextColor.GRAY)));
         }
         tickCounter++;
@@ -401,12 +374,9 @@ public final class PubManager {
             boolean pit = inBattlePit(player)
                     || (activity != null
                     && activity.isActive(id, ActivityService.Activity.BATTLE_PIT));
-            boolean darts = dartsPlaying(id)
-                    || (activity != null
-                    && activity.isActive(id, ActivityService.Activity.DARTS));
             boolean cinema = activity != null
                     && activity.isActive(id, ActivityService.Activity.CINEMA);
-            boolean suppressed = pit || darts;
+            boolean suppressed = pit;
             boolean hudSuppressed = suppressed || cinema;
             DrunkEffects.Tier tier = DrunkEffects.forUnits(units);
             DrunkEffects.Tier previous = lastTier.get(id);
@@ -436,8 +406,8 @@ public final class PubManager {
             }
             // Every second while there are units, the status bar refreshes its
             // meter slot. The HudChannel stack keeps it queued under a points
-            // flash and restores it when that flash expires. Battle Pit, darts
-            // and the cinema own the bar, so the meter is not refreshed there.
+            // flash and restores it when that flash expires. Battle Pit and the
+            // cinema own the bar, so the meter is not refreshed there.
             if (BeerStatusRules.visible(statusAlways, units, tierChanged,
                     inPub(player), hudSuppressed)) {
                 showMeter(player, pill(tier, units));
@@ -450,8 +420,8 @@ public final class PubManager {
                     && DrunkEffects.maybeStumble(player, tier)) {
                 sendHint(player, Component.text("You stumble.", NamedTextColor.GOLD));
             }
-            // The amber ring is pub ambience: never draw it over the pit, darts
-            // room or cinema, even when the drunk tier is high.
+            // The amber ring is pub ambience: never draw it over the pit or
+            // cinema, even when the drunk tier is high.
             boolean ambientSuppressed = activity != null
                     && activity.suppresses(id, ActivityService.ActivityFlags::suppressPranks);
             if (effects.enabled() && effects.tierParticles()
@@ -504,7 +474,7 @@ public final class PubManager {
 
     /**
      * Drops the meter slot. While an activity owns the bar the empty message is
-     * not sent at all: priority 20 would outrank the darts/pit hint and blank
+     * not sent at all: priority 20 would outrank the pit/cinema hint and blank
      * it. Letting the 1.25s refresh expire quietly is safer.
      */
     private void hideMeter(Player player, boolean suppressed) {
@@ -518,7 +488,7 @@ public final class PubManager {
     }
 
     private boolean statusBarSuppressed(Player player) {
-        if (inBattlePit(player) || dartsPlaying(player.getUniqueId())) {
+        if (inBattlePit(player)) {
             return true;
         }
         ActivityService activity = Bukkit.getServicesManager().load(ActivityService.class);
@@ -527,7 +497,6 @@ public final class PubManager {
         }
         UUID id = player.getUniqueId();
         return activity.isActive(id, ActivityService.Activity.BATTLE_PIT)
-                || activity.isActive(id, ActivityService.Activity.DARTS)
                 || activity.isActive(id, ActivityService.Activity.CINEMA);
     }
 

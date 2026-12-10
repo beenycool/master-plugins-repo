@@ -1,5 +1,6 @@
 package gg.guab.items;
 
+import gg.guab.core.ActivityService;
 import gg.guab.core.HubAction;
 import gg.guab.core.HubService;
 import gg.guab.core.HubTile;
@@ -10,6 +11,7 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextDecoration;
 import org.bukkit.Bukkit;
+import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.entity.Player;
@@ -18,26 +20,25 @@ import org.bukkit.event.Listener;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 
+import java.util.UUID;
+
 /**
- * The feature-owned {@code pub} and {@code darts} tiles on the native
- * {@code /guab} hub.
+ * The feature-owned {@code pub} tile on the native {@code /guab} travel menu.
  *
- * <p>Each tile routes through a {@link PlayerCustomClickEvent} with its own
+ * <p>The tile routes through a {@link PlayerCustomClickEvent} with its own
  * {@code guab:} key and an {@code {action:"open"}} payload, so GuabCore never
- * references an items class. Clicking a tile opens the same two-step beer menu
- * and dartboard dialog the pub and darts commands already use; the tiles never
- * run commands.</p>
+ * references an items class. It travels to the bar and then runs the player's
+ * {@code /shop}: SShop exposes no API, so this is the deliberate third-party
+ * command bridge. A live activity blocks the trip so a pit, blackjack hand,
+ * cinema show or wedding is never yanked apart.</p>
  */
 final class ItemsHub implements Listener {
 
     static final String PUB_ID = "pub";
-    static final String DARTS_ID = "darts";
-
     static final Key PUB_KEY = Key.key(HubService.NAMESPACE, PUB_ID);
-    static final Key DARTS_KEY = Key.key(HubService.NAMESPACE, DARTS_ID);
 
     private static final String PUB_MODEL = "guab:beer_stella";
-    private static final String DARTS_MODEL = "guab:dart";
+    private static final String SHOP_COMMAND = "shop";
 
     private final GuabItemsPlugin plugin;
     private HubService hub;
@@ -46,23 +47,21 @@ final class ItemsHub implements Listener {
         this.plugin = plugin;
     }
 
-    /** Registers both tiles and this listener; safe to call once from onEnable. */
+    /** Registers the tile and this listener; safe to call once from onEnable. */
     void register() {
         if (hub != null) {
             return;
         }
         HubService service = plugin.getServer().getServicesManager().load(HubService.class);
         if (service == null) {
-            plugin.getLogger().info(
-                    "GuabCore hub service unavailable; pub and darts tiles not registered.");
+            plugin.getLogger().info("GuabCore hub service unavailable; pub tile not registered.");
             return;
         }
         try {
             service.register(plugin, pubTile());
-            service.register(plugin, dartsTile());
         } catch (RuntimeException exception) {
             service.unregister(plugin);
-            plugin.getLogger().warning("Could not register the /guab pub and darts tiles: "
+            plugin.getLogger().warning("Could not register the /guab pub tile: "
                     + exception.getMessage());
             return;
         }
@@ -70,7 +69,7 @@ final class ItemsHub implements Listener {
         plugin.getServer().getPluginManager().registerEvents(this, plugin);
     }
 
-    /** Drops both tiles; safe to call more than once. */
+    /** Drops the tile; safe to call more than once. */
     void unregister() {
         if (hub == null) {
             return;
@@ -84,59 +83,39 @@ final class ItemsHub implements Listener {
                 .order(10)
                 .icon(player -> icon(PUB_MODEL, ItemsHubText.PUB_LABEL, NamedTextColor.GOLD))
                 .label(player -> Component.text(ItemsHubText.PUB_LABEL, NamedTextColor.GOLD))
-                .tooltip(player -> Component.text(ItemsHubText.PUB_TOOLTIP, NamedTextColor.GRAY))
+                .tooltip(player -> Component.text(pubTooltip(player), NamedTextColor.GRAY))
                 .visible(player -> true)
                 .status(this::pubStatus)
                 .action(HubAction.custom(PUB_KEY, ItemsHubPayload.open()))
                 .build();
     }
 
-    private HubTile dartsTile() {
-        return HubTile.builder(DARTS_ID)
-                .order(40)
-                .icon(player -> icon(DARTS_MODEL, ItemsHubText.DARTS_LABEL, NamedTextColor.YELLOW))
-                .label(player -> Component.text(ItemsHubText.DARTS_LABEL, NamedTextColor.YELLOW))
-                .tooltip(player -> Component.text(ItemsHubText.dartsTooltip(inLeg(player)),
-                        NamedTextColor.GRAY))
-                .visible(player -> true)
-                .status(this::dartsStatus)
-                .action(HubAction.custom(DARTS_KEY, ItemsHubPayload.open()))
-                .build();
+    private String pubTooltip(Player player) {
+        PubManager pub = plugin.pub();
+        UUID id = player == null ? null : player.getUniqueId();
+        int pints = pub == null || id == null ? 0 : pub.pints(id);
+        double units = pub == null || id == null ? 0.0 : pub.drunkUnits(id);
+        return ItemsHubText.pubTooltip(inPub(player), pints, units);
     }
 
     private Component pubStatus(Player player) {
         PubManager pub = plugin.pub();
-        int pints = pub == null || player == null ? 0 : pub.pints(player.getUniqueId());
-        double units = pub == null || player == null
-                ? 0.0 : pub.drunkUnits(player.getUniqueId());
+        UUID id = player == null ? null : player.getUniqueId();
+        int pints = pub == null || id == null ? 0 : pub.pints(id);
+        double units = pub == null || id == null ? 0.0 : pub.drunkUnits(id);
         String status = ItemsHubText.pubStatus(pints, units);
         return Component.text(status, status.equals(ItemsHubText.SOBER)
                 ? NamedTextColor.GRAY : NamedTextColor.GREEN);
     }
 
-    private Component dartsStatus(Player player) {
-        boolean inLeg = inLeg(player);
-        return Component.text(ItemsHubText.dartsStatus(inLeg),
-                inLeg ? NamedTextColor.GOLD : NamedTextColor.GREEN);
-    }
-
-    private boolean inLeg(Player player) {
-        DartsManager darts = plugin.darts();
-        return darts != null && player != null && darts.isPlaying(player.getUniqueId());
+    private boolean inPub(Player player) {
+        PubManager pub = plugin.pub();
+        return pub != null && player != null && pub.inPub(player);
     }
 
     @EventHandler
     public void onCustomClick(PlayerCustomClickEvent event) {
-        if (event == null) {
-            return;
-        }
-        Key key = event.getIdentifier();
-        boolean pub;
-        if (PUB_KEY.equals(key)) {
-            pub = true;
-        } else if (DARTS_KEY.equals(key)) {
-            pub = false;
-        } else {
+        if (event == null || !PUB_KEY.equals(event.getIdentifier())) {
             return;
         }
         if (!ItemsHubPayload.isOpen(event.getTag())) {
@@ -147,27 +126,72 @@ final class ItemsHub implements Listener {
             return;
         }
         if (!Bukkit.isPrimaryThread()) {
-            plugin.getServer().getScheduler().runTask(plugin, () -> open(player, pub));
+            plugin.getServer().getScheduler().runTask(plugin, () -> open(player));
             return;
         }
-        open(player, pub);
+        open(player);
     }
 
-    private void open(Player player, boolean pub) {
+    private void open(Player player) {
         if (!plugin.isEnabled() || player == null || !player.isOnline()) {
             return;
         }
-        if (pub) {
-            BeerMenuDialog menu = plugin.beerMenu();
-            if (menu != null) {
-                menu.open(player);
-            }
+        if (busyElsewhere(player)) {
+            player.sendMessage(Component.text(ItemsHubText.BUSY, NamedTextColor.YELLOW));
             return;
         }
-        DartsManager darts = plugin.darts();
-        if (darts != null) {
-            darts.openMenu(player);
+        if (ItemsHubText.needsTeleport(inPub(player), pubCentreAvailable())) {
+            teleportToPub(player);
         }
+        later(player);
+    }
+
+    /** The shop must never pull a player out of another live activity. */
+    private boolean busyElsewhere(Player player) {
+        ActivityService activity = plugin.getServer().getServicesManager()
+                .load(ActivityService.class);
+        if (activity == null || player == null) {
+            return false;
+        }
+        UUID id = player.getUniqueId();
+        for (ActivityService.Activity type : ActivityService.Activity.values()) {
+            if (activity.isActive(id, type)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean pubCentreAvailable() {
+        Location centre = plugin.pub() == null ? null : plugin.pub().centre();
+        return centre != null && centre.getWorld() != null;
+    }
+
+    /** Null-safe travel to the bar; a missing world simply leaves the shop local. */
+    private void teleportToPub(Player player) {
+        PubManager pub = plugin.pub();
+        Location centre = pub == null ? null : pub.centre();
+        if (centre == null || centre.getWorld() == null) {
+            return;
+        }
+        if (player.teleport(centre)) {
+            player.setFallDistance(0.0f);
+        }
+    }
+
+    private void later(Player player) {
+        plugin.getServer().getScheduler().runTask(plugin, () -> {
+            if (!plugin.isEnabled() || !player.isOnline()) {
+                return;
+            }
+            // Deliberate third-party bridge: SShop has no public API, so the
+            // tile runs the player's own /shop after the teleport lands.
+            if (!player.performCommand(SHOP_COMMAND)) {
+                player.sendMessage(Component.text("[Spoons] ", NamedTextColor.GOLD)
+                        .append(Component.text("The shop is unavailable right now.",
+                                NamedTextColor.RED)));
+            }
+        });
     }
 
     private Player player(PlayerCustomClickEvent event) {

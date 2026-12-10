@@ -15,7 +15,7 @@ import org.bukkit.event.player.PlayerQuitEvent;
 import java.util.List;
 import java.util.Locale;
 
-/** Keeps players from breaking the pub's tap, shelves and dartboard. */
+/** Keeps players from breaking the pub's tap and shelves. */
 public final class PubProtection implements Listener {
 
     private static final LegacyComponentSerializer LEGACY = LegacyComponentSerializer.legacyAmpersand();
@@ -85,7 +85,7 @@ public final class PubProtection implements Listener {
             return false;
         }
         String world = block.getWorld().getName();
-        if (sameBlock(block, world, "beer.tap") || sameBlock(block, world, "pub.darts.board")) {
+        if (sameBlock(block, world, "beer.tap")) {
             return true;
         }
         List<String> shelves = plugin.getConfig().getStringList("pub.menu.shelves");

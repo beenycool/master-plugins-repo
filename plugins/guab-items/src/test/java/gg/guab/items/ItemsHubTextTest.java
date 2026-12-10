@@ -33,21 +33,27 @@ class ItemsHubTextTest {
     }
 
     @Test
-    void theDartsStatusReadsTheLiveLeg() {
-        assertEquals("In a leg", ItemsHubText.dartsStatus(true));
-        assertEquals("Free", ItemsHubText.dartsStatus(false));
-        assertTrue(ItemsHubText.dartsTooltip(true).contains("In a leg"));
-        assertTrue(ItemsHubText.dartsTooltip(false).contains("Free"));
+    void thePubTooltipCarriesTheTravelActionAndLiveState() {
+        assertEquals("Teleport to the bar · 3 pints · 2.4u",
+                ItemsHubText.pubTooltip(false, 3, 2.4));
+        assertEquals("Teleport to the bar · 1 pint · Sober",
+                ItemsHubText.pubTooltip(1, 0.0));
+        assertEquals("Open the shop · 0 pints · Sober",
+                ItemsHubText.pubTooltip(true, 0, 0.0));
     }
 
     @Test
-    void theTileCopyMatchesTheHubWording() {
+    void teleportOnlyHappensWhenOutsideThePubAndTheDestinationExists() {
+        assertTrue(ItemsHubText.needsTeleport(false, true));
+        assertFalse(ItemsHubText.needsTeleport(true, true));
+        assertFalse(ItemsHubText.needsTeleport(false, false));
+        assertFalse(ItemsHubText.needsTeleport(true, false));
+    }
+
+    @Test
+    void theTileCopyMatchesTheTravelMenuWording() {
         assertEquals("Pub", ItemsHubText.PUB_LABEL);
-        assertEquals("Beer, rounds, milk and the drunk meter.", ItemsHubText.PUB_TOOLTIP);
-        assertEquals("Darts", ItemsHubText.DARTS_LABEL);
-        assertEquals("101, 1v1 and the oche.", ItemsHubText.DARTS_TOOLTIP);
-        assertFalse(ItemsHubText.PUB_TOOLTIP.isBlank());
-        assertFalse(ItemsHubText.DARTS_TOOLTIP.isBlank());
-        assertTrue(ItemsHubText.PUB_TOOLTIP.endsWith("."));
+        assertEquals("Finish your current game first.", ItemsHubText.BUSY);
+        assertFalse(ItemsHubText.BUSY.isBlank());
     }
 }

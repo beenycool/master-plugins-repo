@@ -26,13 +26,11 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * Keeps the beer menu shelves stocked. Right-click opens the 26.3 beer menu;
- * left-click still refuses to let anyone take the display bottles.
- *
- * <p>The bottles are small persistent {@link ItemDisplay} entities tagged in
- * their PDC. They are cosmetic only: the shelf blocks stay protected and the
- * right-click menu is unchanged. Displays are rebuilt on startup/reload so a
- * config edit (or a crashed shutdown) cannot leave duplicates behind.</p>
+ * Keeps the beer shelves stocked with cosmetic bottles. The displays are
+ * persistent {@link ItemDisplay} entities tagged in their PDC; both clicks are
+ * cancelled so nobody can take the stock. Bottles are rebuilt on
+ * startup/reload so a config edit (or a crashed shutdown) cannot leave
+ * duplicates behind.
  */
 public final class MenuShelves implements Listener {
 
@@ -130,7 +128,7 @@ public final class MenuShelves implements Listener {
                         .set(displayKey, PersistentDataType.BYTE, (byte) 1);
             });
         } catch (RuntimeException error) {
-            plugin.getLogger().fine("Could not place menu shelf bottle at "
+            plugin.getLogger().fine("Could not place shelf bottle at "
                     + location + ": " + error.getMessage());
         }
     }
@@ -149,25 +147,26 @@ public final class MenuShelves implements Listener {
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onInteract(PlayerInteractEvent event) {
-        if (event.getAction() != Action.RIGHT_CLICK_BLOCK && event.getAction() != Action.LEFT_CLICK_BLOCK) {
+        if (event.getAction() != Action.RIGHT_CLICK_BLOCK
+                && event.getAction() != Action.LEFT_CLICK_BLOCK) {
             return;
         }
         Block block = event.getClickedBlock();
         if (block == null) {
             return;
         }
-        String key = block.getWorld().getName() + ";" + block.getX() + ";" + block.getY() + ";" + block.getZ();
+        String key = block.getWorld().getName() + ";" + block.getX() + ";"
+                + block.getY() + ";" + block.getZ();
         if (!locked.contains(key)) {
             return;
         }
         event.setCancelled(true);
-        if (event.getAction() == Action.RIGHT_CLICK_BLOCK && event.getHand() == org.bukkit.inventory.EquipmentSlot.HAND) {
-            plugin.beerMenu().open(event.getPlayer());
-            return;
+        if (event.getAction() == Action.RIGHT_CLICK_BLOCK
+                && event.getHand() == org.bukkit.inventory.EquipmentSlot.HAND) {
+            event.getPlayer().sendMessage(Component.text("[Spoons] ", NamedTextColor.GOLD)
+                    .append(Component.text("The shelf is for show. The landlord sells at /shop.",
+                            NamedTextColor.GRAY)));
         }
-        event.getPlayer().sendMessage(Component.text("[Spoons] ", NamedTextColor.GOLD)
-                .append(Component.text("The menu is for looking at. Right-click for the full list.",
-                        NamedTextColor.GRAY)));
     }
 
     /** One configured shelf coordinate, parsed from ``world;x;y;z``. */

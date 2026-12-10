@@ -41,7 +41,7 @@ final class BeerStatusRules {
      * @param units      effective alcohol units
      * @param tierChanged whether the tier changed since the last tick
      * @param inPub      whether the player is inside the pub radius
-     * @param suppressed whether Battle Pit, Darts or Cinema owns the bar
+     * @param suppressed whether Battle Pit or Cinema owns the bar
      */
     static boolean visible(boolean always, double units, boolean tierChanged,
                            boolean inPub, boolean suppressed) {

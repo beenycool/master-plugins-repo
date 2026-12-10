@@ -11,7 +11,7 @@ import java.util.Map;
 import java.util.concurrent.ThreadLocalRandom;
 
 /**
- * The beer menu. Built-in defaults keep the pub working even when the config is
+ * The beer list. Built-in defaults keep the pub working even when the config is
  * old or minimal; {@code beer.styles} can override every style individually.
  */
 public final class BeerRegistry {
@@ -92,7 +92,7 @@ public final class BeerRegistry {
     }
 
     public BeerStyle randomHouse() {
-        // The lethal cocktail is menu-only; a random house pint must not kill anyone.
+        // The lethal cocktail is special-only; a random house pint must not kill anyone.
         List<BeerStyle> all = all().stream().filter(style -> !style.lethal()).toList();
         if (all.isEmpty()) {
             return house();
