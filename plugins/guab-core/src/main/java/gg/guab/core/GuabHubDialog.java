@@ -22,8 +22,8 @@ import java.util.Locale;
 
 /**
  * The native {@code /guab} hub: a player-head header, one status line and one
- * prefixed live-state strip, with up to eight tiles in a two-column dialog. Tiles
- * are rendered only when visible; if more than eight are visible the first eight
+ * prefixed live-state strip, with up to nine tiles in a two-column dialog. Tiles
+ * are rendered only when visible; if more than nine are visible the first nine
  * are shown and {@link HubService} logs a single warning. The tile buttons carry
  * their own icons, labels and tooltips, so the dialog does not repeat them as
  * body rows.

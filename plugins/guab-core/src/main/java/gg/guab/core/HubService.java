@@ -41,10 +41,10 @@ public final class HubService {
     public static final Key HUB_KEY = Key.key(NAMESPACE, "hub");
 
     /**
-     * The dialog shows at most eight tiles. Registration order plus tile order
-     * decides which eight; extras are dropped with one warning.
+     * The dialog shows at most nine tiles. Registration order plus tile order
+     * decides which nine; extras are dropped with one warning.
      */
-    public static final int MAX_TILES = 8;
+    public static final int MAX_TILES = 9;
 
     private final Plugin plugin;
     private final PointsService points;

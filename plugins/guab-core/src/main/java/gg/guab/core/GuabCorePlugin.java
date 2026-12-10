@@ -18,6 +18,7 @@ public final class GuabCorePlugin extends JavaPlugin {
     private HudChannel hudChannel;
     private HudManager hud;
     private HubService hub;
+    private SpleensHub spleensHub;
     private BukkitTask saveTask;
     private boolean warnedPointsLoadFailure;
 
@@ -93,6 +94,8 @@ public final class GuabCorePlugin extends JavaPlugin {
                 ServicePriority.Normal);
         getServer().getPluginManager().registerEvents(new HubClickListener(this, hub), this);
         new CoreHubTiles(this, hub).register();
+        this.spleensHub = new SpleensHub(this, hub);
+        this.spleensHub.register();
 
         // The welcome guide and settings work even when the HUD is disabled.
         // /settings opens the same polished dialog as the hub tile; /hud stays the
@@ -144,6 +147,10 @@ public final class GuabCorePlugin extends JavaPlugin {
     public void onDisable() {
         // Drop hub tiles first: a feature plugin disabling later must not keep a
         // clickable button pointing at code that is already gone.
+        if (spleensHub != null) {
+            spleensHub.unregister();
+            spleensHub = null;
+        }
         if (hub != null) {
             hub.unregister(this);
             try {

@@ -19,16 +19,16 @@ class HubDialogTest {
     }
 
     @Test
-    void theHubCapIsEightAndKeepsTheFirstEightTiles() {
-        assertEquals(8, HubService.MAX_TILES);
+    void theHubCapIsNineAndKeepsTheFirstNineTiles() {
+        assertEquals(9, HubService.MAX_TILES);
 
         List<HubTile> all = IntStream.range(0, 10)
                 .mapToObj(HubDialogTest::tile)
                 .toList();
         List<HubTile> page = GuabHubDialog.pageTiles(all);
 
-        assertEquals(8, page.size());
-        assertEquals(all.subList(0, 8), page);
+        assertEquals(9, page.size());
+        assertEquals(all.subList(0, 9), page);
     }
 
     @Test
