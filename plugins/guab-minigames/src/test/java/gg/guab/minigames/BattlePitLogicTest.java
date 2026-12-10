@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Method;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -69,6 +70,16 @@ class BattlePitLogicTest {
         Method handler = BattlePit.class.getMethod("onSpawnProtectionDamage", EntityDamageEvent.class);
         assertNotNull(handler.getAnnotation(EventHandler.class),
                 "all-cause protection must stay registered");
+    }
+
+    @Test
+    void publicStatusIsOnePitOpenFighterBiomeLine() {
+        assertEquals("Creeper Pit: OPEN · 3 fighting · Desert",
+                BattlePitCommand.summary(true, 3, "minecraft:desert"));
+        assertEquals("Creeper Pit: CLOSED · 0 fighting",
+                BattlePitCommand.summary(false, 0, null));
+        assertEquals("Creeper Pit: OPEN · 0 fighting",
+                BattlePitCommand.summary(true, -4, "unknown"));
     }
 
     @Test

@@ -35,9 +35,9 @@ final class CreeperKit {
             20, 21, 22, 23, 24, 25, 26,
             29, 34);
 
-    /** Slots that are topped up after a kill. */
+    /** Slots that are topped up after a kill. TNT, buckets and cobblestone stay out. */
     private static final Set<Integer> RESTOCK_SLOTS = Set.of(
-            1, 3, 7, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
+            1, 3, 4, 7, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19,
             20, 21, 22, 23, 24, 25, 26, 28, 29, 32, 34);
 
     private CreeperKit() {
@@ -49,15 +49,20 @@ final class CreeperKit {
 
     /**
      * Wipes the inventory, applies the permanent effects and hands out the kit.
-     * Bound wedding rings are carried across the wipe: GuabMarriage restores
-     * them on respawn, and this used to clear them one tick later.
+     *
+     * <p>Bound wedding rings are carried across the wipe: GuabMarriage restores
+     * them on respawn, and this used to clear them one tick later. The ring is
+     * only put back into a genuinely free, non-essential slot; if the full kit
+     * leaves no room it stays in the pre-pit saved inventory, which
+     * {@link BattlePit#join} captured before this call and applies on leave.
+     * Never change this to overwrite a kit slot or drop the ring.</p>
      */
     static void resetAndGive(GuabMinigamesPlugin plugin, Player player) {
         List<KitCarryOver.Carried> carried = KitCarryOver.extract(player.getInventory(),
                 KitCarryOver::isWeddingRing);
         clear(player);
         applyEffects(player);
-        fill(plugin, player);
+        fill(plugin, player, true);
         KitCarryOver.restore(player, carried);
     }
 
@@ -83,33 +88,56 @@ final class CreeperKit {
         player.removePotionEffect(PotionEffectType.RESISTANCE);
     }
 
-    /** Writes the kit into the inventory without clearing; used by `/kit` when configured. */
+    /**
+     * Writes the kit into free slots only, without clearing; used by `/kit`
+     * when {@code kit.clear-inventory} is false. Existing stacks, including a
+     * bound wedding ring, are never overwritten, so nothing needs extracting
+     * and the ring cannot be lost or duplicated.
+     */
     static void give(GuabMinigamesPlugin plugin, Player player) {
-        List<KitCarryOver.Carried> carried = KitCarryOver.extract(player.getInventory(),
-                KitCarryOver::isWeddingRing);
-        fill(plugin, player);
-        KitCarryOver.restore(player, carried);
+        fill(plugin, player, false);
     }
 
-    /** Writes every kit item over the current slots. */
-    private static void fill(GuabMinigamesPlugin plugin, Player player) {
+    /**
+     * Writes the kit layout. In clearing mode every slot is written; in
+     * free-slot mode (non-clearing `/kit`) occupied armour, offhand and main
+     * slots are left untouched so owned gear and the bound ring survive.
+     */
+    private static void fill(GuabMinigamesPlugin plugin, Player player, boolean overwriteOccupied) {
         PlayerInventory inventory = player.getInventory();
 
-        inventory.setHelmet(tag(plugin, armour(Material.CHAINMAIL_HELMET,
+        ItemStack helmet = tag(plugin, armour(Material.CHAINMAIL_HELMET,
                 new Enchantment[]{Enchantment.PROTECTION},
-                new int[]{4})));
-        inventory.setChestplate(tag(plugin, armour(Material.CHAINMAIL_CHESTPLATE,
+                new int[]{3}));
+        if (canWriteSlot(overwriteOccupied, isEmpty(inventory.getHelmet()))) {
+            inventory.setHelmet(helmet);
+        }
+        ItemStack chestplate = tag(plugin, armour(Material.CHAINMAIL_CHESTPLATE,
                 new Enchantment[]{Enchantment.BLAST_PROTECTION},
-                new int[]{4})));
-        inventory.setLeggings(tag(plugin, armour(Material.CHAINMAIL_LEGGINGS,
+                new int[]{3}));
+        if (canWriteSlot(overwriteOccupied, isEmpty(inventory.getChestplate()))) {
+            inventory.setChestplate(chestplate);
+        }
+        ItemStack leggings = tag(plugin, armour(Material.CHAINMAIL_LEGGINGS,
                 new Enchantment[]{Enchantment.BLAST_PROTECTION},
-                new int[]{4})));
-        inventory.setBoots(tag(plugin, armour(Material.CHAINMAIL_BOOTS,
+                new int[]{3}));
+        if (canWriteSlot(overwriteOccupied, isEmpty(inventory.getLeggings()))) {
+            inventory.setLeggings(leggings);
+        }
+        ItemStack boots = tag(plugin, armour(Material.CHAINMAIL_BOOTS,
                 new Enchantment[]{Enchantment.PROTECTION, Enchantment.FEATHER_FALLING},
-                new int[]{4, 4})));
-        inventory.setItemInOffHand(tag(plugin, new ItemStack(Material.TOTEM_OF_UNDYING)));
+                new int[]{3, 3}));
+        if (canWriteSlot(overwriteOccupied, isEmpty(inventory.getBoots()))) {
+            inventory.setBoots(boots);
+        }
+        if (canWriteSlot(overwriteOccupied, isEmpty(inventory.getItemInOffHand()))) {
+            inventory.setItemInOffHand(tag(plugin, new ItemStack(Material.TOTEM_OF_UNDYING)));
+        }
 
         for (int slot = 0; slot <= 35; slot++) {
+            if (!canWriteSlot(overwriteOccupied, isEmpty(inventory.getItem(slot)))) {
+                continue;
+            }
             ItemStack item = build(plugin, slot);
             if (item != null) {
                 inventory.setItem(slot, item);
@@ -117,12 +145,30 @@ final class CreeperKit {
         }
     }
 
+    /**
+     * Pure fill rule: clearing mode writes every layout slot, free-slot mode
+     * only writes when nothing is there. Exposed so the safety rule can be
+     * tested without a live player inventory.
+     */
+    static boolean canWriteSlot(boolean overwriteOccupied, boolean occupied) {
+        return overwriteOccupied || !occupied;
+    }
+
+    private static boolean isEmpty(ItemStack item) {
+        return item == null || item.getType().isAir();
+    }
+
+    /** Slots that stay unbreakable; utility weapons/tools wear out. */
+    static boolean unbreakableSlot(int slot) {
+        return slot == 0 || slot == 6;
+    }
+
     private static ItemStack armour(Material material, Enchantment[] enchantments, int[] levels) {
         ItemStack stack = new ItemStack(material);
         ItemMeta meta = stack.getItemMeta();
         if (meta != null) {
             meta.setUnbreakable(true);
-            meta.addEnchant(Enchantment.UNBREAKING, 3, true);
+            meta.addEnchant(Enchantment.UNBREAKING, 2, true);
             for (int index = 0; index < enchantments.length; index++) {
                 meta.addEnchant(enchantments[index], levels[index], true);
             }
@@ -134,21 +180,22 @@ final class CreeperKit {
     /** Builds the exact item for a slot, or {@code null} for an empty slot. */
     static ItemStack build(GuabMinigamesPlugin plugin, int slot) {
         return switch (slot) {
-            case 0 -> tool(plugin, Material.NETHERITE_SWORD, true,
-                    new Enchantment[]{Enchantment.SHARPNESS, Enchantment.SWEEPING_EDGE, Enchantment.UNBREAKING},
-                    new int[]{5, 3, 3});
+            case 0 -> tool(plugin, Material.NETHERITE_SWORD, unbreakableSlot(0),
+                    new Enchantment[]{Enchantment.SHARPNESS, Enchantment.KNOCKBACK,
+                            Enchantment.SWEEPING_EDGE, Enchantment.UNBREAKING},
+                    new int[]{4, 1, 2, 2});
             case 1 -> cooldown(tag(plugin, new ItemStack(Material.CREEPER_SPAWN_EGG, 64)), "creeper_egg");
             case 2 -> cooldown(tag(plugin, new ItemStack(Material.TNT, 32)), "creeper_tnt");
             case 3 -> tag(plugin, new ItemStack(Material.ENDER_PEARL, 16));
             case 4 -> tag(plugin, new ItemStack(Material.GOLDEN_APPLE, 64));
             case 5 -> tag(plugin, new ItemStack(Material.COBBLESTONE, 64));
-            case 6 -> tool(plugin, Material.SHIELD, true,
+            case 6 -> tool(plugin, Material.SHIELD, unbreakableSlot(6),
                     new Enchantment[0], new int[0]);
             case 7 -> tag(plugin, new ItemStack(Material.COBWEB, 32));
-            case 8 -> tool(plugin, Material.BOW, true,
+            case 8 -> tool(plugin, Material.BOW, unbreakableSlot(8),
                     new Enchantment[]{Enchantment.POWER, Enchantment.PUNCH, Enchantment.FLAME,
                             Enchantment.UNBREAKING},
-                    new int[]{5, 2, 1, 3});
+                    new int[]{4, 1, 1, 2});
             case 9 -> potion(plugin, Material.TIPPED_ARROW, PotionType.SLOWNESS, 10);
             case 10 -> cooldown(tag(plugin, new ItemStack(Material.CREEPER_SPAWN_EGG, 64)), "creeper_egg");
             case 11, 12, 14, 15, 16, 17, 20, 21, 22, 23, 24, 25, 26, 29, 34 ->
@@ -158,16 +205,18 @@ final class CreeperKit {
             case 19 -> cooldown(tag(plugin, new ItemStack(Material.CREEPER_SPAWN_EGG, 64)), "creeper_egg");
             case 27 -> tag(plugin, new ItemStack(Material.WATER_BUCKET));
             case 28 -> cooldown(tag(plugin, new ItemStack(Material.CREEPER_SPAWN_EGG, 64)), "creeper_egg");
-            case 30 -> tool(plugin, Material.GOLDEN_PICKAXE, true,
-                    new Enchantment[]{Enchantment.EFFICIENCY}, new int[]{5});
-            case 31 -> tool(plugin, Material.CROSSBOW, false,
+            case 30 -> tool(plugin, Material.GOLDEN_PICKAXE, unbreakableSlot(30),
+                    new Enchantment[]{Enchantment.EFFICIENCY, Enchantment.UNBREAKING},
+                    new int[]{3, 2});
+            case 31 -> tool(plugin, Material.CROSSBOW, unbreakableSlot(31),
                     new Enchantment[]{Enchantment.QUICK_CHARGE, Enchantment.MULTISHOT,
                             Enchantment.UNBREAKING},
-                    new int[]{3, 1, 3});
+                    new int[]{2, 1, 2});
             case 32 -> tag(plugin, new ItemStack(Material.ENDER_PEARL, 16));
-            case 33 -> tool(plugin, Material.NETHERITE_AXE, false,
-                    new Enchantment[]{Enchantment.SHARPNESS, Enchantment.EFFICIENCY},
-                    new int[]{5, 5});
+            case 33 -> tool(plugin, Material.NETHERITE_AXE, unbreakableSlot(33),
+                    new Enchantment[]{Enchantment.SHARPNESS, Enchantment.EFFICIENCY,
+                            Enchantment.UNBREAKING},
+                    new int[]{4, 3, 2});
             case 35 -> tag(plugin, new ItemStack(Material.COBBLESTONE, 64));
             default -> null;
         };

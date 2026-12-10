@@ -87,17 +87,30 @@ class CreeperKitLayoutTest {
     }
 
     @Test
-    void restockCoversConsumablesButNotPermanentGear() {
+    void restockCoversConsumablesButNotPermanentGearOrPlaceables() {
         assertTrue(CreeperKit.isRestockSlot(1));
         assertTrue(CreeperKit.isRestockSlot(3));
+        assertTrue(CreeperKit.isRestockSlot(4), "golden apples");
         assertTrue(CreeperKit.isRestockSlot(7));
         assertTrue(CreeperKit.isRestockSlot(9));
         assertTrue(CreeperKit.isRestockSlot(13));
         assertTrue(CreeperKit.isRestockSlot(18));
         assertTrue(CreeperKit.isRestockSlot(34));
         assertFalse(CreeperKit.isRestockSlot(0));
-        assertFalse(CreeperKit.isRestockSlot(2));
+        assertFalse(CreeperKit.isRestockSlot(2), "tnt");
+        assertFalse(CreeperKit.isRestockSlot(5), "cobblestone");
         assertFalse(CreeperKit.isRestockSlot(8));
+        assertFalse(CreeperKit.isRestockSlot(27), "water bucket");
         assertFalse(CreeperKit.isRestockSlot(30));
+        assertFalse(CreeperKit.isRestockSlot(35), "cobblestone");
+    }
+
+    @Test
+    void nonClearingKitOnlyWritesEmptySlots() {
+        // `kit.clear-inventory: false` must never overwrite owned gear or a ring.
+        assertTrue(CreeperKit.canWriteSlot(false, false));
+        assertFalse(CreeperKit.canWriteSlot(false, true));
+        assertTrue(CreeperKit.canWriteSlot(true, false));
+        assertTrue(CreeperKit.canWriteSlot(true, true));
     }
 }

@@ -89,13 +89,18 @@ public final class BattlePitCommand implements CommandExecutor, TabCompleter {
     }
 
     private void status(CommandSender sender) {
+        boolean open = plugin.getConfig().getBoolean("battlepit.enabled", true);
+        info(sender, summary(open, pit.fighterCount(), pit.arena().centerBiomeName()));
+        if (!sender.hasPermission("guab.battlepit.admin")) {
+            return;
+        }
         List<String> names = pit.fighterNames();
         Location anchor = pit.spawn();
-        info(sender, "Creeper pit: " + (plugin.getConfig().getBoolean("battlepit.enabled", true)
-                ? "OPEN" : "closed")
-                + " | world " + pit.arena().worldName()
+        info(sender, "Creeper pit: world " + pit.arena().worldName()
                 + " | border " + (int) pit.arena().borderSize()
-                + " | " + pit.fighterCount() + " fighting");
+                + " | centre " + String.format(Locale.ROOT, "%.1f, %.1f",
+                        pit.arena().centerX(), pit.arena().centerZ())
+                + " | biome " + pit.arena().centerBiomeName());
         info(sender, "Kill reward " + plugin.getConfig().getInt("battlepit.kill-reward", 50)
                 + " | death penalty " + plugin.getConfig().getInt("battlepit.death-penalty", 25)
                 + " | exit " + pit.formatLocation(pit.exit())
@@ -105,6 +110,24 @@ public final class BattlePitCommand implements CommandExecutor, TabCompleter {
         if (!names.isEmpty()) {
             info(sender, "In the pit: " + String.join(", ", names));
         }
+    }
+
+    /**
+     * The player-facing status line: {@code Creeper Pit: OPEN · 3 fighting ·
+     * Desert}. The world/border/centre/anchor/exit detail stays behind
+     * {@code guab.battlepit.admin}. Pure so the copy can be unit-tested.
+     */
+    static String summary(boolean open, int fighters, String biomeKey) {
+        StringBuilder line = new StringBuilder("Creeper Pit: ")
+                .append(open ? "OPEN" : "CLOSED")
+                .append(" · ")
+                .append(Math.max(0, fighters))
+                .append(" fighting");
+        String biome = CreeperHubStatus.biomeLabel(biomeKey);
+        if (biome != null) {
+            line.append(" · ").append(biome);
+        }
+        return line.toString();
     }
 
     private void stats(CommandSender sender, String[] args) {

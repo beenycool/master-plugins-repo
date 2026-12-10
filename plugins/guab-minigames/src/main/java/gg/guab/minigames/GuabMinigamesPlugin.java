@@ -4,6 +4,7 @@ import gg.guab.core.HudChannel;
 import gg.guab.core.HudContextService;
 import gg.guab.core.PlayerPreferencesStore;
 import net.kyori.adventure.text.Component;
+import org.bukkit.Bukkit;
 import org.bukkit.command.PluginCommand;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.ServicePriority;
@@ -16,6 +17,7 @@ public final class GuabMinigamesPlugin extends JavaPlugin {
     private CreeperCombat creeperCombat;
     private KillPlane killPlane;
     private KitCommand kit;
+    private CreeperHub creeperHub;
 
     BattlePit pit() {
         return pit;
@@ -68,6 +70,12 @@ public final class GuabMinigamesPlugin extends JavaPlugin {
         saveDefaultConfig();
         this.creeperArena = new CreeperArena(this);
         this.pit = new BattlePit(this, creeperArena);
+        // An existing arena world may be the all-ocean seed from before the
+        // land validation existed. Validate it at boot so it is replaced before
+        // the next join; a missing folder stays on-demand.
+        if (Bukkit.getWorld(creeperArena.worldName()) != null || creeperArena.existsOnDisk()) {
+            creeperArena.ensureWorld();
+        }
         this.pit.start();
         getServer().getServicesManager().register(HudContextService.class,
                 new PitHudContext(this), this, ServicePriority.Normal);
@@ -99,12 +107,19 @@ public final class GuabMinigamesPlugin extends JavaPlugin {
             kitCommand.setExecutor(kit);
         }
 
+        this.creeperHub = new CreeperHub(this);
+        creeperHub.register();
+
         getLogger().info("GuabMinigames ready (creeper arena '" + creeperArena.worldName()
                 + "' generated on demand).");
     }
 
     @Override
     public void onDisable() {
+        if (creeperHub != null) {
+            creeperHub.unregister();
+            creeperHub = null;
+        }
         if (killPlane != null) {
             killPlane.stop();
             killPlane = null;

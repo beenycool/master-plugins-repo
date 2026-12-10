@@ -204,7 +204,8 @@ public final class BattlePit implements Listener {
         if (location == null || !arena.isArenaWorld(location.getWorld())) {
             return false;
         }
-        return withinArena(location.getX(), location.getZ(), 0.5, 0.5, arena.borderRadius());
+        return withinArena(location.getX(), location.getZ(),
+                arena.centerX(), arena.centerZ(), arena.borderRadius());
     }
 
     /** Pure arena check matching the square world border, exposed for tests. */
@@ -277,8 +278,20 @@ public final class BattlePit implements Listener {
         }
         Location spawn = arena.randomSpawn(onlineFighters(id));
         if (spawn == null) {
+            // The world spawn is only a fallback after it verifies as dry land;
+            // an ocean seed used to drop the player onto the water surface here.
+            spawn = arena.safeSpawnLocation();
+            if (spawn != null) {
+                plugin.getLogger().warning("No random creeper pit spawn for " + player.getName()
+                        + "; using the verified arena spawn point.");
+            }
+        }
+        if (spawn == null) {
             fighters.remove(id);
-            msg(player, "&cNo safe spawn was found in the creeper arena.", NamedTextColor.RED);
+            plugin.getLogger().warning("Refused battle pit join for " + player.getName()
+                    + ": no safe land spawn in '" + arena.worldName() + "'.");
+            msg(player, "&cThe pit has no dry land to spawn on. Ask an admin to run &f/pit reset&c.",
+                    NamedTextColor.RED);
             return false;
         }
         streaks.put(id, 0);
@@ -287,6 +300,10 @@ public final class BattlePit implements Listener {
         lastAttackers.remove(id);
         joinLocations.put(id, player.getLocation().clone());
         if (plugin.kitEnabled()) {
+            // This snapshot is the ring's safety net: resetAndGive may leave the
+            // live ring out when the 36-slot kit has no safe slot, and apply()
+            // restores the snapshot (ring included) on leave. Capture always
+            // happens before the clear, so no path can lose or duplicate it.
             savedInventories.put(id, capture(player));
             CreeperKit.resetAndGive(plugin, player);
         }
@@ -600,7 +617,32 @@ public final class BattlePit implements Listener {
         }
         Location spawn = arena.randomSpawn(onlineFighters(player.getUniqueId()));
         if (spawn == null) {
-            spawn = exit();
+            spawn = arena.safeSpawnLocation();
+            if (spawn != null) {
+                plugin.getLogger().warning("No random creeper pit spawn for " + player.getName()
+                        + "; respawning at the verified arena spawn point.");
+            }
+        }
+        if (spawn == null) {
+            // Never respawn into the ocean: send the fighter out and clean up
+            // their kit/lease instead of leaving them as a stranded fighter.
+            plugin.getLogger().warning("No safe creeper pit spawn for " + player.getName()
+                    + "; respawning outside '" + arena.worldName() + "' and removing them.");
+            Location outside = exit();
+            if (outside == null || arena.isArenaWorld(outside.getWorld())) {
+                outside = Bukkit.getWorlds().getFirst().getSpawnLocation();
+            }
+            Location target = outside;
+            event.setRespawnLocation(target);
+            plugin.getServer().getScheduler().runTask(plugin, () -> {
+                if (!player.isOnline() || !fighters.contains(player.getUniqueId())) {
+                    return;
+                }
+                leave(player, LeaveReason.KICK);
+                msg(player, "&cNo safe land was left in the pit, so you were sent out.",
+                        NamedTextColor.RED);
+            });
+            return;
         }
         event.setRespawnLocation(spawn);
         Location target = spawn;
@@ -1029,11 +1071,7 @@ public final class BattlePit implements Listener {
 
     /** A stable location used by status/exit display; spawns themselves are random. */
     public Location spawn() {
-        World world = arena.world();
-        if (world == null) {
-            return null;
-        }
-        return new Location(world, 0.5, world.getHighestBlockYAt(0, 0) + 1.0, 0.5);
+        return arena.safeSpawnLocation();
     }
 
     public Location exit() {

@@ -118,19 +118,27 @@ public final class CreeperCombat implements Listener {
         event.setUseItemInHand(Event.Result.DENY);
 
         World world = spawn.getWorld();
+        int fuse = arena.fuseTicks();
         Creeper creeper = world.spawn(spawn, Creeper.class, entity -> {
             entity.setPowered(true);
-            entity.setMaxFuseTicks(arena.fuseTicks());
-            entity.setFuseTicks(arena.fuseTicks());
+            // Prime explicitly instead of ignite(): ignite() can re-prime with a
+            // zero/next-tick fuse on some Paper builds, which makes an egg look
+            // like it detonates instantly. Set the max first, then ignite, then
+            // stamp the real fuse.
+            entity.setMaxFuseTicks(fuse);
+            // CraftCreeper#setFuseTicks writes the *elapsed* swell counter, not
+            // the remaining fuse. Starting it at the max makes the creeper
+            // detonate on the next tick; start at 0 and let it swell for `fuse`.
+            entity.setFuseTicks(0);
+            entity.setIgnited(true);
             entity.getPersistentDataContainer().set(ownerKey, PersistentDataType.STRING,
                     player.getUniqueId().toString());
         });
         if (creeper == null) {
             return;
         }
-        creeper.ignite(player);
-        creeper.setMaxFuseTicks(arena.fuseTicks());
-        creeper.setFuseTicks(arena.fuseTicks());
+        creeper.setMaxFuseTicks(fuse);
+        creeper.setFuseTicks(0);
 
         world.playSound(spawn, Sound.ENTITY_CREEPER_PRIMED, SoundCategory.PLAYERS, 1.0f, 1.2f);
         consume(player, event.getHand(), Material.CREEPER_SPAWN_EGG);
