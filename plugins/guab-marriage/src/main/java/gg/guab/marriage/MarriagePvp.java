@@ -40,6 +40,22 @@ public final class MarriagePvp {
                 || service.isActive(player, ActivityService.Activity.CINEMA);
     }
 
+    /**
+     * True while the Creeper Pit owns the player's inventory. The pit keeps a
+     * pre-session saved inventory (including the bound ring) and restores it
+     * when the player leaves, so marriage must not repair or replace the ring
+     * from the live kit mid-session.
+     */
+    public static boolean inBattlePit(Player player) {
+        return player != null && inBattlePit(player.getUniqueId());
+    }
+
+    public static boolean inBattlePit(UUID player) {
+        ActivityService service = activity();
+        return service != null && player != null
+                && service.isActive(player, ActivityService.Activity.BATTLE_PIT);
+    }
+
     /** Spouses may damage each other only when either one is in a combat zone. */
     public static boolean spouseDamageAllowed(Player victim, Player damager) {
         return spouseCombatZone(victim) || spouseCombatZone(damager);

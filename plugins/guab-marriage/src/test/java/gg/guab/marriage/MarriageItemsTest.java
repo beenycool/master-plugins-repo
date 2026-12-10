@@ -46,4 +46,22 @@ class MarriageItemsTest {
         // Duplicates are still repaired.
         assertTrue(MarriageItems.needsReplacement(1, 1, true));
     }
+
+    @Test
+    void battlePitSessionNeverAutoRepairsTheRing() {
+        // The pit saved inventory owns the ring: even with nothing in the live
+        // kit, do not give a replacement that the next kit reset would wipe.
+        assertFalse(MarriageItems.shouldAutoRepair(true, 0, 0, true));
+        assertFalse(MarriageItems.shouldAutoRepair(true, 0, 1, true));
+        assertFalse(MarriageItems.shouldAutoRepair(true, 1, 1, true));
+        // A wrong-bound ring is stripped separately, never repaired.
+        assertFalse(MarriageItems.shouldAutoRepair(true, 0, 0, false));
+
+        // Outside the pit the existing presence rule is unchanged.
+        assertTrue(MarriageItems.shouldAutoRepair(false, 0, 0, true));
+        assertFalse(MarriageItems.shouldAutoRepair(false, 0, 1, true));
+        assertFalse(MarriageItems.shouldAutoRepair(false, 1, 0, true));
+        assertTrue(MarriageItems.shouldAutoRepair(false, 1, 1, true));
+        assertTrue(MarriageItems.shouldAutoRepair(false, 0, 1, false));
+    }
 }

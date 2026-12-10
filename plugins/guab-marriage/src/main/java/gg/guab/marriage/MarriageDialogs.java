@@ -77,6 +77,46 @@ public final class MarriageDialogs {
                 body, List.of(accept), decline, 1));
     }
 
+    /**
+     * The read-only status page opened by the {@code /guab} marriage tile. It
+     * never runs a command and never changes the marriage; the ring dialog is
+     * still the only place for ping, home and divorce.
+     */
+    public void openStatus(Player player) {
+        if (player == null || !player.isOnline()) {
+            return;
+        }
+        MarriageRecord record = plugin.store().find(player.getUniqueId());
+        List<DialogBody> body = new ArrayList<>();
+        if (record == null) {
+            body.add(plain("You are not married yet.", NamedTextColor.WHITE));
+            body.add(DialogBody.item(items.createEngagementRing(),
+                    plain("The Engagement Ring", NamedTextColor.GOLD), true, true, 16, 16));
+            body.add(plain("Buy an Engagement Ring in /shop, then right-click the player you want to marry.",
+                    NamedTextColor.GRAY));
+            body.add(plain("They still have to accept the proposal.", NamedTextColor.DARK_GRAY));
+        } else {
+            UUID partnerId = record.other(player.getUniqueId());
+            String partnerName = record.otherName(player.getUniqueId());
+            Player partner = partnerId == null ? null : Bukkit.getPlayer(partnerId);
+            String home = record.home() == null ? "not set yet"
+                    : record.home().world() + " " + String.format(java.util.Locale.ROOT,
+                    "%.1f, %.1f, %.1f", record.home().x(), record.home().y(), record.home().z());
+            body.add(plain("Partner: " + (partnerName.isBlank() ? "unknown" : partnerName)
+                    + (partner == null ? " (offline)" : " (online)"), NamedTextColor.LIGHT_PURPLE));
+            body.add(plain("Wedding date: " + MarriageRecord.formatDate(record.since())
+                    + " · " + record.daysLabel(System.currentTimeMillis()) + " together",
+                    NamedTextColor.WHITE));
+            body.add(plain("Shared home: " + home, NamedTextColor.AQUA));
+            body.add(plain("Spouse PvP: " + (MarriagePvp.spouseCombatZone(player)
+                    ? "allowed here (minigame zone)" : "peaceful"), NamedTextColor.GRAY));
+            body.add(plain("Use your Bound Ring for ping/home/divorce.",
+                    NamedTextColor.DARK_GRAY));
+        }
+        show(player, buildNotice(Component.text("Marriage Status", NamedTextColor.GOLD),
+                body, close()));
+    }
+
     /** Sneak + right-click air with the bound ring. */
     public void openRingMenu(Player player) {
         // Do not hand a mid-match player the home and divorce buttons.
@@ -185,16 +225,28 @@ public final class MarriageDialogs {
 
     private Dialog build(Component title, List<DialogBody> body, List<ActionButton> actions,
                          ActionButton exit, int columns) {
-        DialogBase base = DialogBase.builder(title)
+        DialogBase base = base(title, body);
+        return Dialog.create(factory -> factory.empty()
+                .base(base)
+                .type(DialogType.multiAction(actions, exit, columns)));
+    }
+
+    /** A read-only page with one close button, matching the core hub dialogs. */
+    private Dialog buildNotice(Component title, List<DialogBody> body, ActionButton button) {
+        DialogBase base = base(title, body);
+        return Dialog.create(factory -> factory.empty()
+                .base(base)
+                .type(DialogType.notice(button)));
+    }
+
+    private DialogBase base(Component title, List<DialogBody> body) {
+        return DialogBase.builder(title)
                 .externalTitle(title)
                 .canCloseWithEscape(true)
                 .pause(false)
                 .afterAction(DialogBase.DialogAfterAction.CLOSE)
                 .body(body)
                 .build();
-        return Dialog.create(factory -> factory.empty()
-                .base(base)
-                .type(DialogType.multiAction(actions, exit, columns)));
     }
 
     private ActionButton button(Component label, Component tooltip, int width,

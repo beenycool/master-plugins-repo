@@ -16,6 +16,7 @@ public final class GuabMarriagePlugin extends JavaPlugin {
     private MarriageItems items;
     private MarriageService service;
     private WeddingScene scene;
+    private MarriageHub hub;
 
     @Override
     public void onEnable() {
@@ -36,6 +37,8 @@ public final class GuabMarriagePlugin extends JavaPlugin {
 
         scene.cleanupOrphans();
         getServer().getPluginManager().registerEvents(new MarriageListener(this, service, items), this);
+        this.hub = new MarriageHub(this, service);
+        hub.register();
 
         getLogger().info("GuabMarriage ready (" + store.size() + " couples, item-only flow).");
     }
@@ -115,6 +118,10 @@ public final class GuabMarriagePlugin extends JavaPlugin {
 
     @Override
     public void onDisable() {
+        if (hub != null) {
+            hub.unregister();
+            hub = null;
+        }
         if (service != null) {
             service.shutdown();
         }

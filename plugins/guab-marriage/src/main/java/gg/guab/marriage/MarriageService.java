@@ -226,6 +226,11 @@ public final class MarriageService {
 
     // ----------------------------------------------------------- ring behaviour
 
+    /** Read-only marriage dashboard opened by the {@code /guab} marriage tile. */
+    public void openStatus(Player player) {
+        dialogs.openStatus(player);
+    }
+
     /** Right-clicking your partner while holding the Bound Wedding Ring. */
     public void kiss(Player player, Player partner) {
         MarriageRecord record = requireMarriage(player);
@@ -483,7 +488,12 @@ public final class MarriageService {
         // A pinged player who left before the ten-second task finished may still
         // be pink. Restore before any store/ring work drops the record.
         restoreWaypoint(player);
-        restoreDeathRings(player);
+        if (!MarriagePvp.inBattlePit(player)) {
+            // While the pit owns the session its saved inventory is the single
+            // source of the ring; restoring a death copy here would duplicate
+            // the ring that comes back when the session ends.
+            restoreDeathRings(player);
+        }
         MarriageRecord record = store.find(player.getUniqueId());
         if (record == null) {
             if (items.stripWeddingRings(player)) {
@@ -533,7 +543,12 @@ public final class MarriageService {
         }
     }
 
-    /** Removes the bound ring from death drops so it can be restored on respawn. */
+    /**
+     * Removes the bound ring from death drops so it can be restored on respawn.
+     * In the Battle Pit the rescued copy is parked, not restored: {@link
+     * #handleRespawn} and {@link #handleJoin} wait until the pit's pre-session
+     * saved inventory is handed back, so the same ring cannot return twice.
+     */
     public void handleDeath(PlayerDeathEvent event) {
         if (event.isCancelled()) {
             return;
@@ -562,7 +577,13 @@ public final class MarriageService {
 
     public void handleRespawn(PlayerRespawnEvent event) {
         Player player = event.getPlayer();
-        restoreDeathRings(player);
+        if (!MarriagePvp.inBattlePit(player)) {
+            // The pit keeps its own saved inventory and restores the ring when
+            // the player leaves. Putting the death copy back now (before the
+            // kit is rebuilt) would leave two copies once that inventory is
+            // restored, so the parked copy waits for a non-pit respawn/join.
+            restoreDeathRings(player);
+        }
         ensureWeddingRing(player);
     }
 
@@ -654,6 +675,10 @@ public final class MarriageService {
      * missing. A ring left in a normal chest is invisible to the server-side
      * check and is outside this auto-repair guarantee: the player would be
      * issued a replacement, leaving the chest copy in place.
+     *
+     * <p>During a live Battle Pit lease the live inventory is the creeper kit
+     * and the pre-pit saved inventory owns the ring, so no repair is attempted;
+     * only a ring bound to the wrong partner is stripped.</p>
      */
     private boolean ensureWeddingRing(Player player) {
         MarriageRecord record = store.find(player.getUniqueId());
@@ -665,10 +690,17 @@ public final class MarriageService {
         if (partnerId == null) {
             return false;
         }
+        boolean inBattlePit = MarriagePvp.inBattlePit(player);
         int inInventory = items.countWeddingRingsInInventory(player);
         int inEnderChest = items.countWeddingRingsInEnderChest(player);
         boolean bound = items.hasWeddingRingBoundTo(player, partnerId);
-        if (!MarriageItems.needsReplacement(inInventory, inEnderChest, bound)) {
+        if (!MarriageItems.shouldAutoRepair(inBattlePit, inInventory, inEnderChest, bound)) {
+            if (inBattlePit) {
+                // The pre-pit saved inventory owns the missing ring, so do not
+                // issue a replacement that the kit would wipe. A ring bound to
+                // someone else is still invalid and is the only thing stripped.
+                items.stripWeddingRingsNotBoundTo(player, partnerId);
+            }
             return false;
         }
         items.stripWeddingRings(player);

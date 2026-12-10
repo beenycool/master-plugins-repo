@@ -20,7 +20,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
+import java.util.function.Predicate;
 
 /**
  * The two marriage items and their PDC predicates.
@@ -245,6 +247,18 @@ public final class MarriageItems {
         return !boundToPartner || inventoryRings + enderChestRings != 1;
     }
 
+    /**
+     * Auto-repair decision with the Battle Pit guard. A live pit session owns
+     * the player's inventory: the bound ring is kept in the pre-pit saved
+     * inventory and restored when the session ends, so an absent live ring is
+     * expected and must never be replaced mid-session. Outside the pit this is
+     * exactly {@link #needsReplacement(int, int, boolean)}.
+     */
+    public static boolean shouldAutoRepair(boolean inBattlePit, int inventoryRings,
+                                           int enderChestRings, boolean boundToPartner) {
+        return !inBattlePit && needsReplacement(inventoryRings, enderChestRings, boundToPartner);
+    }
+
     private int countWeddingRings(List<ItemStack> stacks) {
         int count = 0;
         for (ItemStack stack : stacks) {
@@ -276,6 +290,20 @@ public final class MarriageItems {
      * Returns true if any went.
      */
     public boolean stripWeddingRings(Player player) {
+        return stripWeddingRings(player, stack -> true);
+    }
+
+    /**
+     * Removes bound rings that are not bound to {@code partnerId}, leaving the
+     * correct ring alone. Used while the Battle Pit owns the live inventory: a
+     * missing ring there is expected, but a ring bound to someone else is not.
+     */
+    public boolean stripWeddingRingsNotBoundTo(Player player, UUID partnerId) {
+        return stripWeddingRings(player,
+                stack -> !Objects.equals(weddingPartner(stack), partnerId));
+    }
+
+    private boolean stripWeddingRings(Player player, Predicate<ItemStack> selected) {
         if (player == null) {
             return false;
         }
@@ -283,19 +311,20 @@ public final class MarriageItems {
         PlayerInventory inventory = player.getInventory();
         ItemStack[] contents = inventory.getStorageContents();
         for (int slot = 0; slot < contents.length; slot++) {
-            if (isWeddingRing(contents[slot])) {
+            if (isWeddingRing(contents[slot]) && selected.test(contents[slot])) {
                 inventory.setItem(slot, null);
                 removed = true;
             }
         }
-        if (isWeddingRing(inventory.getItemInOffHand())) {
+        ItemStack offHand = inventory.getItemInOffHand();
+        if (isWeddingRing(offHand) && selected.test(offHand)) {
             inventory.setItemInOffHand(null);
             removed = true;
         }
         Inventory enderChest = player.getEnderChest();
         ItemStack[] stashed = enderChest.getContents();
         for (int slot = 0; slot < stashed.length; slot++) {
-            if (isWeddingRing(stashed[slot])) {
+            if (isWeddingRing(stashed[slot]) && selected.test(stashed[slot])) {
                 enderChest.setItem(slot, null);
                 removed = true;
             }
