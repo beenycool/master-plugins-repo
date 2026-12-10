@@ -15,12 +15,12 @@ minigames earn points → gambling risks them → items/blocks are the rewards.
 
 | Module | Jar | Responsibility |
 |---|---|---|
-| `plugins/guab-core` | `guab-core` | Points ledger (`PointsService`), Vault economy bridge, stats, HUD/sidebar/tab/nametag, preferences, `ActivityService`, pack handshake, `/points`, `/hud`, `/guabcore` |
+| `plugins/guab-core` | `guab-core` | Points ledger (`PointsService`), Vault economy bridge, stats, HUD/sidebar/tab/nametag, preferences, `ActivityService`, pack handshake, native `/guab` hub (`HubService`/`HubTile`), `/points`, `/hud`, `/guab`, `/guabcore` |
 | `plugins/guab-blocks` | `guab-blocks` | Physical fake/jinx/swap traps, admin inspector |
-| `plugins/guab-items` | `guab-items` | Pub, beer/drunk meter, darts, quiz, Cloud Step/Gale Charge, `/guab` hub dialogs |
-| `plugins/guab-gambling` | `guab-gambling` | Casino venue, felt-table blackjack, wagers |
-| `plugins/guab-minigames` | `guab-minigames` | Creeper PvP (`guab_creeper`), kits, kill plane, saved inventories |
-| `plugins/guab-marriage` | `guab-marriage` | Item-only engagement/wedding rings, proposals, homes, divorce (only op `/marriagering`) |
+| `plugins/guab-items` | `guab-items` | Pub, beer/drunk meter, darts, quiz, Cloud Step/Gale Charge, Pub/Darts hub tiles |
+| `plugins/guab-gambling` | `guab-gambling` | Casino venue, felt-table blackjack, wagers, Casino hub tile |
+| `plugins/guab-minigames` | `guab-minigames` | Desert Creeper PvP (`guab_creeper`), kits, kill plane, saved inventories, Creeper PvP hub tile |
+| `plugins/guab-marriage` | `guab-marriage` | Item-only engagement/wedding rings, proposals, homes, divorce (only op `/marriagering`), read-only Marriage hub tile |
 | `plugins/guab-rickroll` | `guab-rickroll` | Rickroll block, cinema video, activity-based suppression |
 | `plugins/guab-webconsole` | `guab-webconsole` | Token-protected HTTP command endpoint |
 
@@ -28,7 +28,8 @@ minigames earn points → gambling risks them → items/blocks are the rewards.
 `softdepend` on Vault, MineGames or SShop. Do not duplicate ledger logic in a
 feature plugin — resolve `PointsService` from Bukkit's `ServicesManager`
 (`GuabCore` registers `PointsService`, `StatsService`, `HudChannel`,
-`PlayerPreferencesStore`, `PackStatusService` and `ActivityService`).
+`PlayerPreferencesStore`, `PackStatusService`, `ActivityService` and
+`HubService`).
 
 ### ActivityService (cross-plugin state)
 
@@ -64,6 +65,66 @@ the player.
 `ActivityFlags.areaLabel` wins over both; unlisted worlds fall back to
 `hud.area.default`. Keep new venue worlds in both places.
 
+### Hub (`/guab` and `/menu`)
+
+The hub is **owned by `guab-core`**: `GuabCore/plugin.yml` declares `/guab`
+(alias `/menu`), `HubCommand` opens it, and `HubService` is registered in the
+services manager. Do not redeclare `/guab` in a feature plugin.
+
+- The dialog has up to eight tiles: **Pub**, **Casino**, **Creeper PvP**,
+  **Darts**, **Marriage**, **Points**, **Stats** and **Settings**. Core owns
+  Points, Stats and Settings; the other plugins register their tile from
+  `onEnable` and unregister it in `onDisable`.
+- `HubTile` is an immutable record: id, order, icon/label/tooltip/visibility and
+  a live status supplier. Ids are lower-case `[a-z0-9][a-z0-9._-]{0,47}`;
+  duplicate ids from another plugin are rejected and every tile owned by a
+  disabling plugin is dropped.
+- Tiles open **native dialogs**, not commands. Core handlers use
+  `HubAction.Core`; feature plugins use `HubAction.CustomClick` with their own
+  `guab:` key and payload and listen for `PlayerCustomClickEvent`. `/guab <tile>`
+  and a real button click share the same activation path, so never route a tile
+  through `performCommand`.
+- The Settings tile holds the eight boolean `PlayerPreferencesStore.Toggle`s
+  (sidebar, tab list, nametag points, sounds, action bar, arrival titles,
+  rickroll reduced motion, rickroll opt-out) with Save/Cancel and an immediate
+  HUD refresh. Keep it in sync with `/hud` and `/settings`.
+
+### Creeper PvP arena and kit
+
+- `creeper.biome` defaults to `desert`: the arena relocates its centre to the
+  flattest safe desert patch within the seed search, keeps an explicit anchor at
+  that validated land centre, and prefers seeds within
+  `creeper.max-height-variation` (15 blocks). `any` keeps the historical
+  `0.5, 0.5` normal-terrain centre. The square border is clamped to **16–1024**
+  blocks. `/pit status` reports the centre, biome and anchor.
+- Creeper spawn eggs prime a charged creeper with a **1.5s fuse**
+  (`creeper.fuse-ticks: 30`), not an instant blast; placed TNT stays credited
+  with `creeper.tnt-fuse-ticks: 40`.
+- Kit breakability is deliberate: sword, shield and armour are **unbreakable**;
+  bow, crossbow, golden pickaxe and netherite axe are **breakable**. Enchants:
+  sword Sharpness IV/Knockback I/Sweeping Edge II/Unbreaking II; armour
+  Protection III/Blast Protection III/Feather Falling III/Unbreaking II; bow
+  Power IV/Punch I/Flame/Unbreaking II; crossbow Quick Charge II/Multishot/
+  Unbreaking II; pickaxe Efficiency III/Unbreaking II; axe Sharpness IV/
+  Efficiency III/Unbreaking II. Do not restore the old level-V levels or make
+  the bow/pickaxe unbreakable again.
+
+### Beer effects and status bar
+
+- Every pint applies its style signature immediately: lager Speed I, stout
+  Resistance I, ale Strength I, cider Jump Boost I, alcohol-free Regeneration I.
+  `beer.effects.abv-scaling` scales duration 0.8×–1.4× around a 4% base.
+- The tier ladder is Tipsy → Merry → Drunk → Wrecked → Absolutely Wetherspoons.
+  Tiers refresh short slowness/entry effects; Drunk+ can leave a hangover
+  (Nausea 10s, Weakness 10s, Slowness 5s) on wake/respawn; Wrecked+ gets an
+  amber foot ring and a rare stumble, not constant blindness.
+- The `Tipsy · 3.4u` pill persists everywhere while units remain when
+  `beer.status-bar: true` (default). Battle Pit, Darts and Cinema own the action
+  bar, so the pill is suppressed there. `beer.status-bar: false` restores the
+  old tier-change/pub-only meter.
+- Beer and blackjack debug logging has been removed. Do not add ad-hoc chat or
+  log dumps back; use the existing message helpers and keep one line per event.
+
 ### Marriage is item-only
 
 Players have **no marriage commands**. The only command is the op-only
@@ -82,6 +143,9 @@ player command surfaces.
   offhand, ender chest), and are stripped if the partnership no longer exists.
   An offline partner's ring is cleaned on login after a divorce. Spouse PvP is
   peaceful except in `BATTLE_PIT`, `DARTS` and `CINEMA`.
+- The `/guab` Marriage tile opens a read-only status dialog (partner online/
+  offline, wedding date, shared home, spouse-PvP state); it must not become a
+  second command surface for rings.
 - `/marriagering export` writes `plugins/GuabMarriage/engagement-ring-shop.yml`;
   the plugin also refreshes it on startup when missing/outdated.
 - Config migration: `config-version: 2`, a missing or legacy `0`
@@ -143,9 +207,10 @@ and the optional rickroll pack. Keep it green; CI runs it on every push.
   Gradle expands the version during `processResources`.
 - Register commands and listeners in `onEnable`; cancel tasks and flush stores in
   `onDisable`.
-- Use Paper's Dialog API through `GuabDialogFactory` (in `guab-items`) for chest/
-  dialog UIs; keep action buttons as real commands (`performCommand`) so they
-  work without extra state.
+- Use Paper's Dialog API for chest/dialog UIs. `GuabDialogFactory` (in
+  `guab-items`) is fine for feature dialogs whose buttons really are commands;
+  `/guab` tiles must open native dialogs through `HubAction` and
+  `PlayerCustomClickEvent`, not `performCommand`.
 - Read config through typed `*Config` classes where they exist; put every new
   key in `config.yml` with a comment and sensible default.
 - Unit-test pure logic (payout maths, parsing, stores) with JUnit; do not spin
@@ -333,15 +398,16 @@ tests passing.
   creates temporary displays/villagers and freezes players. It must clean up on
   disable and have a crash-safe restore for frozen players on join.
 - Do not commit `build/`, `.env`, or media files.
-- Marriage has no player commands; `GuabMenuDialog` must never call
-  `performCommand` for marriage. The only declared command is op-only
-  `/marriagering`. The hub's `openPub` delegates to the two-step
-  `BeerMenuDialog`; keep it that way instead of rebuilding a flat brand wall.
+- Marriage has no player commands; the only declared command is op-only
+  `/marriagering`. The `/guab` Marriage tile is a read-only status dialog, not a
+  command launcher. The Pub tile keeps delegating to the two-step
+  `BeerMenuDialog`; do not rebuild it as a flat brand wall.
 - `WeddingScene`, `PreviewPartner` and `WeddingVowDialog` are retained but not
   reachable from the item-only flow; do not wire them up without a product
   decision.
-- The Hub `HubRegistry` + `G` quick-actions dialog is not implemented yet; the
-  `/guab` dialog still lives in `guab-items`.
+- The `/guab` hub is complete and owned by `guab-core`; do not reintroduce
+  `GuabMenuCommand`, `GuabMenuDialog` or a feature-plugin `/guab` declaration.
+  Register a `HubTile` instead and unregister it in `onDisable`.
 - Clean up every display/Mannequin in `onDisable`; a missing cleanup leaves
   ghost cards, darts, rings or villagers after `/reload`.
 
