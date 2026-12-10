@@ -417,7 +417,9 @@ Current live facts (verified 2026-12-09):
   (server-local time). If RCON refuses the connection, the instance is offline —
   start it from the panel first.
 - `resource-pack-sha1` currently matches `guab-items.zip`
-  (`bb9824dba5bf94903426acff19bc6adfb78d7b23`); re-check after any pack build.
+  (`9958af43e39a0fcc6c00aef86ff6d737f4b48090`); the live
+  `plugins/GuabRickroll/pack.properties` SHA-1 matches the served `rickroll.zip`
+  (`7237b0c65f1932ae91eeeb1ef4e3b56741a62f2e`). Re-check both after any pack build.
 
 ## 10. This workstation / media host
 

@@ -106,12 +106,12 @@ rolling `deploy-latest` release of the jars; it does not touch the live server.
   and survive jar swaps
 - Resource pack: `PACK_URL/guab-items.zip`; `resource-pack-sha1` in
   `server.properties` must match the served file after every pack change
-- The retired darts feature leaves a `guab_darts` world folder and
-  `plugins/GuabItems/darts.yml`; back them up, then delete them. Replace the old
-  darts sidebar line and remove the `hud.areas.guab_darts`/arrival entries in
-  the live `GuabCore/config.yml`. Old keys from removed features (for example
-  `pub.darts`, `blackjack.gui`) are ignored by the current jars and can be
-  cleaned from the live configs by hand
+- The darts retirement removed the `guab_darts` world and
+  `plugins/GuabItems/darts.yml`. If restoring an older backup, back them up and
+  delete them again, replace any darts sidebar line and remove the
+  `hud.areas.guab_darts`/arrival entries in the live `GuabCore/config.yml`. Old
+  keys from removed features (for example `pub.darts`, `blackjack.gui`) are
+  ignored by the current jars and can be cleaned from the live configs by hand
 - 20 slots; command blocks are disabled in `server.properties`
 - Take a panel backup before risky world or plugin changes. To restore, stop the
   server, unpack the backup over the server root, then start it again.
