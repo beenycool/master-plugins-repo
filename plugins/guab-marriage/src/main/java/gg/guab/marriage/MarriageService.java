@@ -226,11 +226,6 @@ public final class MarriageService {
 
     // ----------------------------------------------------------- ring behaviour
 
-    /** Read-only marriage dashboard opened by the {@code /guab} marriage tile. */
-    public void openStatus(Player player) {
-        dialogs.openStatus(player);
-    }
-
     /** Right-clicking your partner while holding the Bound Wedding Ring. */
     public void kiss(Player player, Player partner) {
         MarriageRecord record = requireMarriage(player);

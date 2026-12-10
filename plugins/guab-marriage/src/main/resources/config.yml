@@ -78,7 +78,7 @@ kiss:
   range: 4.0
 
 # Spouse PvP is venue-based, not configurable: peaceful everywhere except
-# Creeper PvP, darts and the cinema, enforced from ActivityService.
+# Creeper PvP and the cinema, enforced from ActivityService.
 ring:
   enabled: true
   # Maximum distance for a right-click ring proposal, in blocks.

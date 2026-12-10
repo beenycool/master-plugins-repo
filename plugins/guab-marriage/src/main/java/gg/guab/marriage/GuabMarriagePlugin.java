@@ -1,5 +1,6 @@
 package gg.guab.marriage;
 
+import gg.guab.core.ProfileService;
 import gg.guab.core.YamlFiles;
 import org.bukkit.command.PluginCommand;
 import org.bukkit.configuration.file.YamlConfiguration;
@@ -16,7 +17,7 @@ public final class GuabMarriagePlugin extends JavaPlugin {
     private MarriageItems items;
     private MarriageService service;
     private WeddingScene scene;
-    private MarriageHub hub;
+    private ProfileService profiles;
 
     @Override
     public void onEnable() {
@@ -37,10 +38,22 @@ public final class GuabMarriagePlugin extends JavaPlugin {
 
         scene.cleanupOrphans();
         getServer().getPluginManager().registerEvents(new MarriageListener(this, service, items), this);
-        this.hub = new MarriageHub(this, service);
-        hub.register();
+        registerProfileSection();
 
         getLogger().info("GuabMarriage ready (" + store.size() + " couples, item-only flow).");
+    }
+
+    /**
+     * Adds the read-only marriage block to the core Profile page. GuabCore
+     * owns the page; a missing service only means the section is unavailable.
+     */
+    private void registerProfileSection() {
+        this.profiles = getServer().getServicesManager().load(ProfileService.class);
+        if (profiles == null) {
+            getLogger().info("GuabCore has no ProfileService; the Marriage profile section is unavailable.");
+            return;
+        }
+        profiles.register(this, new MarriageProfile(this));
     }
 
     private void registerRingCommand() {
@@ -118,9 +131,9 @@ public final class GuabMarriagePlugin extends JavaPlugin {
 
     @Override
     public void onDisable() {
-        if (hub != null) {
-            hub.unregister();
-            hub = null;
+        if (profiles != null) {
+            profiles.unregister(this);
+            profiles = null;
         }
         if (service != null) {
             service.shutdown();

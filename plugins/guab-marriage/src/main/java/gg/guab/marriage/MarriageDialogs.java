@@ -1,30 +1,22 @@
 package gg.guab.marriage;
 
+import gg.guab.core.GuabDialogs;
 import io.papermc.paper.dialog.Dialog;
-import io.papermc.paper.dialog.DialogResponseView;
 import io.papermc.paper.registry.data.dialog.ActionButton;
-import io.papermc.paper.registry.data.dialog.DialogBase;
-import io.papermc.paper.registry.data.dialog.action.DialogAction;
 import io.papermc.paper.registry.data.dialog.body.DialogBody;
-import io.papermc.paper.registry.data.dialog.body.PlainMessageDialogBody;
-import io.papermc.paper.registry.data.dialog.type.DialogType;
-import net.kyori.adventure.audience.Audience;
 import net.kyori.adventure.text.Component;
-import net.kyori.adventure.text.event.ClickCallback;
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
-import java.util.function.BiConsumer;
 
 /**
  * Every player marriage screen is a native dialog. Buttons call the service
- * directly; none of them runs a command. The only command is the separate admin
- * ring-recovery surface in {@link MarriageRingCommand}.
+ * directly; none of them runs a command.
  */
 public final class MarriageDialogs {
 
@@ -44,77 +36,40 @@ public final class MarriageDialogs {
             return;
         }
         List<DialogBody> body = new ArrayList<>();
-        body.add(plain(proposer.getName() + " is on one knee. The pub has gone quiet.",
-                NamedTextColor.WHITE));
-        body.add(DialogBody.item(items.createEngagementRing(),
-                plain("The Engagement Ring", NamedTextColor.GOLD), true, true, 16, 16));
-        body.add(plain("Accept and the ring is used. You both get a Bound Wedding Ring.",
+        body.add(GuabDialogs.plain(Component.text(
+                proposer.getName() + " is on one knee. The pub has gone quiet.",
+                NamedTextColor.WHITE)));
+        body.add(GuabDialogs.item(items.createEngagementRing(),
+                Component.text("The Engagement Ring", NamedTextColor.GOLD)));
+        body.add(GuabDialogs.plain(
+                "Accept and the ring is used. You both get a Bound Wedding Ring.",
                 NamedTextColor.GRAY));
         addFee(body, config().weddingCostLong(), proposer.getName(),
                 proposer.getUniqueId(), proposer.getName());
-        body.add(plain("Decline or close and nothing is used.", NamedTextColor.DARK_GRAY));
+        body.add(GuabDialogs.plain("Decline or close and nothing is used.",
+                NamedTextColor.DARK_GRAY));
 
-        ActionButton accept = button(Component.text("Accept", NamedTextColor.GREEN),
+        // The proposal expiry task closes this dialog; the service remains the
+        // source of truth for whether the offer is still live.
+        ActionButton accept = GuabDialogs.button(plugin,
+                Component.text("Accept", NamedTextColor.GREEN),
                 Component.text("Marry " + proposer.getName() + "."), 200,
-                (clicker, response) -> {
-                    // The click is handled on the next tick; neither party may
-                    // still be here by then.
-                    if (clicker.isOnline() && proposer.isOnline()) {
+                clicker -> {
+                    if (proposer.isOnline()) {
                         service.acceptProposal(clicker, proposer.getUniqueId());
                     }
-                },
-                config().proposalTimeoutSeconds());
-        ActionButton decline = button(Component.text("Decline", NamedTextColor.RED),
+                });
+        ActionButton decline = GuabDialogs.button(plugin,
+                Component.text("Decline", NamedTextColor.RED),
                 Component.text("Say no. The ring stays with them."), 200,
-                (clicker, response) -> {
-                    if (clicker.isOnline() && proposer.isOnline()) {
+                clicker -> {
+                    if (proposer.isOnline()) {
                         service.declineProposal(clicker, proposer.getUniqueId());
                     }
-                },
-                config().proposalTimeoutSeconds());
+                });
 
-        show(target, build(Component.text("A proposal", NamedTextColor.LIGHT_PURPLE),
+        show(target, GuabDialogs.build(Component.text("A proposal", NamedTextColor.LIGHT_PURPLE),
                 body, List.of(accept), decline, 1));
-    }
-
-    /**
-     * The read-only status page opened by the {@code /guab} marriage tile. It
-     * never runs a command and never changes the marriage; the ring dialog is
-     * still the only place for ping, home and divorce.
-     */
-    public void openStatus(Player player) {
-        if (player == null || !player.isOnline()) {
-            return;
-        }
-        MarriageRecord record = plugin.store().find(player.getUniqueId());
-        List<DialogBody> body = new ArrayList<>();
-        if (record == null) {
-            body.add(plain("You are not married yet.", NamedTextColor.WHITE));
-            body.add(DialogBody.item(items.createEngagementRing(),
-                    plain("The Engagement Ring", NamedTextColor.GOLD), true, true, 16, 16));
-            body.add(plain("Buy an Engagement Ring in /shop, then right-click the player you want to marry.",
-                    NamedTextColor.GRAY));
-            body.add(plain("They still have to accept the proposal.", NamedTextColor.DARK_GRAY));
-        } else {
-            UUID partnerId = record.other(player.getUniqueId());
-            String partnerName = record.otherName(player.getUniqueId());
-            Player partner = partnerId == null ? null : Bukkit.getPlayer(partnerId);
-            String home = record.home() == null ? "not set yet"
-                    : record.home().world() + " " + String.format(java.util.Locale.ROOT,
-                    "%.1f, %.1f, %.1f", record.home().x(), record.home().y(), record.home().z());
-            body.add(plain("Partner: " + (partnerName.isBlank() ? "unknown" : partnerName)
-                    + (partner == null ? " (offline)" : " (online)"), NamedTextColor.LIGHT_PURPLE));
-            body.add(plain("Wedding date: " + MarriageRecord.formatDate(record.since())
-                    + " · " + record.daysLabel(System.currentTimeMillis()) + " together",
-                    NamedTextColor.WHITE));
-            body.add(plain("Shared home: " + home, NamedTextColor.AQUA));
-            body.add(plain("Spouse PvP: " + (MarriagePvp.spouseCombatZone(player)
-                    ? "allowed here (minigame zone)" : "peaceful"), NamedTextColor.GRAY));
-            body.add(plain("Use your Bound Ring for ping/home/divorce.",
-                    NamedTextColor.DARK_GRAY));
-        }
-        show(player, buildNotice(Component.text("Marriage Status", NamedTextColor.GOLD),
-                body, close()));
     }
 
     /** Sneak + right-click air with the bound ring. */
@@ -130,31 +85,40 @@ public final class MarriageDialogs {
             return;
         }
         String partnerName = record.otherName(player.getUniqueId());
-        Player partner = Bukkit.getPlayer(record.other(player.getUniqueId()));
-        String home = record.home() == null ? "not set yet"
-                : record.home().world() + " " + String.format(java.util.Locale.ROOT,
-                "%.1f, %.1f, %.1f", record.home().x(), record.home().y(), record.home().z());
+        UUID partnerId = record.other(player.getUniqueId());
+        Player partner = partnerId == null ? null : Bukkit.getPlayer(partnerId);
+        String home = record.home() == null ? "not set yet" : formatHome(record.home());
 
         List<DialogBody> body = List.of(
-                plain("Partner: " + (partnerName.isBlank() ? "unknown" : partnerName)
-                        + (partner == null ? " (offline)" : " (online)"), NamedTextColor.LIGHT_PURPLE),
-                plain("Married since " + MarriageRecord.formatDate(record.since())
-                        + " — " + record.daysLabel(System.currentTimeMillis()), NamedTextColor.WHITE),
-                plain("Couple home: " + home, NamedTextColor.AQUA));
+                GuabDialogs.plain(Component.text("Partner: ", NamedTextColor.GRAY)
+                        .append(Component.text(partnerName.isBlank() ? "unknown" : partnerName,
+                                NamedTextColor.LIGHT_PURPLE))
+                        .append(Component.text(partner == null ? " (offline)" : " (online)",
+                                NamedTextColor.GRAY))),
+                GuabDialogs.plain(Component.text("Married since ", NamedTextColor.GRAY)
+                        .append(Component.text(MarriageRecord.formatDate(record.since()),
+                                NamedTextColor.WHITE))
+                        .append(Component.text(" — " + record.daysLabel(System.currentTimeMillis()),
+                                NamedTextColor.LIGHT_PURPLE))),
+                GuabDialogs.plain(Component.text("Couple home: ", NamedTextColor.GRAY)
+                        .append(Component.text(home, NamedTextColor.AQUA))));
 
         List<ActionButton> actions = new ArrayList<>();
-        actions.add(button(Component.text("Ping Partner", NamedTextColor.LIGHT_PURPLE),
+        actions.add(GuabDialogs.button(plugin,
+                Component.text("Ping Partner", NamedTextColor.LIGHT_PURPLE),
                 Component.text("Pink waypoint on their locator bar for ten seconds."), 200,
-                (clicker, response) -> service.pingPartner(clicker)));
-        actions.add(button(Component.text("Couple Home", NamedTextColor.GREEN),
+                service::pingPartner));
+        actions.add(GuabDialogs.button(plugin,
+                Component.text("Couple Home", NamedTextColor.GREEN),
                 Component.text("Set or travel to your shared home."), 200,
-                (clicker, response) -> openCoupleHome(clicker)));
-        actions.add(button(Component.text("Divorce", NamedTextColor.DARK_RED),
+                this::openCoupleHome));
+        actions.add(GuabDialogs.button(plugin,
+                Component.text("Divorce", NamedTextColor.DARK_RED),
                 Component.text("Two-step confirmation. This ends the marriage."), 200,
-                (clicker, response) -> openDivorceConfirm(clicker)));
+                this::openDivorceConfirm));
 
-        show(player, build(Component.text("Bound Wedding Ring", NamedTextColor.GOLD),
-                body, actions, close(), 2));
+        show(player, GuabDialogs.build(Component.text("Bound Wedding Ring", NamedTextColor.GOLD),
+                body, actions, GuabDialogs.closeButton(), 2));
     }
 
     private void openCoupleHome(Player player) {
@@ -163,27 +127,30 @@ public final class MarriageDialogs {
             MarriageMessages.error(player, "You are not married.");
             return;
         }
-        String home = record.home() == null ? "No home set yet."
-                : record.home().world() + " " + String.format(java.util.Locale.ROOT,
-                "%.1f, %.1f, %.1f", record.home().x(), record.home().y(), record.home().z());
+        String home = record.home() == null ? "No home set yet." : formatHome(record.home());
 
         List<DialogBody> body = List.of(
-                plain("Couple home: " + home, NamedTextColor.AQUA),
-                plain("Set Here saves where you are standing.", NamedTextColor.GRAY));
+                GuabDialogs.plain(Component.text("Couple home: ", NamedTextColor.GRAY)
+                        .append(Component.text(home, NamedTextColor.AQUA))),
+                GuabDialogs.plain("Set Here saves where you are standing.",
+                        NamedTextColor.GRAY));
 
         List<ActionButton> actions = List.of(
-                button(Component.text("Set Here", NamedTextColor.GREEN),
+                GuabDialogs.button(plugin,
+                        Component.text("Set Here", NamedTextColor.GREEN),
                         Component.text("Save this spot as the couple home."), 200,
-                        (clicker, response) -> service.setCoupleHome(clicker)),
-                button(Component.text("Teleport Home", NamedTextColor.AQUA),
+                        service::setCoupleHome),
+                GuabDialogs.button(plugin,
+                        Component.text("Teleport Home", NamedTextColor.AQUA),
                         Component.text("Travel to the saved couple home."), 200,
-                        (clicker, response) -> service.teleportHome(clicker)),
-                button(Component.text("Back", NamedTextColor.YELLOW),
+                        service::teleportHome),
+                GuabDialogs.button(plugin,
+                        Component.text("Back", NamedTextColor.YELLOW),
                         Component.text("Return to the ring menu."), 160,
-                        (clicker, response) -> openRingMenu(clicker)));
+                        this::openRingMenu));
 
-        show(player, build(Component.text("Couple Home", NamedTextColor.GREEN),
-                body, actions, close(), 2));
+        show(player, GuabDialogs.build(Component.text("Couple Home", NamedTextColor.GREEN),
+                body, actions, GuabDialogs.closeButton(), 2));
     }
 
     private void openDivorceConfirm(Player player) {
@@ -194,89 +161,27 @@ public final class MarriageDialogs {
         }
         String partnerName = record.otherName(player.getUniqueId());
         List<DialogBody> body = new ArrayList<>();
-        body.add(plain("Divorce " + partnerName + "? This cannot be undone.",
-                NamedTextColor.DARK_RED));
-        body.add(plain("Both rings are destroyed. An offline partner's ring goes on their next login.",
+        body.add(GuabDialogs.plain(Component.text(
+                "Divorce " + partnerName + "? This cannot be undone.",
+                NamedTextColor.DARK_RED)));
+        body.add(GuabDialogs.plain(
+                "Both rings are destroyed. An offline partner's ring goes on their next login.",
                 NamedTextColor.GRAY));
         addFee(body, config().divorceCostLong(), "you",
                 player.getUniqueId(), "You");
 
         List<ActionButton> actions = List.of(
-                button(Component.text("Confirm Divorce", NamedTextColor.DARK_RED),
+                GuabDialogs.button(plugin,
+                        Component.text("Confirm Divorce", NamedTextColor.DARK_RED),
                         Component.text("End the marriage now."), 220,
-                        (clicker, response) -> {
-                            if (clicker.isOnline()) {
-                                service.divorceNow(clicker);
-                            }
-                        }),
-                button(Component.text("Keep the Ring", NamedTextColor.GREEN),
+                        service::divorceNow),
+                GuabDialogs.button(plugin,
+                        Component.text("Keep the Ring", NamedTextColor.GREEN),
                         Component.text("Go back without changing anything."), 220,
-                        (clicker, response) -> {
-                            if (clicker.isOnline()) {
-                                openRingMenu(clicker);
-                            }
-                        }));
+                        this::openRingMenu));
 
-        show(player, build(Component.text("Confirm Divorce", NamedTextColor.DARK_RED),
-                body, actions, close(), 2));
-    }
-
-    // ------------------------------------------------------------------ dialog
-
-    private Dialog build(Component title, List<DialogBody> body, List<ActionButton> actions,
-                         ActionButton exit, int columns) {
-        DialogBase base = base(title, body);
-        return Dialog.create(factory -> factory.empty()
-                .base(base)
-                .type(DialogType.multiAction(actions, exit, columns)));
-    }
-
-    /** A read-only page with one close button, matching the core hub dialogs. */
-    private Dialog buildNotice(Component title, List<DialogBody> body, ActionButton button) {
-        DialogBase base = base(title, body);
-        return Dialog.create(factory -> factory.empty()
-                .base(base)
-                .type(DialogType.notice(button)));
-    }
-
-    private DialogBase base(Component title, List<DialogBody> body) {
-        return DialogBase.builder(title)
-                .externalTitle(title)
-                .canCloseWithEscape(true)
-                .pause(false)
-                .afterAction(DialogBase.DialogAfterAction.CLOSE)
-                .body(body)
-                .build();
-    }
-
-    private ActionButton button(Component label, Component tooltip, int width,
-                                BiConsumer<Player, DialogResponseView> action) {
-        return button(label, tooltip, width, action, 600);
-    }
-
-    private ActionButton button(Component label, Component tooltip, int width,
-                                BiConsumer<Player, DialogResponseView> action, int lifetimeSeconds) {
-        var builder = ActionButton.builder(label).width(width);
-        if (tooltip != null) {
-            builder.tooltip(tooltip);
-        }
-        return builder.action(DialogAction.customClick(
-                        (DialogResponseView response, Audience audience) -> {
-                            if (audience instanceof Player player) {
-                                plugin.getServer().getScheduler().runTask(plugin,
-                                        () -> action.accept(player, response));
-                            }
-                        },
-                        ClickCallback.Options.builder()
-                                .uses(1)
-                                .lifetime(Duration.ofSeconds(Math.max(1, lifetimeSeconds)))
-                                .build()))
-                .build();
-    }
-
-    private ActionButton close() {
-        return button(Component.text("Close", NamedTextColor.GRAY), null, 120,
-                (clicker, response) -> clicker.closeDialog());
+        show(player, GuabDialogs.build(Component.text("Confirm Divorce",
+                NamedTextColor.DARK_RED), body, actions, GuabDialogs.closeButton(), 2));
     }
 
     private void show(Player player, Dialog dialog) {
@@ -297,16 +202,17 @@ public final class MarriageDialogs {
                         UUID payerId, String subject) {
         String fee = MarriageEconomy.feeLine(cost, payerName);
         if (!fee.isBlank()) {
-            body.add(plain(fee, NamedTextColor.GOLD));
+            body.add(GuabDialogs.plain(fee, NamedTextColor.GOLD));
         }
         String shortfall = MarriageEconomy.affordabilityLine(
                 service.points(), payerId, cost, subject);
         if (!shortfall.isBlank()) {
-            body.add(plain(shortfall, NamedTextColor.RED));
+            body.add(GuabDialogs.plain(shortfall, NamedTextColor.RED));
         }
     }
 
-    private static PlainMessageDialogBody plain(String text, NamedTextColor colour) {
-        return DialogBody.plainMessage(Component.text(text, colour), 300);
+    private static String formatHome(MarriageRecord.Home home) {
+        return home.world() + " " + String.format(Locale.ROOT,
+                "%.1f, %.1f, %.1f", home.x(), home.y(), home.z());
     }
 }

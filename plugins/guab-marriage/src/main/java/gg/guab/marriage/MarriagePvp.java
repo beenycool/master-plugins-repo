@@ -8,8 +8,8 @@ import java.util.UUID;
 
 /**
  * Spouse PvP and activity restrictions. Marriage is peaceful everywhere except
- * the arenas that explicitly opt out of it: Creeper PvP (battle pit), darts and
- * the cinema.
+ * the arenas that explicitly opt out of it: Creeper PvP (battle pit) and the
+ * cinema.
  *
  * <p>{@link ActivityService} is resolved through Bukkit's services manager so a
  * server running an older GuabCore still loads. A missing service means no
@@ -36,7 +36,6 @@ public final class MarriagePvp {
             return false;
         }
         return service.isActive(player, ActivityService.Activity.BATTLE_PIT)
-                || service.isActive(player, ActivityService.Activity.DARTS)
                 || service.isActive(player, ActivityService.Activity.CINEMA);
     }
 
