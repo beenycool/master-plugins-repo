@@ -36,11 +36,16 @@ jump-boost:
 
 # Beer from the Wetherspoons tap in the casino.
 beer:
+  # Drink on the server instead of relying on the client CONSUMABLE state.
+  # This is what keeps GrimAC NoSlow happy; set false only for testing.
+  manual-drink: true
   # Points charged for a house pint from the barrel. The menu can price styles
   # separately with beer.styles.<id>.price.
   cost: 1
-  # Per-player cooldown between drinks, in seconds. Also written into the item's
-  # 26.3 USE_COOLDOWN component so the client shows the right cooldown.
+  # Per-player cooldown between drinks, in seconds. Applied server-side with
+  # Player#setCooldown, not the item's USE_COOLDOWN component: the client can
+  # refuse to start the use while GrimAC still sees a use packet, which leaves
+  # Grim stuck in its "using item" simulation and flags NoSlow.
   cooldown-seconds: 2
   # Per-player cooldown between pulls of the tap, in seconds.
   tap-cooldown-seconds: 1
@@ -55,6 +60,11 @@ beer:
   consume-seconds: 1.1
   # If true, drinking leaves an empty glass bottle in the inventory.
   return-empty-bottle: false
+  # Keep the compact drunk pill (tier and units) visible everywhere while the
+  # player has alcohol in them, not only inside the pub. Battle Pit, Darts and
+  # Cinema own the action bar, so the meter stays out of those. Set false for
+  # the old tier-change/pub-only behaviour.
+  status-bar: true
   # The cheap tap pint picks from this weighted list.
   house-style: lager
   house-weights:
@@ -94,9 +104,35 @@ beer:
     - "You order at the bar. Nobody comes."
     - "That is one pint closer to closing time."
     - "A true Spoons classic."
-  # Instant effects are deliberately empty. The shared drunk meter applies
-  # nausea/slowness only once the units stack up, so one pint is sober.
-  effects: []
+  # The built-in effect layer. beer.styles.<id>.effects is still applied on
+  # every pint as an extra list, so an owner can add or override effects there
+  # without touching this table.
+  effects:
+    # Master switch for the signature pint effects, drunk tiers, hangover and
+    # the Wrecked+ amber aura.
+    enabled: true
+    # Every pint applies its style signature immediately: Speed for lager,
+    # Resistance for stout, Strength for ale, Jump Boost for cider and
+    # Regeneration for alcohol-free. Amplifiers never exceed I.
+    style-effects: true
+    # Scale a signature's duration by the brand ABV:
+    # base * clamp(1.0 + (abv - 4.0) / 20.0, 0.8, 1.4). A normal 4% pint is
+    # the base; weak pints shorten and strong pints lengthen. Alcohol-free
+    # stays at its base because there is no alcohol to scale.
+    abv-scaling: true
+    # On waking from a bed or respawning after reaching Drunk or above, apply
+    # a short hangover (Nausea 10s, Weakness 10s, Slowness 5s).
+    hangover: true
+    # Draw the slow amber ring at the feet from Wrecked upward.
+    tier-particles: true
+    # Base seconds before ABV scaling. These land near 15s for a lager/stout/
+    # cider, 12s for an ale and 6s for an alcohol-free pint at pub strength.
+    style-seconds:
+      lager: 15
+      stout: 15
+      ale: 12
+      cider: 15
+      alcohol_free: 6
   # The barrel that acts as the tap.
   tap:
     world: guab_casino
@@ -108,6 +144,8 @@ beer:
   # The full menu. Unknown style IDs in this section are ignored. Set
   # enabled: false on a style to take it off the bar. Item models are set per
   # brand in BeerRegistry, not per style (beer.styles.*.model was never applied).
+  # effects: here is an optional extra list applied on top of the built-in
+  # signature from beer.effects above.
   styles:
     lager:
       display-name: Lager

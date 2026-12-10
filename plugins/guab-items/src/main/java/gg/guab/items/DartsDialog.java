@@ -104,7 +104,12 @@ public final class DartsDialog {
         return GuabDialogFactory.button(plugin,
                 Component.text("Back to hub", NamedTextColor.YELLOW),
                 Component.text("Return to the main Guab menu."), 150,
-                clicker -> plugin.menu().openHome(clicker));
+                clicker -> {
+                    var hub = plugin.hubService();
+                    if (hub != null) {
+                        hub.open(clicker);
+                    }
+                });
     }
 
     public static void openStats(GuabItemsPlugin plugin, Player player) {

@@ -54,7 +54,7 @@ public final class DartsBoard implements Listener {
         Location centre = plugin.darts().boardCentre();
         if (centre == null) {
             player.sendMessage(Component.text("[Darts] ", NamedTextColor.GOLD)
-                    .append(Component.text("The dartboard is not configured.", NamedTextColor.RED)));
+                    .append(Component.text("The board is not hung yet.", NamedTextColor.RED)));
             return;
         }
         if (!player.getWorld().equals(centre.getWorld())

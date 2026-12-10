@@ -1,6 +1,5 @@
 package gg.guab.items;
 
-import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.Color;
 import org.bukkit.Particle;
@@ -11,7 +10,6 @@ import org.bukkit.util.Vector;
 
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -19,51 +17,46 @@ import java.util.concurrent.ThreadLocalRandom;
 
 /**
  * Central table for the pub's drunk tiers, the universal drunk effects and the
- * signature effect each style adds once you are past sober.
+ * signature effect each style adds to every pint.
  */
 final class DrunkEffects {
 
     private DrunkEffects() {
     }
 
-    /** One potion effect in a tier. Durations are refreshed while the tier holds. */
-    record EffectSpec(PotionEffectType type, int seconds, int amplifier) {
+    /** One potion effect in a plan. Durations are refreshed while the tier holds. */
+    record EffectSpec(PotionEffectType type, int seconds, int amplifier, boolean refresh) {
+
+        EffectSpec {
+            amplifier = Math.clamp(amplifier, 0, 1);
+        }
+
         void apply(Player player) {
-            player.addPotionEffect(new PotionEffect(type, seconds * 20, amplifier,
+            player.addPotionEffect(new PotionEffect(type, Math.max(1, seconds) * 20, amplifier,
                     false, true, true));
         }
     }
 
     /** The drunk ladder, ordered from sober to absolutely Wetherspoons. */
     enum Tier {
-        SOBER(0, DrunkTiers.SOBER, "Sober", NamedTextColor.GRAY, List.of()),
-        TIPSY(1, DrunkTiers.TIPSY, "Tipsy", NamedTextColor.YELLOW, List.of()),
-        MERRY(2, DrunkTiers.MERRY, "Merry", NamedTextColor.GOLD, List.of(
-                new EffectSpec(PotionEffectType.SLOWNESS, 30, 0))),
-        DRUNK(3, DrunkTiers.DRUNK, "Drunk", NamedTextColor.RED, List.of(
-                new EffectSpec(PotionEffectType.SLOWNESS, 30, 0),
-                new EffectSpec(PotionEffectType.NAUSEA, 30, 0))),
-        // Tier 4+ no longer blinds or makes the room spin. An amber pub glow
-        // plus a gentle horizontal particle wave sells the state without taking
-        // the dartboard (or the bar) away from the player.
-        WRECKED(4, DrunkTiers.WRECKED, "Wrecked", NamedTextColor.DARK_RED, List.of(
-                new EffectSpec(PotionEffectType.SLOWNESS, 30, 0))),
-        ABSOLUTELY_WETHERSPOONS(5, DrunkTiers.ABSOLUTELY_WETHERSPOONS, "Absolutely Wetherspoons", NamedTextColor.DARK_PURPLE, List.of(
-                new EffectSpec(PotionEffectType.SLOWNESS, 30, 1)));
+        SOBER(0, DrunkTiers.SOBER, "Sober", NamedTextColor.GRAY),
+        TIPSY(1, DrunkTiers.TIPSY, "Tipsy", NamedTextColor.YELLOW),
+        MERRY(2, DrunkTiers.MERRY, "Merry", NamedTextColor.GOLD),
+        DRUNK(3, DrunkTiers.DRUNK, "Drunk", NamedTextColor.RED),
+        WRECKED(4, DrunkTiers.WRECKED, "Wrecked", NamedTextColor.DARK_RED),
+        ABSOLUTELY_WETHERSPOONS(5, DrunkTiers.ABSOLUTELY_WETHERSPOONS,
+                "Absolutely Wetherspoons", NamedTextColor.DARK_PURPLE);
 
         private final int level;
         private final double minimumUnits;
         private final String label;
         private final NamedTextColor colour;
-        private final List<EffectSpec> effects;
 
-        Tier(int level, double minimumUnits, String label, NamedTextColor colour,
-                List<EffectSpec> effects) {
+        Tier(int level, double minimumUnits, String label, NamedTextColor colour) {
             this.level = level;
             this.minimumUnits = minimumUnits;
             this.label = label;
             this.colour = colour;
-            this.effects = effects;
         }
 
         int level() {
@@ -81,29 +74,13 @@ final class DrunkEffects {
         NamedTextColor colour() {
             return colour;
         }
-
-        List<EffectSpec> effects() {
-            return effects;
-        }
     }
 
-    /**
-     * What each style adds once you are at least tipsy. This is what makes a
-     * lager feel different from a stout or a cider.
-     */
-    private static final Map<String, EffectSpec> SIGNATURES = Map.of(
-            "lager", new EffectSpec(PotionEffectType.SPEED, 10, 0),
-            "stout", new EffectSpec(PotionEffectType.RESISTANCE, 10, 0),
-            "ale", new EffectSpec(PotionEffectType.STRENGTH, 10, 0),
-            "cider", new EffectSpec(PotionEffectType.JUMP_BOOST, 10, 0));
+    /** Only the tier effects this plugin actually applied, per player. */
+    private static final Map<UUID, Set<PotionEffectType>> TIER_APPLIED = new HashMap<>();
 
-    private static final List<EffectSpec> HANGOVER = List.of(
-            new EffectSpec(PotionEffectType.NAUSEA, 20, 0),
-            new EffectSpec(PotionEffectType.SLOWNESS, 15, 0),
-            new EffectSpec(PotionEffectType.WEAKNESS, 15, 0));
-
-    /** Only the effects this plugin actually applied, per player. */
-    private static final Map<UUID, Set<PotionEffectType>> APPLIED = new HashMap<>();
+    /** Only the pint/hangover effects this plugin applied, per player. */
+    private static final Map<UUID, Set<PotionEffectType>> PINT_APPLIED = new HashMap<>();
 
     /** When each player is next allowed to stumble, in epoch millis. */
     private static final Map<UUID, Long> NEXT_STUMBLE = new HashMap<>();
@@ -119,25 +96,36 @@ final class DrunkEffects {
     }
 
     /**
-     * Applies a tier plus the latest drink's signature effect. The previous
-     * tier's effects are cleared on a tier change so they do not linger.
+     * Applies or refreshes the tier. Entry effects (nausea, darkness) only land
+     * when the tier changes; the short Slowness refresh is reapplied while the
+     * tier holds so it expires cleanly when the player sobers up.
      */
-    static void apply(Player player, Tier tier, Tier previous, String styleId) {
+    static void applyTier(Player player, Tier tier, Tier previous) {
         if (tier == Tier.SOBER) {
-            clear(player);
+            clearTier(player);
             return;
         }
-        if (previous != tier) {
-            clear(player);
+        boolean changed = previous != tier;
+        if (changed) {
+            clearTier(player);
         }
-        for (EffectSpec effect : tier.effects()) {
-            applyEffect(player, effect);
-        }
-        if (tier.level() >= Tier.TIPSY.level() && styleId != null) {
-            EffectSpec signature = SIGNATURES.get(styleId);
-            if (signature != null) {
-                applyEffect(player, signature);
+        for (BeerEffectRules.Effect effect : BeerEffectRules.tierEffects(tier.level())) {
+            if (changed || effect.refresh()) {
+                applyTracked(TIER_APPLIED, player, spec(effect));
             }
+        }
+    }
+
+    /** Every pint's style signature, applied immediately even before tipsy. */
+    static void applyPint(Player player, String styleId, double abv,
+                          ItemsConfig.BeerEffects settings) {
+        if (!settings.enabled() || !settings.styleEffects()) {
+            return;
+        }
+        BeerEffectRules.Effect effect = BeerEffectRules.styleEffect(
+                styleId, abv, settings.abvScaling(), settings.styleSeconds());
+        if (effect != null) {
+            applyTracked(PINT_APPLIED, player, spec(effect));
         }
     }
 
@@ -169,14 +157,29 @@ final class DrunkEffects {
         }
     }
 
+    /** The small amber ring that lands under the feet when a pint is finished. */
+    static void pintRing(Player player) {
+        if (player.getWorld() == null) {
+            return;
+        }
+        var base = player.getLocation();
+        for (int index = 0; index < 10; index++) {
+            double angle = Math.PI * 2.0 * index / 10;
+            player.getWorld().spawnParticle(Particle.DUST,
+                    base.clone().add(Math.cos(angle) * 0.55, 0.12, Math.sin(angle) * 0.55),
+                    1, 0.02, 0.01, 0.02, 0.0,
+                    new Particle.DustOptions(Color.fromRGB(0xF2A93B), 0.9f));
+        }
+    }
+
     /**
-     * A rare stagger at tier 3+: a short screen lurch and a nudge, no more than
-     * once every twelve seconds.
+     * A rare stagger at Wrecked+: a short nudge and a hiccup, no more than once
+     * every twelve seconds. Never teleports and never takes the room away.
      *
      * @return true when a stumble happened and the caller should toast it
      */
     static boolean maybeStumble(Player player, Tier tier) {
-        if (tier.level() < Tier.DRUNK.level() || player.getWorld() == null) {
+        if (tier.level() < Tier.WRECKED.level() || player.getWorld() == null) {
             return false;
         }
         UUID id = player.getUniqueId();
@@ -192,41 +195,83 @@ final class DrunkEffects {
         Vector velocity = player.getVelocity();
         player.setVelocity(velocity.add(new Vector(
                 Math.cos(angle) * 0.16, 0.02, Math.sin(angle) * 0.16)));
-        player.addPotionEffect(new PotionEffect(PotionEffectType.NAUSEA, 40, 1,
-                false, true, true));
         GuabSounds.play(player, GuabSounds.HICCUP, 0.6f, 0.9f);
         return true;
     }
 
+    /** The morning-after effects, all amplifier I and short. */
     static void applyHangover(Player player) {
-        for (EffectSpec effect : HANGOVER) {
-            applyEffect(player, effect);
+        for (BeerEffectRules.Effect effect : BeerEffectRules.hangoverEffects()) {
+            applyTracked(PINT_APPLIED, player, spec(effect));
         }
     }
 
-    private static void applyEffect(Player player, EffectSpec effect) {
+    private static EffectSpec spec(BeerEffectRules.Effect effect) {
+        return new EffectSpec(typeOf(effect.kind()), effect.seconds(),
+                effect.amplifier(), effect.refresh());
+    }
+
+    private static PotionEffectType typeOf(BeerEffectRules.Kind kind) {
+        return switch (kind) {
+            case SPEED -> PotionEffectType.SPEED;
+            case RESISTANCE -> PotionEffectType.RESISTANCE;
+            case STRENGTH -> PotionEffectType.STRENGTH;
+            case JUMP_BOOST -> PotionEffectType.JUMP_BOOST;
+            case REGENERATION -> PotionEffectType.REGENERATION;
+            case SLOWNESS -> PotionEffectType.SLOWNESS;
+            case NAUSEA -> PotionEffectType.NAUSEA;
+            case DARKNESS -> PotionEffectType.DARKNESS;
+            case WEAKNESS -> PotionEffectType.WEAKNESS;
+        };
+    }
+
+    private static void applyTracked(Map<UUID, Set<PotionEffectType>> applied,
+                                     Player player, EffectSpec effect) {
         effect.apply(player);
-        APPLIED.computeIfAbsent(player.getUniqueId(),
+        applied.computeIfAbsent(player.getUniqueId(),
                 id -> new HashSet<>()).add(effect.type());
     }
 
-    /**
-     * Removes only the effects this plugin applied. A Speed potion from another
-     * source is left alone unless the pub itself handed out Speed.
-     */
-    static void clear(Player player) {
-        NEXT_STUMBLE.remove(player.getUniqueId());
-        Set<PotionEffectType> applied = APPLIED.remove(player.getUniqueId());
-        if (applied == null) {
+    /** Removes only the tier effects this plugin applied. */
+    static void clearTier(Player player) {
+        Set<PotionEffectType> types = TIER_APPLIED.remove(player.getUniqueId());
+        if (types == null) {
             return;
         }
-        for (PotionEffectType type : applied) {
-            player.removePotionEffect(type);
+        // A hangover can own the same potion type (nausea/slowness); leave those
+        // alone so sobering up does not cut the morning after short.
+        Set<PotionEffectType> pint = PINT_APPLIED.getOrDefault(player.getUniqueId(), Set.of());
+        for (PotionEffectType type : types) {
+            if (!pint.contains(type)) {
+                player.removePotionEffect(type);
+            }
         }
     }
 
+    /**
+     * Removes the tier and every pint/hangover effect the pub applied. A Speed
+     * potion from another source is left alone unless the pub handed out Speed.
+     */
+    static void clear(Player player) {
+        NEXT_STUMBLE.remove(player.getUniqueId());
+        removeApplied(TIER_APPLIED, player.getUniqueId(), player);
+        removeApplied(PINT_APPLIED, player.getUniqueId(), player);
+    }
+
     static void forget(UUID player) {
-        APPLIED.remove(player);
+        TIER_APPLIED.remove(player);
+        PINT_APPLIED.remove(player);
         NEXT_STUMBLE.remove(player);
+    }
+
+    private static void removeApplied(Map<UUID, Set<PotionEffectType>> applied,
+                                      UUID id, Player player) {
+        Set<PotionEffectType> types = applied.remove(id);
+        if (types == null) {
+            return;
+        }
+        for (PotionEffectType type : types) {
+            player.removePotionEffect(type);
+        }
     }
 }

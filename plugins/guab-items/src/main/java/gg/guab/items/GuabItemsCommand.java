@@ -179,7 +179,7 @@ public final class GuabItemsCommand implements CommandExecutor, TabCompleter {
                         "guab_casino"));
         info(sender, "Beer menu enabled=" + plugin.getConfig().getBoolean("beer.menu.enabled", true)
                 + " · quiz enabled=" + plugin.getConfig().getBoolean("pub.quiz.enabled", true)
-                + " · " + plugin.pub().totalPints() + " pints served.");
+                + " · " + PubText.pints(plugin.pub().totalPints()) + " served.");
     }
 
     private void shelf(CommandSender sender, String label, String[] args) {

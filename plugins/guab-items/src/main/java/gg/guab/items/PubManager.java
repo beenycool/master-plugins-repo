@@ -6,7 +6,6 @@ import gg.guab.core.PointsService;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
-import net.kyori.adventure.title.Title;
 import org.bukkit.Bukkit;
 import org.bukkit.Color;
 import org.bukkit.Location;
@@ -24,7 +23,6 @@ import org.bukkit.scheduler.BukkitTask;
 
 import java.io.File;
 import java.io.IOException;
-import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -32,7 +30,6 @@ import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -55,6 +52,10 @@ public final class PubManager {
     private final GuabItemsPlugin plugin;
     private final Map<UUID, PlayerPints> players = new HashMap<>();
     private final Map<UUID, DrunkEffects.Tier> lastTier = new HashMap<>();
+    /** Players whose meter pill is currently in the HUD stack. */
+    private final Set<UUID> statusBarShown = new HashSet<>();
+    /** Players who reached Drunk+ and owe a hangover on the next wake/respawn. */
+    private final Set<UUID> hangoverDue = new HashSet<>();
     private final File file;
     private final NamespacedKey hologramKey;
     private TextDisplay hologram;
@@ -94,6 +95,8 @@ public final class PubManager {
             DrunkEffects.clear(player);
         }
         lastTier.clear();
+        statusBarShown.clear();
+        hangoverDue.clear();
         saveIfDirty();
         removeHologram();
     }
@@ -156,14 +159,17 @@ public final class PubManager {
     }
 
     public String tierLabel(double units) {
-        return DrunkEffects.forUnits(units).label();
+        DrunkEffects.Tier tier = DrunkEffects.forUnits(units);
+        return BeerStatusRules.label(units, tier.label());
     }
 
     private static Component pill(DrunkEffects.Tier tier, double units) {
-        return Component.text(tier.label(), tier.colour())
+        String label = BeerStatusRules.label(units, tier.label());
+        NamedTextColor colour = BeerStatusRules.buzzing(units)
+                ? NamedTextColor.WHITE : tier.colour();
+        return Component.text(label, colour)
                 .append(Component.text(" · ", NamedTextColor.DARK_GRAY))
-                .append(Component.text(String.format(Locale.ROOT, "%.1f", units) + "u",
-                        NamedTextColor.AQUA));
+                .append(Component.text(PubText.units(units), NamedTextColor.AQUA));
     }
 
     /** One-off hint above the meter lane; used for the rare stumble. */
@@ -188,7 +194,9 @@ public final class PubManager {
     private void sendMeter(Player player, Component bar) {
         HudChannel channel = plugin.hudChannel();
         if (channel != null) {
-            channel.send(player, bar, HudChannel.PRIORITY_METER, 30);
+            // 25 ticks: refreshed every second, but short enough that it fades
+            // quickly if the player steps into an activity that owns the bar.
+            channel.send(player, bar, HudChannel.PRIORITY_METER, 25);
             return;
         }
         if (plugin.preferences() != null
@@ -196,14 +204,6 @@ public final class PubManager {
             return;
         }
         player.sendActionBar(bar);
-    }
-
-    private void clearMeter(Player player) {
-        // Never borrow the meter lane while the pit or darts owns the action bar.
-        if (inBattlePit(player) || dartsPlaying(player.getUniqueId())) {
-            return;
-        }
-        sendMeter(player, Component.empty());
     }
 
     public boolean happyHourActive() {
@@ -253,16 +253,6 @@ public final class PubManager {
         return player.hasMetadata("guab.battlepit") || player.hasMetadata("battlepit");
     }
 
-    /**
-     * Activities lease themselves to {@link ActivityService}; when the lease says
-     * pranks/ambience are suppressed (pit, darts, cinema), the drunk aura stays off.
-     */
-    private static boolean activitySuppresses(Player player) {
-        ActivityService activity = Bukkit.getServicesManager().load(ActivityService.class);
-        return activity != null && activity.suppresses(player.getUniqueId(),
-                ActivityService.ActivityFlags::suppressPranks);
-    }
-
     private boolean dartsPlaying(UUID player) {
         DartsManager darts = plugin.darts();
         return darts != null && darts.isPlaying(player);
@@ -297,14 +287,14 @@ public final class PubManager {
     }
 
     public void recordDrink(Player player, BeerBrand brand) {
-        recordDrink(player, brand.style(), brand.unitsMilli());
+        recordDrink(player, brand.style(), brand.unitsMilli(), brand.abv());
     }
 
     public void recordDrink(Player player, BeerStyle style) {
-        recordDrink(player, style, style.unitsMilli());
+        recordDrink(player, style, style.unitsMilli(), style.abv());
     }
 
-    private void recordDrink(Player player, BeerStyle style, int unitsMilli) {
+    private void recordDrink(Player player, BeerStyle style, int unitsMilli, double abv) {
         if (happyHourActive()) {
             unitsMilli *= Math.max(1,
                     plugin.getConfig().getInt("pub.happy-hour.drunk-multiplier", 2));
@@ -320,16 +310,26 @@ public final class PubManager {
         hologramDirty = true;
 
         double units = drunkUnits(player.getUniqueId());
-        entry.peakUnits = Math.max(entry.peakUnits, units);
+        ItemsConfig.BeerEffects effects = plugin.config().beerEffects();
         DrunkEffects.Tier tier = DrunkEffects.forUnits(units);
         DrunkEffects.Tier previous = lastTier.put(player.getUniqueId(), tier);
-        DrunkEffects.apply(player, tier, previous, style.id());
-        if (tier.level() > 0 && (previous == null || tier.level() > previous.level())) {
-            player.showTitle(Title.title(Component.text(tier.label(), tier.colour()), Component.empty(),
-                    Title.Times.times(Duration.ofMillis(200), Duration.ofMillis(800), Duration.ofMillis(400))));
-            GuabSounds.play(player, Sound.BLOCK_NOTE_BLOCK_BASS, SoundCategory.PLAYERS, 0.8f, 1.0f);
-            player.sendMessage(prefix().append(Component.text(
-                    "You are now " + tier.label() + ".", tier.colour())));
+        if (effects.enabled()) {
+            DrunkEffects.applyTier(player, tier, previous);
+            DrunkEffects.applyPint(player, style.id(), abv, effects);
+            markHangoverDue(player, tier, effects);
+        }
+        boolean tierChanged = previous == null
+                ? tier.level() > 0
+                : previous.level() != tier.level();
+        if (tierChanged) {
+            playTierChime(player);
+        }
+        // One compact pill. The status tick keeps it refreshed while the units
+        // last; with beer.status-bar on this also covers the first pint outside
+        // the pub. With it off, keep the old tier-change/pub-only rule.
+        if (BeerStatusRules.visible(plugin.config().beerStatusBar(), units, tierChanged,
+                inPub(player), statusBarSuppressed(player))) {
+            showMeter(player, pill(tier, units));
         }
         awardMilestones(player, entry);
         updateHologram();
@@ -346,19 +346,18 @@ public final class PubManager {
         updateHologram();
     }
 
-    /** Milk clears the meter, the drunk effects and any hangover. */
+    /** Milk clears the meter, the drunk effects and any pending hangover. */
     public void soberUp(Player player) {
         PlayerPints entry = players.get(player.getUniqueId());
         if (entry != null) {
             entry.recent.clear();
-            entry.peakUnits = 0;
-            entry.hangoverUntil = 0;
             dirty = true;
             hologramDirty = true;
         }
         DrunkEffects.clear(player);
         lastTier.remove(player.getUniqueId());
-        clearMeter(player);
+        hangoverDue.remove(player.getUniqueId());
+        hideMeter(player, statusBarSuppressed(player));
     }
 
     public void recordDrink(Player player) {
@@ -368,21 +367,9 @@ public final class PubManager {
     /** Drops per-player effect bookkeeping when they disconnect. */
     public void forget(UUID player) {
         lastTier.remove(player);
+        statusBarShown.remove(player);
+        hangoverDue.remove(player);
         DrunkEffects.forget(player);
-    }
-
-    private String latestStyle(PlayerPints entry) {
-        if (entry == null) {
-            return null;
-        }
-        var drinks = entry.recent.descendingIterator();
-        while (drinks.hasNext()) {
-            Drink drink = drinks.next();
-            if (drink.unitsMilli() > 0) {
-                return drink.styleId();
-            }
-        }
-        return null;
     }
 
     private void prune(PlayerPints entry) {
@@ -405,52 +392,70 @@ public final class PubManager {
             // GuabItems can enable before GuabGambling has loaded guab_casino.
             spawnHologram();
         }
+        ActivityService activity = Bukkit.getServicesManager().load(ActivityService.class);
+        ItemsConfig.BeerEffects effects = plugin.config().beerEffects();
+        boolean statusAlways = plugin.config().beerStatusBar();
         for (Player player : Bukkit.getOnlinePlayers()) {
             UUID id = player.getUniqueId();
             double units = drunkUnits(id);
-            boolean suppressed = inBattlePit(player) || dartsPlaying(id);
+            boolean pit = inBattlePit(player)
+                    || (activity != null
+                    && activity.isActive(id, ActivityService.Activity.BATTLE_PIT));
+            boolean darts = dartsPlaying(id)
+                    || (activity != null
+                    && activity.isActive(id, ActivityService.Activity.DARTS));
+            boolean cinema = activity != null
+                    && activity.isActive(id, ActivityService.Activity.CINEMA);
+            boolean suppressed = pit || darts;
+            boolean hudSuppressed = suppressed || cinema;
             DrunkEffects.Tier tier = DrunkEffects.forUnits(units);
             DrunkEffects.Tier previous = lastTier.get(id);
-            PlayerPints profile = players.get(id);
-            String latestStyle = latestStyle(profile);
 
-            if (units <= 0.05) {
+            if (units < BeerStatusRules.MIN_UNITS) {
                 if (previous != null) {
-                    DrunkEffects.clear(player);
-                    if (previous.level() >= 2) {
-                        applyHangover(player);
-                    }
+                    DrunkEffects.clearTier(player);
                     lastTier.remove(id);
                     if (previous.level() > 0) {
                         playTierChime(player);
                     }
-                    clearMeter(player);
                 }
+                hideMeter(player, hudSuppressed);
                 continue;
             }
 
-            if (previous == null || previous != tier || tickCounter % 5 == 0) {
-                DrunkEffects.apply(player, tier, previous, latestStyle);
+            if (effects.enabled()) {
+                DrunkEffects.applyTier(player, tier, previous);
+                markHangoverDue(player, tier, effects);
             }
-            if (previous == null || previous != tier) {
-                lastTier.put(id, tier);
-            }
-            if (previous != null && tier.level() < previous.level()) {
-                playTierChime(player);
-            }
-            // The passive meter is a compact pill, and only on a tier change or
-            // while the player is actually in the pub. BattlePit and darts keep
-            // their own hint lane.
             boolean tierChanged = previous == null || previous != tier;
-            if (!suppressed && (tierChanged || inPub(player))) {
-                sendMeter(player, pill(tier, units));
+            if (tierChanged) {
+                lastTier.put(id, tier);
+                if (tier.level() > 0 || (previous != null && previous.level() > 0)) {
+                    playTierChime(player);
+                }
             }
-            if (!suppressed && DrunkEffects.maybeStumble(player, tier)) {
+            // Every second while there are units, the status bar refreshes its
+            // meter slot. The HudChannel stack keeps it queued under a points
+            // flash and restores it when that flash expires. Battle Pit, darts
+            // and the cinema own the bar, so the meter is not refreshed there.
+            if (BeerStatusRules.visible(statusAlways, units, tierChanged,
+                    inPub(player), hudSuppressed)) {
+                showMeter(player, pill(tier, units));
+            } else if (statusAlways || hudSuppressed) {
+                // With beer.status-bar off outside the pub, let the last pill
+                // expire exactly like the old tier-change/pub-only meter.
+                hideMeter(player, hudSuppressed);
+            }
+            if (effects.enabled() && !suppressed
+                    && DrunkEffects.maybeStumble(player, tier)) {
                 sendHint(player, Component.text("You stumble.", NamedTextColor.GOLD));
             }
             // The amber ring is pub ambience: never draw it over the pit, darts
             // room or cinema, even when the drunk tier is high.
-            if (!suppressed && !activitySuppresses(player)) {
+            boolean ambientSuppressed = activity != null
+                    && activity.suppresses(id, ActivityService.ActivityFlags::suppressPranks);
+            if (effects.enabled() && effects.tierParticles()
+                    && !suppressed && !ambientSuppressed) {
                 DrunkEffects.ambient(player, tier, tickCounter);
             }
         }
@@ -460,20 +465,70 @@ public final class PubManager {
         }
     }
 
-    private void applyHangover(Player player) {
-        PlayerPints entry = players.get(player.getUniqueId());
-        if (entry == null || entry.peakUnits < 5.0) {
+    /**
+     * The morning after: wake from a bed or respawn after reaching Drunk. The
+     * due flag is only set while the player was actually Drunk+ and is cleared
+     * by milk, so a sober player never picks one up.
+     */
+    public void wakeUp(Player player) {
+        ItemsConfig.BeerEffects effects = plugin.config().beerEffects();
+        if (!effects.enabled() || !effects.hangover()) {
+            hangoverDue.remove(player.getUniqueId());
             return;
         }
-        long now = System.currentTimeMillis();
-        if (now < entry.hangoverUntil) {
+        if (!hangoverDue.remove(player.getUniqueId())) {
             return;
         }
-        entry.hangoverUntil = now + 90_000L;
-        entry.peakUnits = 0;
         DrunkEffects.applyHangover(player);
-        player.sendMessage(prefix().append(Component.text(
-                "Hangover. The carpet is louder than it looks.", NamedTextColor.DARK_RED)));
+        if (!statusBarSuppressed(player)) {
+            sendHint(player, Component.text("Hangover. The carpet is louder than it looks.",
+                    NamedTextColor.DARK_RED));
+        }
+    }
+
+    private void markHangoverDue(Player player, DrunkEffects.Tier tier,
+                                 ItemsConfig.BeerEffects effects) {
+        if (!effects.enabled() || !effects.hangover()) {
+            hangoverDue.remove(player.getUniqueId());
+            return;
+        }
+        if (tier.level() >= DrunkEffects.Tier.DRUNK.level()) {
+            hangoverDue.add(player.getUniqueId());
+        }
+    }
+
+    private void showMeter(Player player, Component bar) {
+        sendMeter(player, bar);
+        statusBarShown.add(player.getUniqueId());
+    }
+
+    /**
+     * Drops the meter slot. While an activity owns the bar the empty message is
+     * not sent at all: priority 20 would outrank the darts/pit hint and blank
+     * it. Letting the 1.25s refresh expire quietly is safer.
+     */
+    private void hideMeter(Player player, boolean suppressed) {
+        if (!statusBarShown.remove(player.getUniqueId())) {
+            return;
+        }
+        if (suppressed) {
+            return;
+        }
+        sendMeter(player, Component.empty());
+    }
+
+    private boolean statusBarSuppressed(Player player) {
+        if (inBattlePit(player) || dartsPlaying(player.getUniqueId())) {
+            return true;
+        }
+        ActivityService activity = Bukkit.getServicesManager().load(ActivityService.class);
+        if (activity == null) {
+            return false;
+        }
+        UUID id = player.getUniqueId();
+        return activity.isActive(id, ActivityService.Activity.BATTLE_PIT)
+                || activity.isActive(id, ActivityService.Activity.DARTS)
+                || activity.isActive(id, ActivityService.Activity.CINEMA);
     }
 
     public List<Map.Entry<String, Integer>> top(int limit) {
@@ -583,7 +638,7 @@ public final class PubManager {
                         .append(top.get(i).getValue());
             }
         }
-        text.append("\n&8").append(totalPints()).append(" pints served");
+        text.append("\n&8").append(PubText.pints(totalPints())).append(" served");
         hologram.text(LEGACY.deserialize(text.toString()));
     }
 
@@ -700,8 +755,6 @@ public final class PubManager {
         private String name;
         private int total;
         private long unitsMilli;
-        private double peakUnits;
-        private long hangoverUntil;
         private final Deque<Drink> recent = new ArrayDeque<>();
         private final Set<Integer> milestones = new HashSet<>();
 

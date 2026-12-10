@@ -2,7 +2,9 @@ package gg.guab.items;
 
 import io.papermc.paper.datacomponent.DataComponentTypes;
 import io.papermc.paper.datacomponent.item.Consumable;
+import io.papermc.paper.datacomponent.item.FoodProperties;
 import io.papermc.paper.datacomponent.item.UseCooldown;
+import io.papermc.paper.datacomponent.item.UseEffects;
 import io.papermc.paper.datacomponent.item.consumable.ConsumeEffect;
 import io.papermc.paper.datacomponent.item.consumable.ItemUseAnimation;
 import net.kyori.adventure.key.Key;
@@ -166,10 +168,70 @@ public final class ItemFactory {
         consumable.addEffect(ConsumeEffect.playSoundConsumeEffect(
                 Key.key("minecraft:entity.player.burp")));
         stack.setData(DataComponentTypes.CONSUMABLE, consumable.build());
-        stack.setData(DataComponentTypes.USE_COOLDOWN, UseCooldown
-                .useCooldown((float) Math.max(0.05, plugin.config().beerCooldownSeconds()))
-                .cooldownGroup(Key.key("guab", "beer"))
+
+        // A food component with can_always_eat makes this a native
+        // food+consumable rather than a consumable-only item. Both the vanilla
+        // client and GrimAC then agree that using a pint slows the player.
+        // Nutrition and saturation are zero, so the pub's alcohol maths stays
+        // the only thing that changes the drunk meter.
+        stack.setData(DataComponentTypes.FOOD, FoodProperties.food()
+                .nutrition(0)
+                .saturation(0.0f)
+                .canAlwaysEat(true)
                 .build());
+
+        // 1.21.11+ reads the movement penalty from USE_EFFECTS. Spell out the
+        // vanilla default so Grim's ModernInputTransformer sees 0.2 as well.
+        stack.setData(DataComponentTypes.USE_EFFECTS, UseEffects.useEffects()
+                .canSprint(false)
+                .speedMultiplier(0.2f)
+                .build());
+
+        // Deliberately no USE_COOLDOWN component. The client checks that
+        // component locally before starting a use, but still sends USE_ITEM.
+        // GrimAC only clears its "using item" state when it has seen the same
+        // cooldown group in a server SET_COOLDOWN packet, so a client-side
+        // cooldown (especially one applied by a cancelled consume) leaves it
+        // stuck simulating 0.2x and flags NoSlow. The drink path applies a
+        // normal material cooldown with Player#setCooldown instead, which both
+        // sides track under minecraft:glass_bottle.
+    }
+
+    /** True when a tagged pint carries the current CONSUMABLE component. */
+    public boolean hasConsumable(ItemStack stack) {
+        return stack != null && !stack.getType().isAir()
+                && stack.getData(DataComponentTypes.CONSUMABLE) != null;
+    }
+
+    /** True when a tagged pint carries the native FOOD component. */
+    public boolean hasFood(ItemStack stack) {
+        return stack != null && !stack.getType().isAir()
+                && stack.getData(DataComponentTypes.FOOD) != null;
+    }
+
+    /** True when the pint carries the 1.21.11 movement-penalty component. */
+    public boolean hasUseEffects(ItemStack stack) {
+        return stack != null && !stack.getType().isAir()
+                && stack.getData(DataComponentTypes.USE_EFFECTS) != null;
+    }
+
+    /** True when an old pint still carries the client-side cooldown component. */
+    public boolean hasUseCooldown(ItemStack stack) {
+        return stack != null && !stack.getType().isAir()
+                && stack.getData(DataComponentTypes.USE_COOLDOWN) != null;
+    }
+
+    /**
+     * True when a genuine pint predates the current component set and has to be
+     * rebuilt before it can be used. Checked whenever a pint enters the hand so
+     * a chest/ender-chest pint cannot keep the old cooldown desync.
+     */
+    public boolean needsBeerUpgrade(ItemStack stack) {
+        if (typeOf(stack) != ItemType.BEER) {
+            return false;
+        }
+        return BeerUse.needsUpgrade(hasConsumable(stack), hasFood(stack),
+                hasUseCooldown(stack), hasUseEffects(stack));
     }
 
     private void applyModel(ItemMeta meta, String itemModel) {

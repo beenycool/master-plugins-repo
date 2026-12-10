@@ -2,7 +2,6 @@ package gg.guab.items;
 
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.configuration.ConfigurationSection;
-import org.bukkit.potion.PotionEffectType;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -198,7 +197,6 @@ public final class BeerRegistry {
 
     private Map<String, BeerStyle> defaults() {
         Map<String, BeerStyle> map = new LinkedHashMap<>();
-        List<ItemsConfig.BeerEffect> houseEffects = plugin.config().beerEffects();
         List<String> houseNames = plugin.getConfig().getStringList("beer.names");
         if (houseNames.isEmpty()) {
             houseNames = List.of("Stella Artois", "Carling", "Foster's", "San Miguel", "Peroni",
@@ -214,7 +212,7 @@ public final class BeerRegistry {
 
         map.put("lager", new BeerStyle(
                 "lager", "Lager", 4.2, 568, 1, NamedTextColor.GOLD,
-                houseNames, houseMessages, houseEffects, false));
+                houseNames, houseMessages, List.of(), false));
 
         map.put("stout", new BeerStyle(
                 "stout", "Stout", 4.1, 568, 2, NamedTextColor.DARK_RED,
@@ -222,7 +220,7 @@ public final class BeerRegistry {
                 sharedMessages("The black stuff. Smooth as a receipt.",
                         "You feel a sudden urge to talk about rugby.",
                         "There is a shamrock in the foam, allegedly."),
-                houseEffects, false));
+                List.of(), false));
 
         map.put("ale", new BeerStyle(
                 "ale", "Ale", 4.5, 568, 2, NamedTextColor.GREEN,
@@ -230,7 +228,7 @@ public final class BeerRegistry {
                 sharedMessages("Warm, flat and proud of it.",
                         "You develop strong opinions about hops.",
                         "A proper pint for a proper pub."),
-                houseEffects, false));
+                List.of(), false));
 
         map.put("cider", new BeerStyle(
                 "cider", "Cider", 4.5, 568, 2, NamedTextColor.YELLOW,
@@ -238,7 +236,7 @@ public final class BeerRegistry {
                 sharedMessages("Dangerously easy to drink.",
                         "You can hear the orchard from here.",
                         "That is not a fruit portion."),
-                houseEffects, false));
+                List.of(), false));
 
         map.put("alcohol_free", new BeerStyle(
                 "alcohol_free", "Alcohol-Free", 0.0, 568, 1, NamedTextColor.AQUA,
@@ -246,7 +244,7 @@ public final class BeerRegistry {
                 sharedMessages("All of the pub, none of the hangover.",
                         "Designated driver energy.",
                         "You still feel left out of the round."),
-                List.of(fx(PotionEffectType.REGENERATION, 4, 0)), false));
+                List.of(), false));
 
         map.put("baileys_lime", new BeerStyle(
                 "baileys_lime", "Baileys and Lime", 17.0, 284, 3,
@@ -267,10 +265,6 @@ public final class BeerRegistry {
         messages.add("That is one pint closer to closing time.");
         messages.addAll(List.of(extra));
         return List.copyOf(messages);
-    }
-
-    private static ItemsConfig.BeerEffect fx(PotionEffectType type, int seconds, int amplifier) {
-        return new ItemsConfig.BeerEffect(type, Math.max(1, seconds) * 20, Math.max(0, amplifier));
     }
 
     private static String normalise(String id) {

@@ -106,7 +106,8 @@ public final class BeerService implements Listener {
         if (total > 0) {
             PointsService points = points();
             if (points == null) {
-                error(player, "The till is broken; the points ledger is unavailable.");
+                tillUnavailable("beer order");
+                error(player, "The till refused the fee.");
                 return false;
             }
             if (!points.take(player.getUniqueId(), total, "Pub (beer)")) {
@@ -368,7 +369,8 @@ public final class BeerService implements Listener {
         if (price > 0) {
             PointsService points = points();
             if (points == null) {
-                error(buyer, "The till is broken; the points ledger is unavailable.");
+                tillUnavailable("golden round");
+                error(buyer, "The till refused the fee.");
                 return false;
             }
             if (!points.take(buyer.getUniqueId(), price, "Pub (golden round)")) {
@@ -463,7 +465,9 @@ public final class BeerService implements Listener {
             return false;
         }
         if (!Bukkit.getPluginManager().isPluginEnabled("GuabRickroll")) {
-            error(buyer, "The cinema is closed; the rickroll plugin is not running.");
+            plugin.getLogger().warning(
+                    "GuabRickroll is not enabled; paid rickroll contract unavailable.");
+            error(buyer, "The cinema is closed.");
             return false;
         }
         PlayerPreferencesStore preferences = plugin.preferences();
@@ -488,7 +492,8 @@ public final class BeerService implements Listener {
         PointsService points = points();
         if (price > 0) {
             if (points == null) {
-                error(buyer, "The till is broken; the points ledger is unavailable.");
+                tillUnavailable("rickroll contract");
+                error(buyer, "The till refused the fee.");
                 return false;
             }
             if (!points.take(buyer.getUniqueId(), price, "Pub (rickroll)")) {
@@ -546,6 +551,12 @@ public final class BeerService implements Listener {
     private PointsService points() {
         var registration = Bukkit.getServicesManager().getRegistration(PointsService.class);
         return registration == null ? null : registration.getProvider();
+    }
+
+    /** Keeps the technical cause in the log; the player only sees the till. */
+    private void tillUnavailable(String purchase) {
+        plugin.getLogger().warning(
+                "PointsService unavailable; cannot charge for " + purchase + ".");
     }
 
     private Component prefix() {

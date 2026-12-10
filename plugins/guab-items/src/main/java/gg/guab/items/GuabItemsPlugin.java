@@ -1,6 +1,7 @@
 package gg.guab.items;
 
 import gg.guab.core.ActivityService;
+import gg.guab.core.HubService;
 import gg.guab.core.HudChannel;
 import gg.guab.core.HudContextService;
 import gg.guab.core.PlayerPreferencesStore;
@@ -16,7 +17,7 @@ public final class GuabItemsPlugin extends JavaPlugin {
     private Cooldowns cooldowns;
     private BeerService beerService;
     private BeerMenuDialog beerMenu;
-    private GuabMenuDialog menu;
+    private ItemsHub itemsHub;
     private PubManager pub;
     private PubQuiz quiz;
     private DartsManager darts;
@@ -36,7 +37,6 @@ public final class GuabItemsPlugin extends JavaPlugin {
         this.cooldowns = new Cooldowns();
         this.beerService = new BeerService(this);
         this.beerMenu = new BeerMenuDialog(this);
-        this.menu = new GuabMenuDialog(this);
 
         this.pub = new PubManager(this);
         this.pub.start();
@@ -66,6 +66,9 @@ public final class GuabItemsPlugin extends JavaPlugin {
         getServer().getPluginManager().registerEvents(menuShelves, this);
         getServer().getPluginManager().registerEvents(new PubProtection(this), this);
 
+        this.itemsHub = new ItemsHub(this);
+        this.itemsHub.register();
+
         PluginCommand command = getCommand("guabitems");
         if (command != null) {
             GuabItemsCommand executor = new GuabItemsCommand(this);
@@ -86,16 +89,10 @@ public final class GuabItemsPlugin extends JavaPlugin {
             dartsExecutor.setExecutor(dartsCommand);
             dartsExecutor.setTabCompleter(dartsCommand);
         }
-        GuabMenuCommand menuCommand = new GuabMenuCommand(this);
-        PluginCommand menuExecutor = getCommand("guab");
-        if (menuExecutor != null) {
-            menuExecutor.setExecutor(menuCommand);
-            menuExecutor.setTabCompleter(menuCommand);
-        }
 
         getLogger().info("GuabItems ready (wind charge power=" + config.windChargePower()
                 + ", cloud step charges=" + config.cloudStepCharges()
-                + ", " + pub.totalPints() + " pints served, "
+                + ", " + PubText.pints(pub.totalPints()) + " served, "
                 + beer.all().size() + " beers on the menu).");
     }
 
@@ -115,6 +112,10 @@ public final class GuabItemsPlugin extends JavaPlugin {
         return beerService;
     }
 
+    public BeerDrinkListener beerDrink() {
+        return beerDrink;
+    }
+
     public BeerMenuDialog beerMenu() {
         return beerMenu;
     }
@@ -128,8 +129,10 @@ public final class GuabItemsPlugin extends JavaPlugin {
         return dartThrows;
     }
 
-    public GuabMenuDialog menu() {
-        return menu;
+    /** The core hub service, or null when GuabCore predates the hub. */
+    public HubService hubService() {
+        var registration = getServer().getServicesManager().getRegistration(HubService.class);
+        return registration == null ? null : registration.getProvider();
     }
 
     public void reload() {
@@ -178,6 +181,10 @@ public final class GuabItemsPlugin extends JavaPlugin {
 
     @Override
     public void onDisable() {
+        if (itemsHub != null) {
+            itemsHub.unregister();
+            itemsHub = null;
+        }
         if (bartender != null) {
             bartender.stop();
             bartender = null;

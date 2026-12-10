@@ -7,8 +7,10 @@ import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.potion.PotionEffectType;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * Snapshot of config.yml. Values are clamped to safe ranges so a bad edit cannot
@@ -30,10 +32,28 @@ public record ItemsConfig(
         int beerTapCooldownSeconds,
         double beerConsumeSeconds,
         boolean beerReturnEmptyBottle,
-        List<BeerEffect> beerEffects,
+        boolean beerStatusBar,
+        BeerEffects beerEffects,
         int maxGiveAmount) {
 
     public record BeerEffect(PotionEffectType type, int durationTicks, int amplifier) {
+    }
+
+    /**
+     * The built-in pub effect layer. {@code beer.styles.<id>.effects} is a
+     * separate extra list and is not controlled by these switches.
+     */
+    public record BeerEffects(
+            boolean enabled,
+            boolean styleEffects,
+            boolean abvScaling,
+            boolean hangover,
+            boolean tierParticles,
+            Map<String, Integer> styleSeconds) {
+
+        public BeerEffects {
+            styleSeconds = Map.copyOf(styleSeconds);
+        }
     }
 
     public static ItemsConfig load(GuabItemsPlugin plugin) {
@@ -55,13 +75,25 @@ public record ItemsConfig(
                 Math.max(0, cfg.getInt("beer.tap-cooldown-seconds", 1)),
                 Math.clamp(cfg.getDouble("beer.consume-seconds", 1.1), 0.2, 5.0),
                 cfg.getBoolean("beer.return-empty-bottle", false),
+                cfg.getBoolean("beer.status-bar", true),
                 loadBeerEffects(cfg),
                 Math.clamp(cfg.getInt("command.max-give-amount", 64), 1, 2304));
     }
 
-    private static List<BeerEffect> loadBeerEffects(FileConfiguration cfg) {
-        // Empty means no instant effects: the drunk meter applies the tiers.
-        return List.copyOf(parseEffects(cfg.getList("beer.effects")));
+    private static BeerEffects loadBeerEffects(FileConfiguration cfg) {
+        Map<String, Integer> seconds = new LinkedHashMap<>();
+        for (Map.Entry<String, Integer> entry : BeerEffectRules.DEFAULT_STYLE_SECONDS.entrySet()) {
+            seconds.put(entry.getKey(), Math.clamp(
+                    cfg.getInt("beer.effects.style-seconds." + entry.getKey(), entry.getValue()),
+                    1, 120));
+        }
+        return new BeerEffects(
+                cfg.getBoolean("beer.effects.enabled", true),
+                cfg.getBoolean("beer.effects.style-effects", true),
+                cfg.getBoolean("beer.effects.abv-scaling", true),
+                cfg.getBoolean("beer.effects.hangover", true),
+                cfg.getBoolean("beer.effects.tier-particles", true),
+                seconds);
     }
 
     public static List<BeerEffect> parseEffects(List<?> raw) {

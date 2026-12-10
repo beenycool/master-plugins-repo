@@ -226,7 +226,12 @@ public final class BeerMenuDialog {
         return GuabDialogFactory.button(plugin,
                 Component.text("Back to hub", NamedTextColor.YELLOW),
                 Component.text("Return to the main Guab menu."), 160,
-                clicker -> later(clicker, () -> plugin.menu().openHome(clicker)));
+                clicker -> later(clicker, () -> {
+                    var hub = plugin.hubService();
+                    if (hub != null) {
+                        hub.open(clicker);
+                    }
+                }));
     }
 
     private DialogBody itemPreview(BeerBrand brand) {

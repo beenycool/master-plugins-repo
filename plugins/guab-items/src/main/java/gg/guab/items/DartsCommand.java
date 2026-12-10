@@ -152,7 +152,7 @@ public final class DartsCommand implements CommandExecutor, TabCompleter {
             }
             long max = plugin.darts().config().maxStake();
             if (max <= 0L) {
-                error(sender, "Wagered 1v1s are disabled.");
+                error(sender, "No wagered 1v1s on the board tonight.");
                 return;
             }
             if (stake > max) {

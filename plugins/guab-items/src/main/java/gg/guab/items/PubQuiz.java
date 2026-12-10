@@ -75,7 +75,7 @@ public final class PubQuiz implements Listener {
             return;
         }
         if (questions.isEmpty()) {
-            sender.sendMessage(prefix().append(Component.text("No quiz questions are configured.",
+            sender.sendMessage(prefix().append(Component.text("The quiz sheet is blank tonight.",
                     NamedTextColor.RED)));
             return;
         }
@@ -111,7 +111,7 @@ public final class PubQuiz implements Listener {
         }
         lastFinishedAt = System.currentTimeMillis();
         if (questions.isEmpty()) {
-            sender.sendMessage(prefix().append(Component.text("No quiz questions are configured.",
+            sender.sendMessage(prefix().append(Component.text("The quiz sheet is blank tonight.",
                     NamedTextColor.RED)));
             return;
         }

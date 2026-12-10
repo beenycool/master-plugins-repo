@@ -351,8 +351,8 @@ public final class DartsManager implements Listener {
     private boolean takeStake(Player player, long stake) {
         PointsService points = points();
         if (points == null) {
-            actionBar(player, Component.text("The points ledger is unavailable, so the wager cannot be placed.",
-                    NamedTextColor.RED));
+            plugin.getLogger().warning("PointsService unavailable; darts wager cannot be taken.");
+            actionBar(player, Component.text("The till refused the wager.", NamedTextColor.RED));
             return false;
         }
         if (!points.take(player.getUniqueId(), stake, "Darts (wager)")) {

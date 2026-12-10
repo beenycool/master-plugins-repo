@@ -85,7 +85,7 @@ public final class PubCommand implements CommandExecutor, TabCompleter {
         PubManager pub = plugin.pub();
         Location centre = pub.centre();
         if (centre == null) {
-            error(sender, "The pub is not configured.");
+            error(sender, "The pub is not open yet.");
             return;
         }
         double radius = Math.max(2.0, plugin.getConfig().getDouble("pub.round.radius", 14.0));
@@ -244,7 +244,7 @@ public final class PubCommand implements CommandExecutor, TabCompleter {
         PubManager pub = plugin.pub();
         if (sender instanceof Player player) {
             double units = pub.drunkUnits(player.getUniqueId());
-            info(sender, "You have drunk " + pub.pints(player.getUniqueId()) + " pints ("
+            info(sender, "You have drunk " + PubText.pints(pub.pints(player.getUniqueId())) + " ("
                     + String.format(Locale.ROOT, "%.1f", units) + " units right now, "
                     + pub.tierLabel(units) + ").");
             topButtons(player);

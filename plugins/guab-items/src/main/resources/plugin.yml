@@ -34,20 +34,12 @@ commands:
     usage: /darts [menu|start [101|301|501] [legs]|again|practice [101|301|501]|quit|status|stats [player]|top [legs|180s|checkout|best]]
     permission: guab.pub.darts.use
     aliases: [dart]
-  guab:
-    description: "Open the Guab hub: pub, casino, darts, battle pit, stats and help."
-    usage: /guab [help|pub|casino|darts|battlepit|stats|points]
-    permission: guab.menu.use
-    aliases: [menu]
   quiz:
     description: Start or manage the pub quiz.
     usage: /quiz [start|stop|skip|status]
     permission: guab.pub.quiz.start
 
 permissions:
-  guab.menu.use:
-    description: Open the Guab hub and its pub, casino, darts, battle pit, stats and help pages.
-    default: true
   guab.items.admin:
     description: Give Guab items and reload their configuration.
     default: op

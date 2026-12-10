@@ -1,5 +1,6 @@
 package gg.guab.items;
 
+import com.destroystokyo.paper.event.player.PlayerPostRespawnEvent;
 import gg.guab.core.HudChannel;
 import io.papermc.paper.entity.PlayerPostEffects;
 import net.kyori.adventure.key.Key;
@@ -7,6 +8,7 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.Bukkit;
 import org.bukkit.GameMode;
+import org.bukkit.Material;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
 import org.bukkit.SoundCategory;
@@ -15,8 +17,10 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.entity.PlayerDeathEvent;
+import org.bukkit.event.player.PlayerBedLeaveEvent;
 import org.bukkit.event.player.PlayerItemConsumeEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.scheduler.BukkitTask;
@@ -29,9 +33,9 @@ import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 
 /**
- * Finished-drink handling. Vanilla drives the CONSUMABLE animation and fires
- * {@link PlayerItemConsumeEvent} when the sip completes, so the pub reacts to
- * that instead of cancelling the right-click.
+ * Finished-drink handling. Pints normally drink through the server-side manual
+ * path so the client never enters a sustained use state; a legacy pint that
+ * still carries CONSUMABLE arrives here through {@link PlayerItemConsumeEvent}.
  *
  * <p>Chat stays quiet: a pint never prints two lines. The occasional flavour
  * line is a single action-bar toast, and the Baileys and Lime is a 1.5s
@@ -106,14 +110,17 @@ public final class BeerDrinkListener implements Listener {
         long remaining = plugin.cooldowns().remainingMillis(player.getUniqueId(), ItemType.BEER);
         if (remaining > 0L) {
             event.setCancelled(true);
+            syncClientCooldown(player, remaining);
             actionBar(player, Component.text("Beer ready in "
                     + String.format(Locale.ROOT, "%.1f", remaining / 1000.0) + "s",
                     NamedTextColor.GRAY));
             return;
         }
 
-        // Rebuild legacy or hand-edited pints before their brand is read, so the
-        // consume event uses the same canonical item the rest of the plugin sees.
+        // Rebuild a hand-edited pint before its brand is read, so the consume
+        // event uses the same canonical item the rest of the plugin sees.
+        // Component upgrades happen on join/hand/click instead: changing the
+        // event item here would have to preserve vanilla's stack decrement.
         ItemStack stack = event.getItem();
         if (plugin.items().needsCanonicalize(stack)) {
             stack = plugin.items().canonicalize(stack);
@@ -122,29 +129,122 @@ public final class BeerDrinkListener implements Listener {
         drink(player, stack);
     }
 
+    /**
+     * Server-side drink for a pint the client could not use (no CONSUMABLE).
+     * The client never enters Minecraft's item-use state for these, so the
+     * plugin has to apply the pint and take one from the hand itself.
+     */
+    public void manualDrink(Player player, EquipmentSlot hand, ItemStack stack) {
+        if (player.getGameMode() == GameMode.SPECTATOR) {
+            return;
+        }
+        ItemStack current = player.getInventory().getItem(hand);
+        if (current == null || plugin.items().typeOf(current) != ItemType.BEER) {
+            return;
+        }
+        stack = current;
+        if (!player.hasPermission("guab.pub.use")) {
+            actionBar(player, Component.text("You cannot use Guab items.", NamedTextColor.RED));
+            return;
+        }
+        long remaining = plugin.cooldowns().remainingMillis(player.getUniqueId(), ItemType.BEER);
+        if (remaining > 0L) {
+            syncClientCooldown(player, remaining);
+            actionBar(player, Component.text("Beer ready in "
+                    + String.format(Locale.ROOT, "%.1f", remaining / 1000.0) + "s",
+                    NamedTextColor.GRAY));
+            return;
+        }
+        BeerBrand brand = plugin.items().beerBrandOf(stack);
+        if (brand == null) {
+            brand = plugin.beer().houseBrand();
+        }
+        consumeOne(player, hand, stack);
+        applyDrink(player, brand);
+    }
+
     private void drink(Player player, ItemStack stack) {
         BeerBrand brand = plugin.items().beerBrandOf(stack);
         if (brand == null) {
             brand = plugin.beer().houseBrand();
         }
+        applyDrink(player, brand);
+    }
+
+    /**
+     * Shared finish for both paths: cooldown, the style's extra effects, the
+     * drunk meter and the pint feedback. Vanilla has already consumed the item on
+     * the vanilla path; the manual path takes one from the hand before calling
+     * this.
+     */
+    private void applyDrink(Player player, BeerBrand brand) {
         BeerStyle style = brand.style();
-        plugin.cooldowns().start(player.getUniqueId(), ItemType.BEER,
-                plugin.config().beerCooldownMillis());
+        long cooldown = plugin.config().beerCooldownMillis();
+        plugin.cooldowns().start(player.getUniqueId(), ItemType.BEER, cooldown);
+        syncClientCooldown(player, cooldown);
 
         if (style.lethal()) {
             baileysAndLime(player);
             return;
         }
 
+        // beer.styles.<id>.effects is still an extra list, applied in addition to
+        // the built-in signature in beer.effects.
         for (ItemsConfig.BeerEffect effect : style.effects()) {
             player.addPotionEffect(new PotionEffect(effect.type(), effect.durationTicks(),
                     effect.amplifier(), false, true, true));
         }
         plugin.pub().recordDrink(player, brand);
         GuabSounds.play(player, GuabSounds.DRINK_CLINK, 0.8f, 1.0f);
+        GuabSounds.play(player, Sound.ENTITY_PLAYER_BURP, SoundCategory.PLAYERS, 0.55f, 0.9f);
+        mouthBubbles(player);
+        DrunkEffects.pintRing(player);
         if (ThreadLocalRandom.current().nextInt(100) < FLAVOUR_CHANCE) {
             actionBar(player, Component.text(style.randomMessage(), NamedTextColor.GRAY));
         }
+    }
+
+    /** A small fizz at the mouth, never a screen-filling fountain. */
+    private void mouthBubbles(Player player) {
+        var eye = player.getEyeLocation();
+        var mouth = eye.clone().add(eye.getDirection().multiply(0.35)).add(0, -0.12, 0);
+        player.getWorld().spawnParticle(Particle.BUBBLE_POP, mouth, 6, 0.12, 0.08, 0.12, 0.0);
+        player.getWorld().spawnParticle(Particle.SPLASH, mouth, 3, 0.08, 0.04, 0.08, 0.0);
+    }
+
+    /**
+     * Use the material cooldown, not the item's USE_COOLDOWN component. The
+     * client and GrimAC both resolve a glass-bottle cooldown to the same
+     * minecraft:glass_bottle group, so the "using item" state is cleared
+     * cleanly when a pint is clicked while still cooling down. The legacy
+     * guab:beer group is kept in sync too, so a pint that still carries the
+     * old USE_COOLDOWN component cannot desync a client that has not been
+     * upgraded yet.
+     */
+    private void syncClientCooldown(Player player, long millis) {
+        int ticks = BeerUse.cooldownTicks(millis);
+        player.setCooldown(ItemType.BEER.material(), ticks);
+        player.setCooldown(Key.key("guab", "beer"), ticks);
+    }
+
+    /** Take one pint and leave the configured empty bottle in its place. */
+    private void consumeOne(Player player, EquipmentSlot hand, ItemStack stack) {
+        int amount = stack.getAmount();
+        ItemStack remainder = plugin.config().beerReturnEmptyBottle()
+                ? new ItemStack(Material.GLASS_BOTTLE)
+                : null;
+        if (amount > 1) {
+            ItemStack left = stack.clone();
+            left.setAmount(amount - 1);
+            player.getInventory().setItem(hand, left);
+            if (remainder != null) {
+                player.getInventory().addItem(remainder).values()
+                        .forEach(leftover -> player.getWorld()
+                                .dropItemNaturally(player.getLocation(), leftover));
+            }
+            return;
+        }
+        player.getInventory().setItem(hand, remainder);
     }
 
     /**
@@ -222,6 +322,18 @@ public final class BeerDrinkListener implements Listener {
             event.deathMessage(Component.text(event.getEntity().getName()
                     + " drank a Baileys and Lime. It was fatal.", NamedTextColor.RED));
         }
+    }
+
+    /** A bed wake after a heavy session leaves a short hangover. */
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onWake(PlayerBedLeaveEvent event) {
+        plugin.pub().wakeUp(event.getPlayer());
+    }
+
+    /** Respawning after Drunk+ does the same, whether or not a bed was involved. */
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onRespawn(PlayerPostRespawnEvent event) {
+        plugin.pub().wakeUp(event.getPlayer());
     }
 
     @EventHandler

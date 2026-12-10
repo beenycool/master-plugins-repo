@@ -1,6 +1,7 @@
 package gg.guab.items;
 
 import gg.guab.core.HudChannel;
+import net.kyori.adventure.key.Key;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.Bukkit;
@@ -13,19 +14,23 @@ import org.bukkit.SoundCategory;
 import org.bukkit.attribute.Attribute;
 import org.bukkit.attribute.AttributeInstance;
 import org.bukkit.attribute.AttributeModifier;
+import org.bukkit.block.Block;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.Action;
 import org.bukkit.event.inventory.CraftItemEvent;
+import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.inventory.PrepareAnvilEvent;
 import org.bukkit.event.inventory.PrepareItemCraftEvent;
 import org.bukkit.event.player.PlayerInputEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.event.player.PlayerItemHeldEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.inventory.EquipmentSlot;
+import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.PlayerInventory;
 import org.bukkit.scheduler.BukkitTask;
@@ -96,11 +101,36 @@ public final class ItemListener implements Listener {
             return;
         }
 
-        // Beer never cancels the click. Leaving the event alone lets barrels,
-        // shelves, the bartender and dealers handle their own right-click while
-        // the CONSUMABLE component starts the drink animation. The actual drink
-        // is applied when PlayerItemConsumeEvent fires.
+        // Beer never cancels a normal click: leaving the event alone lets
+        // barrels, shelves, the bartender and dealers handle their own
+        // right-click while the CONSUMABLE component starts the drink
+        // animation. The actual drink is applied when PlayerItemConsumeEvent
+        // fires. A pint the client cannot use (legacy, no CONSUMABLE) is drunk
+        // by the plugin instead, so an old bottle is never a dead click.
         if (type == ItemType.BEER) {
+            boolean wasConsumable = plugin.items().hasConsumable(stack);
+            // A pint in hand should drink even when the player is aiming at the
+            // bar counter, a barrel or a shelf. Sneak to use the block instead.
+            if (action == Action.RIGHT_CLICK_BLOCK && !player.isSneaking()) {
+                event.setUseInteractedBlock(org.bukkit.event.Event.Result.DENY);
+                event.setUseItemInHand(org.bukkit.event.Event.Result.ALLOW);
+            }
+            if (plugin.items().needsCanonicalize(stack) || plugin.items().needsBeerUpgrade(stack)) {
+                stack = plugin.items().canonicalize(stack);
+                inventory.setItem(hand, stack);
+            }
+            // Server-side drinking is the reliable path: the client's native
+            // CONSUMABLE use can fail to start/complete on some clients, which
+            // leaves GrimAC simulating the 0.2x slow and flagging NoSlow every
+            // tick. Manual drinking consumes one pint immediately and never
+            // puts the client into a sustained use state.
+            boolean manual = plugin.getConfig().getBoolean("beer.manual-drink", true);
+            BeerUse.Path path = manual ? BeerUse.Path.MANUAL
+                    : BeerUse.pathFor(true, wasConsumable);
+            if (path == BeerUse.Path.MANUAL) {
+                event.setCancelled(true);
+                plugin.beerDrink().manualDrink(player, hand, stack);
+            }
             return;
         }
 
@@ -316,18 +346,76 @@ public final class ItemListener implements Listener {
         player.sendActionBar(message);
     }
 
-    /** Refresh old pints on login so their names and brand models update too. */
+    /** Refresh old pints on login so their names, models and components update. */
     @EventHandler
     public void onJoin(PlayerJoinEvent event) {
-        PlayerInventory inventory = event.getPlayer().getInventory();
+        canonicalizeBeers(event.getPlayer().getInventory());
+        canonicalizeBeers(event.getPlayer().getEnderChest());
+        // A disconnect can leave a client-side glass-bottle cooldown behind.
+        // Clear both the current material group and the legacy custom group so
+        // the first pint after login cannot be refused by the client while
+        // Grim still thinks a use started.
+        event.getPlayer().setCooldown(ItemType.BEER.material(), 0);
+        event.getPlayer().setCooldown(Key.key("guab", "beer"), 0);
+    }
+
+    /** Rebuild every pint on login, matching the old name/model refresh. */
+    private void canonicalizeBeers(Inventory inventory) {
         ItemStack[] contents = inventory.getContents();
         for (int slot = 0; slot < contents.length; slot++) {
             ItemStack item = contents[slot];
-            if (item == null || plugin.items().typeOf(item) != ItemType.BEER) {
-                continue;
+            if (item != null && plugin.items().typeOf(item) == ItemType.BEER) {
+                inventory.setItem(slot, plugin.items().canonicalize(item));
             }
+        }
+    }
+
+    /** Upgrade a pint as soon as it is selected, before the next right-click. */
+    @EventHandler
+    public void onHeld(PlayerItemHeldEvent event) {
+        PlayerInventory inventory = event.getPlayer().getInventory();
+        int slot = event.getNewSlot();
+        ItemStack item = inventory.getItem(slot);
+        if (item != null && (plugin.items().needsBeerUpgrade(item)
+                || plugin.items().needsCanonicalize(item))) {
             inventory.setItem(slot, plugin.items().canonicalize(item));
         }
+    }
+
+    /** Covers pints moved straight into the hand or offhand from a container. */
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onInventoryClick(InventoryClickEvent event) {
+        if (event.getWhoClicked() instanceof Player player) {
+            upgradeBeers(player.getInventory());
+        }
+    }
+
+    private void upgradeBeers(Inventory inventory) {
+        ItemStack[] contents = inventory.getContents();
+        for (int slot = 0; slot < contents.length; slot++) {
+            ItemStack item = contents[slot];
+            if (item != null && (plugin.items().needsBeerUpgrade(item)
+                    || plugin.items().needsCanonicalize(item))) {
+                inventory.setItem(slot, plugin.items().canonicalize(item));
+            }
+        }
+    }
+
+    /**
+     * Interactive blocks keep their own right-click (barrels, chests, doors,
+     * the tap and the menu shelves). A solid wall, table or air click is a
+     * drink for a legacy pint that the client cannot consume.
+     */
+    private boolean blockTakesClick(PlayerInteractEvent event) {
+        if (event.getAction() != Action.RIGHT_CLICK_BLOCK) {
+            return false;
+        }
+        Block block = event.getClickedBlock();
+        if (block == null) {
+            return false;
+        }
+        Material type = block.getType();
+        return type.isInteractable() || type == Material.BARRIER || type == Material.BARREL;
     }
 
     @EventHandler
