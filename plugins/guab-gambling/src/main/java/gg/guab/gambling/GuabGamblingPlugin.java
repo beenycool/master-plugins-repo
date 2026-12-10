@@ -15,6 +15,7 @@ public final class GuabGamblingPlugin extends JavaPlugin {
     private BlackjackGui gui;
     private BlackjackDealer dealer;
     private BlackjackTableView table;
+    private CasinoHub casinoHub;
 
     @Override
     public void onEnable() {
@@ -66,6 +67,11 @@ public final class GuabGamblingPlugin extends JavaPlugin {
         getServer().getPluginManager().registerEvents(new CasinoGuard(venue), this);
         getServer().getPluginManager().registerEvents(dealer, this);
         getServer().getPluginManager().registerEvents(table, this);
+
+        // The tile is optional: if core does not expose the hub service, the
+        // casino commands and the felt table still work exactly as before.
+        this.casinoHub = new CasinoHub(this);
+        this.casinoHub.register();
 
         getServer().getServicesManager().register(
                 HudContextService.class, new CasinoHudContext(this), this, ServicePriority.Normal);
@@ -121,6 +127,10 @@ public final class GuabGamblingPlugin extends JavaPlugin {
 
     @Override
     public void onDisable() {
+        if (casinoHub != null) {
+            casinoHub.unregister();
+            casinoHub = null;
+        }
         if (table != null) {
             table.stop();
             table = null;

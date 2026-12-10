@@ -126,11 +126,11 @@ public final class BlackjackGui implements Listener {
             long bet = screen == Screen.RESULT && blackjack.result(player) != null
                     ? blackjack.result(player).bet()
                     : blackjack.lastBet(player);
-            session = newSession(player, clampBet(bet));
+            session = newSession(player, clampBet(player, bet));
         } else if (screen == Screen.RESULT && blackjack.result(player) != null) {
-            session.bet = clampBet(blackjack.result(player).bet());
+            session.bet = clampBet(player, blackjack.result(player).bet());
         } else if (screen == Screen.BET) {
-            session.bet = clampBet(blackjack.lastBet(player));
+            session.bet = clampBet(player, blackjack.lastBet(player));
         }
         session.screen = screen;
         blackjack.setQuiet(player, true);
@@ -228,6 +228,9 @@ public final class BlackjackGui implements Listener {
         long min = minBet();
         long max = maxBet();
         long balance = blackjack.balance(player);
+        // A bet built before a payout or purchase can be above the current
+        // balance; show the amount that Deal could actually take.
+        session.bet = clampBet(player, session.bet);
         String limit = max > 0 ? min + "–" + max : min + "+";
         Blackjack.Result last = blackjack.result(player);
 
@@ -337,7 +340,7 @@ public final class BlackjackGui implements Listener {
         if (result == null) {
             return;
         }
-        session.bet = clampBet(result.bet());
+        session.bet = clampBet(player, result.bet());
         long balance = blackjack.balance(player);
         long net = result.payout() - result.bet();
 
@@ -386,10 +389,7 @@ public final class BlackjackGui implements Listener {
                 colour = NamedTextColor.RED;
             }
         }
-        int net = 0;
-        long delta = result.payout() - result.bet();
-        net = delta > 0 ? (int) Math.min(Integer.MAX_VALUE, delta)
-                : delta < 0 ? (int) Math.max(Integer.MIN_VALUE, delta) : 0;
+        long net = result.payout() - result.bet();
         return display(material, Component.text(result.outcome(), colour),
                 List.of(
                         LEGACY.deserialize(result.message()),
@@ -474,7 +474,7 @@ public final class BlackjackGui implements Listener {
     }
 
     private static String signed(long amount) {
-        return amount > 0 ? "+" + amount : String.valueOf(amount);
+        return amount > 0 ? "+" + BetInput.format(amount) : BetInput.format(amount);
     }
 
     private void handleClick(Player player, Session session, InventoryClickEvent event) {
@@ -504,8 +504,8 @@ public final class BlackjackGui implements Listener {
         }
         switch (slot) {
             case MIN_SLOT -> session.bet = minBet();
-            case REPEAT_SLOT -> session.bet = clampBet(blackjack.lastBet(player));
-            case ALL_IN_SLOT -> session.bet = clampBet(Math.max(minBet(), blackjack.balance(player)));
+            case REPEAT_SLOT -> session.bet = clampBet(player, blackjack.lastBet(player));
+            case ALL_IN_SLOT -> session.bet = clampBet(player, Math.max(minBet(), blackjack.balance(player)));
             case RESET_SLOT -> session.bet = minBet();
             case DEAL_SLOT -> {
                 click(player);
@@ -584,7 +584,7 @@ public final class BlackjackGui implements Listener {
                     return;
                 }
                 click(player);
-                session.bet = clampBet(result.bet());
+                session.bet = clampBet(player, result.bet());
                 // Clear the previous result first so a rejected start cannot leave
                 // the UI looking at the old hand. Play the failure sound explicitly.
                 blackjack.clearResult(player);
@@ -608,7 +608,7 @@ public final class BlackjackGui implements Listener {
             case CHANGE_BET_SLOT -> {
                 click(player);
                 if (result != null) {
-                    session.bet = clampBet(result.bet());
+                    session.bet = clampBet(player, result.bet());
                 }
                 blackjack.clearResult(player);
                 session.screen = Screen.BET;
@@ -629,13 +629,16 @@ public final class BlackjackGui implements Listener {
 
     private void adjustBet(Player player, Session session, long delta) {
         long next = session.bet + delta;
-        session.bet = clampBet(next);
+        session.bet = clampBet(player, next);
     }
 
-    private long clampBet(long bet) {
-        long floor = minBet();
-        long ceiling = maxBet() > 0 ? maxBet() : Long.MAX_VALUE;
-        return Math.max(floor, Math.min(bet, ceiling));
+    /**
+     * Keeps the chest builder's bet inside the table limits and the player's
+     * actual balance, so repeating a lost stake never shows more than they can
+     * cover before the Deal button rejects it.
+     */
+    private long clampBet(Player player, long bet) {
+        return BetInput.clamp(bet, minBet(), maxBet(), blackjack.balance(player));
     }
 
     private long minBet() {

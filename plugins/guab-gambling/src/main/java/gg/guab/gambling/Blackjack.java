@@ -311,58 +311,66 @@ public final class Blackjack implements Listener {
     }
 
     public boolean start(Player player, long bet) {
+        return startResult(player, bet) == StartResult.ACCEPTED;
+    }
+
+    /**
+     * Starts a hand and reports why it was refused. The dialog uses the reason
+     * for callers that need a reason; gameplay callers keep the boolean wrapper.
+     */
+    StartResult startResult(Player player, long bet) {
         if (player == null || !player.isOnline()) {
-            return false;
+            return StartResult.OFFLINE;
         }
         if (!player.hasPermission("guab.casino.use")) {
             msg(player, "&cYou need guab.casino.use to play blackjack.", NamedTextColor.RED);
-            return false;
+            return StartResult.NO_PERMISSION;
         }
         if (!plugin.getConfig().getBoolean("blackjack.enabled", true)) {
             msg(player, "&cBlackjack is closed.", NamedTextColor.RED);
-            return false;
+            return StartResult.BLACKJACK_CLOSED;
         }
         if (!plugin.config().enabled()) {
             msg(player, "&cThe casino is closed.", NamedTextColor.RED);
-            return false;
+            return StartResult.CASINO_CLOSED;
         }
         if (hands.containsKey(player.getUniqueId())) {
             msg(player, "&eYou already have a hand. Use &f/bj hit&e, &f/bj stand&e or &f/bj double&e.", NamedTextColor.YELLOW);
-            return false;
+            return StartResult.HAND_IN_PLAY;
         }
         if (!atTable(player)) {
             msg(player, "&cSit at the blackjack table in the casino to play.", NamedTextColor.RED);
-            return false;
+            return StartResult.NOT_AT_TABLE;
         }
         if (busyWithOtherActivity(player)) {
             msg(player, "&cFinish what you are doing first.", NamedTextColor.RED);
-            return false;
+            return StartResult.BUSY_ELSEWHERE;
         }
         long min = Math.max(1L, plugin.getConfig().getLong("blackjack.min-bet", 10L));
         long max = plugin.getConfig().getLong("blackjack.max-bet", -1L);
         if (bet <= 0) {
             msg(player, "&cBet a positive number of points.", NamedTextColor.RED);
-            return false;
+            return StartResult.BET_NOT_POSITIVE;
         }
         if (!BetMath.validBet(bet, min, max)) {
             msg(player, "&cBet between &6" + min + "&c and &6" + (max > 0 ? max : "no limit") + "&c points.", NamedTextColor.RED);
-            return false;
+            return StartResult.BET_OUT_OF_RANGE;
         }
         TableSeats seats = plugin.seats();
         if (seats != null && !seats.reserve(player.getUniqueId())) {
             msg(player, "&eEvery seat is taken. Wait for a hand to finish.", NamedTextColor.YELLOW);
-            return false;
+            return StartResult.NO_SEAT;
         }
         PointsService points = points();
         if (points == null) {
             releaseSeat(player.getUniqueId());
             msg(player, "&cThe points ledger is unavailable.", NamedTextColor.RED);
-            return false;
+            return StartResult.NO_LEDGER;
         }
         if (!points.take(player.getUniqueId(), bet, BlackjackReason.BET.reason())) {
             releaseSeat(player.getUniqueId());
             msg(player, "&cYou do not have enough points.", NamedTextColor.RED);
-            return false;
+            return StartResult.INSUFFICIENT_POINTS;
         }
         lastBets.put(player.getUniqueId(), bet);
         Hand hand = new Hand(player.getUniqueId(), player.getName(), bet);
@@ -389,18 +397,18 @@ public final class Blackjack implements Listener {
         if (playerTotal == 21) {
             msg(player, "&6Blackjack!", NamedTextColor.GOLD);
             revealNatural(hand);
-            return true;
+            return StartResult.ACCEPTED;
         }
         // Peek for a dealer natural immediately, as a real table does. Without
         // this the player is invited to hit/double into an already-dead hand.
         if (dealerTotal == 21) {
             msg(player, "&cDealer has blackjack.", NamedTextColor.RED);
             revealNatural(hand);
-            return true;
+            return StartResult.ACCEPTED;
         }
         buttons(player, hand);
         notifyView(player);
-        return true;
+        return StartResult.ACCEPTED;
     }
 
     /**
@@ -788,17 +796,22 @@ public final class Blackjack implements Listener {
         }
         List<String> out = new ArrayList<>(records.size());
         for (HandRecord record : records) {
-            int net = 0;
-            if (record.payout() > record.bet()) {
-                net = (int) Math.min(Integer.MAX_VALUE, record.payout() - record.bet());
-            } else if (record.payout() < record.bet()) {
-                net = (int) Math.max(Integer.MIN_VALUE, record.payout() - record.bet());
-            }
-            String colour = net > 0 ? "&a" : net < 0 ? "&c" : "&7";
-            String sign = net > 0 ? "+" : "";
-            out.add("&6" + record.outcome() + " &7· bet &f" + record.bet() + " &7· " + colour + sign + net);
+            out.add(historyLine(record.outcome(), record.bet(), record.payout()));
         }
         return out;
+    }
+
+    /**
+     * One history line. The net stays a {@code long} and is grouped: a hand can
+     * win or lose more than an int can hold, so the old int clamp lied about
+     * what the ledger actually did.
+     */
+    static String historyLine(String outcome, long bet, long payout) {
+        long net = payout - bet;
+        String colour = net > 0 ? "&a" : net < 0 ? "&c" : "&7";
+        String sign = net > 0 ? "+" : "";
+        return "&6" + outcome + " &7· bet &f" + BetInput.format(bet)
+                + " &7· " + colour + sign + BetInput.format(net);
     }
 
     private void buttons(Player player, Hand hand) {
@@ -959,6 +972,33 @@ public final class Blackjack implements Listener {
     }
 
     private record HandRecord(String outcome, long bet, long payout, long at) {
+    }
+
+    /** Why a hand started or was refused. */
+    enum StartResult {
+        ACCEPTED("accepted"),
+        OFFLINE("player is offline"),
+        NO_PERMISSION("missing guab.casino.use"),
+        BLACKJACK_CLOSED("blackjack is disabled"),
+        CASINO_CLOSED("casino is closed"),
+        HAND_IN_PLAY("hand already in play"),
+        NOT_AT_TABLE("not at the table"),
+        BUSY_ELSEWHERE("busy with another activity"),
+        BET_NOT_POSITIVE("bet is not positive"),
+        BET_OUT_OF_RANGE("bet is outside the table limits"),
+        NO_SEAT("no seat available"),
+        NO_LEDGER("points ledger unavailable"),
+        INSUFFICIENT_POINTS("not enough points");
+
+        private final String reason;
+
+        StartResult(String reason) {
+            this.reason = reason;
+        }
+
+        String reason() {
+            return reason;
+        }
     }
 
     private static final class Hand {

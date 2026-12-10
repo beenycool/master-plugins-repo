@@ -19,15 +19,19 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
  * The compact bet dialog behind the default right-click on the dealer or seat.
- * No chest filler: a single number-range slider, three quick bets and Deal.
+ * A labelled number-range slider, an optional exact text field for stakes above
+ * the float slider's ceiling, three quick bets and Deal.
  */
 public final class BlackjackBetDialog {
 
     private static final Component TITLE = Component.text("Blackjack · Table", NamedTextColor.GOLD);
+    private static final String SLIDER_INPUT = "bet";
+    private static final String EXACT_INPUT = "exact";
 
     private final GuabGamblingPlugin plugin;
     private final Blackjack blackjack;
@@ -42,30 +46,67 @@ public final class BlackjackBetDialog {
     }
 
     private void open(Player player, long preferred) {
+        open(player, preferred, "");
+    }
+
+    private void open(Player player, long preferred, String exactText) {
         long min = minBet();
         long max = maxBet();
         long balance = blackjack.balance(player);
-        if (!BetInput.canBet(min, max, balance)) {
-            player.sendMessage(Component.text("[Blackjack] ", NamedTextColor.RED)
-                    .append(Component.text("You need at least " + min + " points to sit down.",
-                            NamedTextColor.GRAY)));
+        long floor = BetInput.floor(min);
+        if (!BetInput.limitsUsable(min, max)) {
+            error(player, "The table limits are unusable. Tell an admin.");
             return;
         }
-        String limit = max > 0 ? min + "–" + max : min + "+";
+        if (balance < floor) {
+            error(player, "You need at least " + BetInput.format(floor)
+                    + " points to sit down (balance " + BetInput.format(balance) + ").");
+            return;
+        }
+        long sliderTop = Math.min(BetInput.SLIDER_CEILING, BetInput.ceiling(max, balance));
+        long initial = BetInput.clamp(preferred, min, max, balance);
+        boolean sliderAvailable = floor <= BetInput.SLIDER_CEILING;
+        String exactInitial = exactText != null && !exactText.isBlank()
+                ? exactText
+                : (!sliderAvailable || initial > sliderTop ? Long.toString(initial) : "");
+        String limit = max > 0
+                ? BetInput.format(floor) + "–" + BetInput.format(max)
+                : BetInput.format(floor) + "+";
 
         ActionButton last = quickBet("Last bet", blackjack.lastBet(player), min, max, balance);
-        ActionButton floor = quickBet("Min", min, min, max, balance);
+        ActionButton smallest = quickBet("Min", floor, min, max, balance);
         ActionButton allIn = quickBet("All in", balance, min, max, balance);
 
         ActionButton deal = ActionButton.builder(Component.text("Deal", NamedTextColor.GREEN))
                 .width(110)
-                .tooltip(Component.text("Start the hand at the slider amount", NamedTextColor.GRAY))
+                .tooltip(Component.text("Start the hand at the slider or exact bet", NamedTextColor.GRAY))
                 .action(DialogAction.customClick(
                         (DialogResponseView response, Audience audience) -> {
                             if (!(audience instanceof Player clicker)) {
                                 return;
                             }
-                            long bet = BetInput.fromFloat(response.getFloat("bet"), min, max, balance);
+                            Float slider = response.getFloat(SLIDER_INPUT);
+                            String exact = response.getText(EXACT_INPUT);
+                            // Read the limits and balance again at click time: the
+                            // dialog can sit open while the ledger or config moves.
+                            long clickMin = minBet();
+                            long clickMax = maxBet();
+                            long clickBalance = blackjack.balance(clicker);
+                            BetInput.Choice choice = BetInput.choose(
+                                    exact, slider, clickMin, clickMax, clickBalance);
+                            if (!choice.valid()) {
+                                error(clicker, choice.error());
+                                long fallback = BetInput.fromFloat(slider, clickMin, clickMax, clickBalance);
+                                plugin.getServer().getScheduler().runTask(plugin, () -> {
+                                    // Keep the table screen close at hand and keep
+                                    // the mistyped exact bet so it can be corrected.
+                                    if (readyAtTable(clicker)) {
+                                        open(clicker, fallback, exact);
+                                    }
+                                });
+                                return;
+                            }
+                            long bet = choice.bet();
                             plugin.getServer().getScheduler().runTask(plugin, () -> {
                                 // The dialog can outlive the walk back to spawn:
                                 // re-check the table before taking the stake.
@@ -85,46 +126,71 @@ public final class BlackjackBetDialog {
                         options()))
                 .build();
 
+        List<DialogBody> body = new ArrayList<>();
+        body.add(DialogBody.item(chipItem())
+                .description(DialogBody.plainMessage(
+                        Component.text("Every chip is a Guab point.", NamedTextColor.GRAY)))
+                .showTooltip(false)
+                .width(20)
+                .height(20)
+                .build());
+        body.add(DialogBody.plainMessage(Component.text(
+                "Blackjack pays 3:2. Dealer stands on 17.", NamedTextColor.GRAY), 260));
+        body.add(DialogBody.plainMessage(Component.text(
+                "Bet " + limit + " points · balance " + BetInput.format(balance) + " points.",
+                NamedTextColor.WHITE), 260));
+        if (!sliderAvailable) {
+            body.add(DialogBody.plainMessage(Component.text(
+                    "The minimum is above the slider limit — type the exact bet.",
+                    NamedTextColor.YELLOW), 260));
+        } else if (BetInput.ceiling(max, balance) > BetInput.SLIDER_CEILING) {
+            body.add(DialogBody.plainMessage(Component.text(
+                    "The slider stops at " + BetInput.format(BetInput.SLIDER_CEILING)
+                            + " — type a bigger exact bet below.",
+                    NamedTextColor.GRAY), 260));
+        }
+        body.add(DialogBody.plainMessage(Component.text(
+                "An exact bet overrides the slider. Leave it blank to use the slider.",
+                NamedTextColor.DARK_GRAY), 260));
+
+        List<DialogInput> inputs = new ArrayList<>();
+        if (sliderAvailable) {
+            inputs.add(DialogInput.numberRange(SLIDER_INPUT, Component.text("Bet"), (float) floor,
+                            BetInput.sliderMax(min, max, balance))
+                    .width(220)
+                    .initial(BetInput.initial(preferred, min, max, balance))
+                    .step(1.0f)
+                    // The first %s is the label, the second is the value.
+                    .labelFormat("%s: %s points")
+                    .build());
+        }
+        inputs.add(DialogInput.text(EXACT_INPUT, Component.text("Exact bet (optional)"))
+                .width(220)
+                // 19 digits plus the six commas of a grouped Long.MAX_VALUE.
+                .maxLength(25)
+                .initial(exactInitial)
+                .build());
+
         DialogBase base = DialogBase.builder(TITLE)
                 .externalTitle(Component.text("Blackjack", NamedTextColor.GOLD))
                 .canCloseWithEscape(true)
                 .pause(false)
                 .afterAction(DialogBase.DialogAfterAction.CLOSE)
-                .body(List.of(
-                        DialogBody.item(chipItem())
-                                .description(DialogBody.plainMessage(
-                                        Component.text("Every chip is a Guab point.", NamedTextColor.GRAY)))
-                                .showTooltip(false)
-                                .width(20)
-                                .height(20)
-                                .build(),
-                        DialogBody.plainMessage(Component.text(
-                                "Blackjack pays 3:2. Dealer stands on 17.", NamedTextColor.GRAY), 260),
-                        DialogBody.plainMessage(Component.text(
-                                "Bet " + limit + " · balance " + balance + " points.",
-                                NamedTextColor.WHITE), 260)))
-                .inputs(List.of(
-                        DialogInput.numberRange("bet", Component.text("Your bet"), (float) min,
-                                        BetInput.sliderMax(min, max, balance))
-                                .width(220)
-                                .initial(BetInput.initial(preferred, min, max, balance))
-                                .step(1.0f)
-                                .labelFormat("Bet: %s")
-                                .build()))
+                .body(body)
+                .inputs(inputs)
                 .build();
 
         Dialog dialog = Dialog.create(factory -> factory.empty()
                 .base(base)
-                .type(DialogType.multiAction(List.of(last, floor, allIn, deal), close, 2)));
+                .type(DialogType.multiAction(List.of(last, smallest, allIn, deal), close, 2)));
         player.showDialog(dialog);
     }
 
     private ActionButton quickBet(String label, long preferred, long min, long max, long balance) {
-        long target = Math.min(BetInput.SLIDER_CEILING,
-                BetInput.clamp(preferred, min, max, balance));
+        long target = BetInput.clamp(preferred, min, max, balance);
         return ActionButton.builder(Component.text(label, NamedTextColor.GOLD))
                 .width(110)
-                .tooltip(Component.text("Bet " + target + " points", NamedTextColor.GRAY))
+                .tooltip(Component.text("Bet " + BetInput.format(target) + " points", NamedTextColor.GRAY))
                 .action(DialogAction.customClick(
                         (DialogResponseView response, Audience audience) -> {
                             if (audience instanceof Player clicker) {
@@ -171,17 +237,19 @@ public final class BlackjackBetDialog {
             return false;
         }
         if (!blackjack.atTable(player)) {
-            player.sendMessage(Component.text("[Blackjack] ", NamedTextColor.RED)
-                    .append(Component.text("Sit at the blackjack table in the casino to play.",
-                            NamedTextColor.GRAY)));
+            error(player, "Sit at the blackjack table in the casino to play.");
             return false;
         }
         if (!blackjack.canStartAtTable(player)) {
-            player.sendMessage(Component.text("[Blackjack] ", NamedTextColor.RED)
-                    .append(Component.text("Finish what you are doing first.", NamedTextColor.GRAY)));
+            error(player, "Finish what you are doing first.");
             return false;
         }
         return true;
+    }
+
+    private void error(Player player, String message) {
+        player.sendMessage(Component.text("[Blackjack] ", NamedTextColor.RED)
+                .append(Component.text(message, NamedTextColor.GRAY)));
     }
 
     private long minBet() {

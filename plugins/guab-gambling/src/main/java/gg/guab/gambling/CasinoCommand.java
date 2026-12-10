@@ -67,7 +67,7 @@ public final class CasinoCommand implements CommandExecutor, TabCompleter {
         }
         boolean allowed = plugin.config().enabled() || (adminOverride && player.hasPermission("guab.casino.admin"));
         if (!allowed) {
-            error(sender, "The casino is closed. An admin can open it with event.enabled in the config.");
+            error(sender, "The casino is closed tonight.");
             return;
         }
         Location spawn = plugin.venue().spawn();
