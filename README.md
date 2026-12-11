@@ -118,10 +118,10 @@ rolling `deploy-latest` release of the jars; it does not touch the live server.
 
 ## Rickroll
 
-`GuabRickroll` marks blocks with `/rickroll setblock`. Stepping on one has a **5% chance** (`chance: 0.05`) of sending the player to a hidden cinema for the video and song. While it plays, the lyrics appear above the hotbar and a pink boss bar counts down the song. Use `/rickroll test` to rickroll yourself, or `/rickroll test <player>` as staff.
+`GuabRickroll` marks blocks with `/rickroll setblock`. Stepping on one has a **5% chance** (`chance: 0.05`) of sending the player to a hidden cinema for the video and song. While it plays, the lyrics appear above the hotbar and a pink boss bar counts down the song. Staff can use `/rickroll test` to rickroll themselves or `/rickroll test <player>`; explicit show starts need `guab.rickroll.admin` and are refused while another activity owns the player.
 
 - **Commands.** `/rickroll setblock|remove|test [player]|stop [player|all]|stopall|pause|resume|status [player]|pack [player]|verify|reload`. `/rickroll stop` lets a victim end their own show without staff; `/rickroll status` shows the chance, cooldown, pack id/hash and the caller's opt-out/reduced-motion state. `/rickroll pack [player]` re-requests the pack, and `/rickroll verify` checks every frame model/texture, duration, SHA-1, sound event and the live screen.
-- **Pause and opt-out.** `/rickroll pause` stops natural triggers while leaving `/rickroll test` available; `/rickroll resume` re-enables them. Players can use `/settings` (or `/hud rickroll on|off`) to opt out of natural triggers, and `/hud rickroll-motion on|off` for reduced motion, which keeps the film and lyrics but skips the camera dolly and flashing effects. Staff tests still work on opted-out players.
+- **Pause and opt-out.** `/rickroll pause` stops natural triggers while leaving staff `/rickroll test` available; `/rickroll resume` re-enables them. Players can use `/settings` (or `/hud rickroll on|off`) to opt out of natural triggers, and `/hud rickroll-motion on|off` for reduced motion, which keeps the film and lyrics but skips the camera dolly and flashing effects. Staff tests still work on opted-out players.
 - **When it can fire.** Natural triggers are suppressed by the shared `ActivityService`: casino tables, Creeper PvP and the cinema all hold a lease, so a player is left alone while any of them owns them. The cinema holds a `CINEMA` lease for the whole show, which also hides the HUD sidebar/nametag and stands the kill plane down. Spectators and creative players, the join/teleport grace period, the pause switch and the player's opt-out are separate checks. `trigger.ignore-worlds` is a deprecated fallback (empty by default); activity state is authoritative.
 - **Pack handshake.** The server also serves `guab-items.zip`, so pack status events are UUID-scoped: only the UUID most recently requested for that player is accepted. Status events from the items pack are ignored instead of being mistaken for the rickroll pack.
 - **Pack decline and retries.** If the client declines the show pack, the player gets a spoiler-free, rate-limited chat reminder: `[Cinema] The show pack was declined. Download it to watch the screen. [Download show pack]`. The button re-requests the pack. `pack.remind-on-decline: true` (default) enables the reminder; `pack.decline-retries` (default `2`, clamped `0`–`5`) and `pack.decline-retry-seconds` (default `10`, clamped `1`–`60`) drive automatic re-requests. When the retries are used up, or the `pack.timeout-seconds` wait (default `180`) expires, the show continues on the fallback screen instead of waiting forever.
@@ -198,7 +198,7 @@ radius, wind-up), `inspect.*` (range, refresh) and `cooldowns.*`.
 - Staff with `guab.points.admin` can use `/points set|add|take <player> <amount>` and `/points reset <player|all>`. A reset first shows a 30-second `[Confirm]`/`[Cancel]` prompt instead of wiping a balance immediately.
 - Every staff mutation, payment and reset is written to the server log with an `[audit]` prefix, including the actor and the before/after balance.
 - `/guabcore save|status|reload` (alias `/gcore`) needs `guab.core.admin`. `save` flushes points, stats, player preferences and points history immediately; `status` reports the ledger, stat player count, save interval, HUD state and Vault; `reload` reapplies dynamic config and restarts the save timer. HUD `enabled` and `update-ticks` changes still need a restart; sidebar lines, tab text, area/arrival labels and welcome messages apply on reload.
-- `/hud` (alias `/sidebar`) with no arguments still flips the sidebar. `/hud [sidebar|tab|nametag|sounds|actionbar|titles|rickroll-motion|rickroll] [on|off|toggle]` toggles one HUD or feedback channel; `/settings` (aliases `/prefs`, `/preferences`) opens the split settings menu; `/settings summary` prints the old clickable summary. The `/guab` Services tile opens a Profile/Settings landing page; Settings opens the same menu. Preferences are stored per player and survive relogs.
+- `/hud` (alias `/sidebar`) with no arguments still flips the sidebar. `/hud [sidebar|tab|nametag|sounds|actionbar|titles|rickroll-motion|rickroll] [on|off|toggle]` toggles one HUD or feedback channel; `/settings` (aliases `/prefs`, `/preferences`) opens the full settings page; `/settings summary` prints the old clickable summary. The `/guab` Services tile opens a Profile/Settings landing page; Settings opens the all-in-one page. Preferences are stored per player and survive relogs.
 - Hiding the sidebar leaves the nametag balance in place. `rickroll` opts out of natural rickrolls and `rickroll-motion` enables reduced motion; both default to off.
 - `/stats [player]` (aliases `/tracker`, `/records`) shows deaths, void deaths, kills and rickrolls, and `/stats top [metric] [count]` shows a leaderboard (count tab completion offers 5/10/15/20, clamped to 1–20). Your own stats need `guab.stats.use`; other players and leaderboards need `guab.stats.others`.
 - `/spawn` (aliases `/sp`, `/lobby`) teleports to the configured spawn; `/guab` (aliases `/menu`, `/hub`) opens the travel menu. Spawn needs `guab.spawn.use`; the menu needs `guab.menu.use`.
@@ -212,7 +212,7 @@ radius, wind-up), `inspect.*` (range, refresh) and `cooldowns.*`.
 `GuabCore` owns `/guab` (aliases `/menu`, `/hub`). It opens a four-button travel menu: **Pub**, **Creeper PvP**, **Services** and **Spleens**. Core owns Services and Spleens; `guab-items` registers Pub and `guab-minigames` Creeper PvP through the shared `HubService`. The Casino tile is retired with the venue (`guab-gambling` registers it only when `hub.tile: true`). A disabled plugin simply drops its button instead of leaving a dead one.
 
 - **Act, then travel if needed.** Pub opens SShop's `/shop` from wherever you are and never teleports; Creeper joins or leaves the pit. Venue buttons carry live state in their tooltips, not in their labels.
-- **Services.** **Profile** merges points, balance/rank, combat counters, pub records and marriage status into one read-only page. **Settings** splits into **Display** (sidebar, tab list, nametag points, action bar, arrival titles) and **Feedback** (sounds, rickroll reduced motion, rickroll opt-out), each with Save and Cancel.
+- **Services.** **Profile** merges points, balance/rank, combat counters, pub records and marriage status into one read-only page. **Settings** shows all eight toggles on one page (sidebar, tab list, nametag points, action bar, arrival titles, sounds, rickroll reduced motion, rickroll opt-out) with Save and Cancel.
 - **Spleens.** The Spleens tile links the third-party plugins: **Shop** (`/shop`, including the Engagement Ring), **Roulette** (`/sroulette open`), **Parkour** (`/sparkour list`) and **Plinko help** for `splinko.admin`; the Plinko/baccarat/roulette boards themselves stay physical in the casino.
 - **Shortcuts.** `/guab <tile>` jumps straight to a tile and tab completion lists the visible ids (`pub`, `creeper`, `services`, `spleens`). The whole menu needs `guab.menu.use`.
 - **Safety.** `/guab` never yanks you out of a live pit, blackjack hand, cinema show or wedding; the relevant button becomes **Leave** or **Resume** instead.
@@ -367,6 +367,9 @@ only replace the `guab-*` jars and leave these alone.
   The square border is clamped to 16–1024 blocks (96 by default), hard
   difficulty, no structures, no natural mobs, block drops off, keep-inventory
   from `battlepit.keep-inventory` (true by default) and immediate respawn.
+  Leaving the pit drops you 2–3 blocks outside the border on scanned safe ground
+  (falling back to `battlepit.exit` over ocean/void), and an invisible barrier at
+  `creeper.floor-depth` (32 blocks below the anchor) stops falls through the floor.
   Explosions and water behave normally, so craters are real. The validated land
   centre is kept as an explicit anchor for status and the world spawn.
 - **Spawning.** `/battlepit join` picks a random safe surface spot in the inner
@@ -380,7 +383,7 @@ only replace the `guab-*` jars and leave these alone.
   state, kit or combat, and `/pit leave` returns them. Changing a fighter's
   gamemode mid-session converts Spectator staff into a watcher and ejects any
   other mode change.
-- **Scoring.** Kills pay **50**, deaths cost **25**, and the action bar carries
+- **Scoring.** Kills pay **up to 50**, taken from what the victim actually loses (a zero-balance victim pays no kill reward), deaths cost **25**, and the action bar carries
   the current streak, fighter count and shield time. Kills broadcast the weapon
   (`bow`, `creeper`, `tnt`, `explosion` or the held item) and pay bounties on top.
   `/battlepit status` shows the world, border, **centre and biome**, anchor, exit,
@@ -488,7 +491,7 @@ noted in its section above).
 | `/points` | `/guabpoints`, `/bal`, `/balance` | core | Balance, top, history, pay and staff set/add/take/reset |
 | `/top` | `/pointstop`, `/pointleaderboard` | core | Points leaderboard |
 | `/hud` | `/sidebar` | core | Toggle the sidebar or one HUD/feedback preference |
-| `/settings` | `/prefs`, `/preferences` | core | Open the split settings menu (`summary` for chat) |
+| `/settings` | `/prefs`, `/preferences` | core | Open all settings on one page (`summary` for chat) |
 | `/stats` | `/tracker`, `/records` | core | Player stats and leaderboards |
 | `/spawn` | `/sp`, `/lobby` | core | Teleport to spawn |
 | `/guab` | `/menu`, `/hub` | core | Open the travel menu or jump to a tile (Pub, Creeper PvP, Services, Spleens) |

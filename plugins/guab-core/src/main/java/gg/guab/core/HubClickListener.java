@@ -9,8 +9,6 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.server.PluginDisableEvent;
 
 import java.util.Optional;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * The single custom-click listener for the core hub. Only {@code guab:hub}
@@ -18,11 +16,9 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 final class HubClickListener implements Listener {
 
-    private static final int WARN_LIMIT = 256;
-
     private final GuabCorePlugin plugin;
     private final HubService hub;
-    private final Set<String> warned = ConcurrentHashMap.newKeySet();
+    private final PlayerWarningLimiter warnings = new PlayerWarningLimiter();
 
     HubClickListener(GuabCorePlugin plugin, HubService hub) {
         this.plugin = plugin;
@@ -41,9 +37,16 @@ final class HubClickListener implements Listener {
         if (player == null) {
             return;
         }
+        // Paper fires this event for any client-sent guab:* click, so the
+        // permission is re-checked here as well as in HubService.activate.
+        if (!player.hasPermission(HubService.PERMISSION)) {
+            warn(player, "Ignored a hub click for " + player.getUniqueId()
+                    + " without " + HubService.PERMISSION + ".");
+            return;
+        }
         Optional<HubPayload.Data> payload = HubPayload.decode(event.getTag());
         if (payload.isEmpty()) {
-            warnOnce("malformed:" + rawTag(event), "Ignored a malformed hub click.");
+            warn(player, "Ignored a malformed hub click.");
             return;
         }
         HubPayload.Data data = payload.get();
@@ -64,20 +67,22 @@ final class HubClickListener implements Listener {
         if (!player.isOnline()) {
             return;
         }
+        if (!player.hasPermission(HubService.PERMISSION)) {
+            warn(player, "Ignored a hub click for " + player.getUniqueId()
+                    + " without " + HubService.PERMISSION + ".");
+            return;
+        }
         if (data.action() != null && !data.action().equals("open")) {
-            warnOnce("action:" + data.action(),
-                    "Ignored a hub click with unknown action '" + data.action() + "'.");
+            warn(player, "Ignored a hub click with unknown action '" + data.action() + "'.");
             return;
         }
         Optional<HubTile> tile = hub.tile(player, data.tile());
         if (tile.isEmpty()) {
-            warnOnce("tile:" + data.tile(),
-                    "Ignored a hub click for unavailable tile '" + data.tile() + "'.");
+            warn(player, "Ignored a hub click for unavailable tile '" + data.tile() + "'.");
             return;
         }
         if (!(tile.get().action() instanceof HubAction.Core)) {
-            warnOnce("route:" + data.tile(),
-                    "Ignored a hub click for feature tile '" + data.tile() + "'.");
+            warn(player, "Ignored a hub click for feature tile '" + data.tile() + "'.");
             return;
         }
         hub.activate(player, tile.get());
@@ -88,21 +93,15 @@ final class HubClickListener implements Listener {
                 ? connection.getPlayer() : null;
     }
 
-    private void warnOnce(String key, String message) {
-        if (warned.size() >= WARN_LIMIT) {
-            warned.clear();
-        }
-        if (warned.add(key)) {
+    /**
+     * One WARNING per player per minute; repeats go to FINE so a forged-click
+     * loop cannot flood the server log.
+     */
+    private void warn(Player player, String message) {
+        if (warnings.shouldWarn(player.getUniqueId(), System.currentTimeMillis())) {
             plugin.getLogger().warning(message);
-        }
-    }
-
-    private static String rawTag(PlayerCustomClickEvent event) {
-        try {
-            String raw = event.getTag() == null ? "<none>" : event.getTag().string();
-            return raw.length() > 120 ? raw.substring(0, 120) : raw;
-        } catch (RuntimeException exception) {
-            return "<unreadable>";
+        } else {
+            plugin.getLogger().fine(message);
         }
     }
 }

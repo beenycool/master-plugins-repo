@@ -1,5 +1,6 @@
 package gg.guab.items;
 
+import gg.guab.core.ActivityService;
 import gg.guab.core.HudChannel;
 import net.kyori.adventure.key.Key;
 import net.kyori.adventure.text.Component;
@@ -145,6 +146,13 @@ public final class ItemListener implements Listener {
             actionBar(player, Component.text("You cannot use Guab items.", NamedTextColor.RED));
             return;
         }
+        // A venue that owns the player (battle pit, cinema, casino table or
+        // wedding) also suppresses the Gale Charge. Resolve the service
+        // null-safely so an older core without ActivityService still works.
+        if (type == ItemType.WIND_CHARGE && suppressesPranks(player)) {
+            actionBar(player, Component.text("The gale fizzles out here.", NamedTextColor.GRAY));
+            return;
+        }
 
         long remaining = plugin.cooldowns().remainingMillis(player.getUniqueId(), type);
         if (remaining > 0L) {
@@ -179,8 +187,15 @@ public final class ItemListener implements Listener {
         player.setFallDistance(0.0f);
 
         double radiusSquared = config.windChargeRadius() * config.windChargeRadius();
+        ActivityService activity = activityService();
         for (Player nearby : player.getWorld().getPlayers()) {
             if (nearby.equals(player) || nearby.getGameMode() == GameMode.SPECTATOR) {
+                continue;
+            }
+            // Do not shove a player out of a live minigame, cinema show, casino
+            // hand or wedding; those activities ask prank effects to stay away.
+            if (activity != null && activity.suppresses(nearby.getUniqueId(),
+                    ActivityService.ActivityFlags::suppressPranks)) {
                 continue;
             }
             if (player.getLocation().distanceSquared(nearby.getLocation()) > radiusSquared) {
@@ -346,6 +361,21 @@ public final class ItemListener implements Listener {
         player.sendActionBar(message);
     }
 
+    /** Null-safe resolve; an older or half-disabled core just leaves pranks alone. */
+    private ActivityService activityService() {
+        try {
+            return Bukkit.getServicesManager().load(ActivityService.class);
+        } catch (RuntimeException exception) {
+            return null;
+        }
+    }
+
+    private boolean suppressesPranks(Player player) {
+        ActivityService activity = activityService();
+        return activity != null && activity.suppresses(player.getUniqueId(),
+                ActivityService.ActivityFlags::suppressPranks);
+    }
+
     /** Refresh old pints on login so their names, models and components update. */
     @EventHandler
     public void onJoin(PlayerJoinEvent event) {
@@ -423,7 +453,11 @@ public final class ItemListener implements Listener {
         UUID id = event.getPlayer().getUniqueId();
         removeModifier(event.getPlayer(), windFallKey);
         removeModifier(event.getPlayer(), cloudFallKey);
-        plugin.cooldowns().clear(id);
+        // Keep the server-side gadget and beer cooldowns across a reconnect:
+        // clearing them let a relog skip the Wind Charge/Cloud Step cooldown
+        // and the pint cooldown. Expired entries fall out lazily on the next
+        // use. Banked Cloud Step charges are still dropped so feathers cannot
+        // become persistent flight.
         cloudStep.clear(id);
         windFallUntil.remove(id);
         cloudFallUntil.remove(id);

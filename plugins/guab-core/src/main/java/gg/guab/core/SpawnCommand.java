@@ -24,10 +24,13 @@ public final class SpawnCommand implements CommandExecutor, TabCompleter {
 
     private final GuabCorePlugin plugin;
     private final PlayerPreferencesStore preferences;
+    private final ActivityService activity;
 
-    public SpawnCommand(GuabCorePlugin plugin, PlayerPreferencesStore preferences) {
+    public SpawnCommand(GuabCorePlugin plugin, PlayerPreferencesStore preferences,
+                        ActivityService activity) {
         this.plugin = plugin;
         this.preferences = preferences;
+        this.activity = activity;
     }
 
     @Override
@@ -38,6 +41,12 @@ public final class SpawnCommand implements CommandExecutor, TabCompleter {
         }
         if (!player.hasPermission("guab.spawn.use")) {
             error(sender, "You need guab.spawn.use to teleport.");
+            return true;
+        }
+        // Do not yank a player out of a live pit, casino hand, cinema show or
+        // wedding: the activity owner cleans up when its game ends.
+        if (activity != null && activity.engaged(player.getUniqueId())) {
+            error(sender, "Finish your current game first; spawn can wait.");
             return true;
         }
         Location target = location();

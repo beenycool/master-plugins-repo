@@ -25,7 +25,11 @@ public final class PointsStore implements PointsService {
 
     private final Path file;
     private final Map<UUID, Long> balances = new ConcurrentHashMap<>();
-    private final Object writeLock = new Object();
+    /**
+     * Guards the snapshot and the file write together. Package-private so the
+     * concurrency test can hold it and prove the snapshot is taken inside it.
+     */
+    final Object writeLock = new Object();
     private volatile boolean loadFailed;
     private volatile String loadError;
 
@@ -225,22 +229,29 @@ public final class PointsStore implements PointsService {
         return balances.size();
     }
 
-    /** Write a snapshot to disk. Safe to call from an async task. */
+    /**
+     * Write a snapshot to disk. Safe to call from an async task.
+     *
+     * <p>The snapshot and the write share {@link #writeLock}, so two saves can
+     * never interleave: an older async save cannot overwrite a newer
+     * {@code /guabcore save} or the shutdown save, and the final save waits for
+     * the async writer instead of racing it.</p>
+     */
     public void save() {
-        Map<UUID, Long> snapshot = new HashMap<>(balances);
-        if (loadFailed && snapshot.isEmpty()) {
-            throw new IllegalStateException("Refusing to overwrite unreadable "
-                    + file.getFileName() + ": " + loadError);
-        }
-        YamlConfiguration yaml = new YamlConfiguration();
-        if (snapshot.isEmpty()) {
-            yaml.createSection("players");
-        } else {
-            for (Map.Entry<UUID, Long> entry : snapshot.entrySet()) {
-                yaml.set("players." + entry.getKey(), entry.getValue());
-            }
-        }
         synchronized (writeLock) {
+            Map<UUID, Long> snapshot = new HashMap<>(balances);
+            if (loadFailed && snapshot.isEmpty()) {
+                throw new IllegalStateException("Refusing to overwrite unreadable "
+                        + file.getFileName() + ": " + loadError);
+            }
+            YamlConfiguration yaml = new YamlConfiguration();
+            if (snapshot.isEmpty()) {
+                yaml.createSection("players");
+            } else {
+                for (Map.Entry<UUID, Long> entry : snapshot.entrySet()) {
+                    yaml.set("players." + entry.getKey(), entry.getValue());
+                }
+            }
             try {
                 if (file.getParent() != null) {
                     Files.createDirectories(file.getParent());

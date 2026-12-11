@@ -14,7 +14,6 @@ import org.bukkit.inventory.meta.SkullMeta;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -55,11 +54,6 @@ final class ProfileDialog {
         // One compact identity row: head, name and rank together.
         body.add(GuabDialogs.item(head(player), identity(player, rank)));
         body.add(GuabDialogs.plain(headline(balance)));
-
-        Component top = topLine(points == null ? List.of() : points.top(3));
-        if (top != null) {
-            body.add(GuabDialogs.plain(top));
-        }
 
         body.add(GuabDialogs.plain(counters(kills, deaths, voidDeaths, rickrolls)));
 
@@ -150,22 +144,6 @@ final class ProfileDialog {
                     .append(line.decoration(TextDecoration.BOLD, false));
         }
         return block;
-    }
-
-    private Component topLine(List<Map.Entry<UUID, Long>> top) {
-        if (top == null || top.isEmpty()) {
-            return null;
-        }
-        List<Component> parts = new ArrayList<>();
-        int index = 1;
-        for (Map.Entry<UUID, Long> entry : top) {
-            parts.add(Component.text("#" + index + " ", NamedTextColor.GRAY)
-                    .append(Component.text(name(entry.getKey()), NamedTextColor.WHITE))
-                    .append(Component.text(" " + number(entry.getValue()),
-                            NamedTextColor.GOLD)));
-            index++;
-        }
-        return GuabDialogs.join(parts);
     }
 
     private String name(UUID player) {

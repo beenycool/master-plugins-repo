@@ -16,12 +16,18 @@ hub:
 # and walk a player to the first seat. Only blackjack.enabled gates the table.
 blackjack:
   enabled: true
+  # Bets below one point are clamped up to one.
   min-bet: 10
-  # -1 means no upper limit.
+  # -1 means no upper limit. A value below min-bet is clamped up to min-bet.
   max-bet: -1
+  # The dealer draws until this total; clamped to 17-21.
   dealer-stands-on: 17
+  # 1.5 pays 3:2. A natural's bonus is floored, so an odd stake cannot gain a
+  # half point.
   blackjack-payout: 1.5
+  # Seconds before an idle hand stands automatically; clamped to 10-600.
   timeout-seconds: 120
+  # Decks in the shoe; clamped to 1-8.
   decks: 6
   # Physical felt table. The curve serves up to three player positions.
   table:

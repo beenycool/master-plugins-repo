@@ -69,6 +69,7 @@ public final class PitStatsStore {
                     Bounty bounty = new Bounty(id);
                     bounty.name = entry.getString("name", "unknown");
                     bounty.amount = amount;
+                    bounty.placer = parseUuid(entry.getString("placer"));
                     bounties.put(id, bounty);
                 } catch (IllegalArgumentException ignored) {
                     // Skip malformed UUIDs instead of failing startup.
@@ -168,14 +169,38 @@ public final class PitStatsStore {
     }
 
     /** Adds to the target's existing bounty and returns the new total. */
-    public long addBounty(UUID target, String name, long amount) {
+    public long addBounty(UUID target, String name, long amount, UUID placer) {
         Bounty bounty = bounties.computeIfAbsent(target, Bounty::new);
         if (name != null && !name.isBlank()) {
             bounty.name = name;
         }
+        if (placer != null) {
+            // The most recent placer is the one that could otherwise kill the
+            // target and refund themselves. Legacy records keep a null placer.
+            bounty.placer = placer;
+        }
         bounty.amount = Math.max(0L, bounty.amount + Math.max(0L, amount));
         dirty = true;
         return bounty.amount;
+    }
+
+    /**
+     * Pure self-claim rule: a bounty pays everybody except the player who
+     * placed it. Legacy bounties with no recorded placer stay claimable.
+     */
+    public static boolean claimableBy(UUID placer, UUID killer) {
+        return placer == null || !placer.equals(killer);
+    }
+
+    private static UUID parseUuid(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        try {
+            return UUID.fromString(raw.trim());
+        } catch (IllegalArgumentException exception) {
+            return null;
+        }
     }
 
     /** Removes and returns the target's bounty so the killer can be paid exactly once. */
@@ -209,6 +234,9 @@ public final class PitStatsStore {
             Bounty bounty = entry.getValue();
             yaml.set(path + ".name", bounty.name);
             yaml.set(path + ".amount", bounty.amount);
+            if (bounty.placer != null) {
+                yaml.set(path + ".placer", bounty.placer.toString());
+            }
         }
         try {
             YamlFiles.writeAtomic(file.toPath(), yaml);
@@ -259,6 +287,7 @@ public final class PitStatsStore {
         private final UUID target;
         private String name = "unknown";
         private long amount;
+        private UUID placer;
 
         Bounty(UUID target) {
             this.target = target;
@@ -274,6 +303,11 @@ public final class PitStatsStore {
 
         public long amount() {
             return amount;
+        }
+
+        /** The player who last funded the bounty, or {@code null} for legacy records. */
+        public UUID placer() {
+            return placer;
         }
     }
 }

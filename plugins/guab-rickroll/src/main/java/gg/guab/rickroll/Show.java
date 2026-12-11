@@ -48,6 +48,7 @@ final class Show {
     private int tick;
     private int declineRetries;
     private boolean declineReminderSent;
+    private boolean entered;
     private boolean started;
     private boolean finished;
     private long beganMillis;
@@ -68,18 +69,68 @@ final class Show {
         this.effects = cinematicEffects;
     }
 
-    void begin() {
-        this.beganMillis = System.currentTimeMillis();
+    /**
+     * Handshakes the pack while the player is still free in the world. Nothing
+     * is mutated and no lease is taken until the show actually starts, so a
+     * slow download cannot freeze or spectate someone early.
+     *
+     * @return false when the show never started
+     */
+    boolean begin() {
+        if (finished) {
+            return false;
+        }
+        if (!plugin.shows().canEnter(player)) {
+            abortBeforeStart("player is busy in another activity");
+            return false;
+        }
+        if (!plugin.packs().available()) {
+            // pack.enabled=false, a blank URL or an invalid SHA-1: do not make
+            // the player wait for a pack that will never arrive.
+            return startFallback();
+        }
+        if (plugin.packs().isReady(player)) {
+            return startShow();
+        }
+        timeout = Bukkit.getScheduler().runTaskLater(plugin, () -> {
+            if (!started && !finished) {
+                fallback("timed out waiting for the show pack");
+            }
+        }, 20L * plugin.config().packTimeoutSeconds());
+        if (plugin.packs().isDenied(player)) {
+            onPackDenied();
+        } else if (!plugin.packs().send(player)) {
+            fallback("could not send the show pack");
+        }
+        return true;
+    }
+
+    /**
+     * The first point at which the player is mutated: snapshot, restore marker,
+     * CINEMA lease, game mode and seat teleport, in that order. Re-checks the
+     * activity ledger after a long pack wait.
+     */
+    private boolean enterCinema() {
+        if (entered) {
+            return true;
+        }
+        if (finished) {
+            return false;
+        }
+        if (!plugin.shows().canEnter(player)) {
+            abortBeforeStart("player picked up another activity while waiting for the pack");
+            return false;
+        }
         try {
             this.snapshot = PlayerState.capture(player);
         } catch (Throwable throwable) {
             plugin.getLogger().warning("Could not capture pre-show state for " + player.getName() + ": "
                     + throwable.getClass().getSimpleName());
-            plugin.shows().remove(this);
-            return;
+            abortBeforeStart("could not capture the player state");
+            return false;
         }
 
-        // Write the restore marker before mutating anything, so a crash mid-begin still has a way back.
+        // Write the restore marker before mutating anything, so a crash mid-entry still has a way back.
         try {
             player.getPersistentDataContainer().set(markerKey(), PersistentDataType.STRING, snapshot.serialize());
             player.getPersistentDataContainer().set(backKey(), PersistentDataType.STRING,
@@ -87,14 +138,19 @@ final class Show {
         } catch (Throwable throwable) {
             plugin.getLogger().warning("Could not write the rickroll restore marker for " + player.getName() + ": "
                     + throwable.getClass().getSimpleName() + "; refusing to start the show.");
-            plugin.shows().remove(this);
-            return;
+            abortBeforeStart("could not write the restore marker");
+            return false;
         }
 
         // Announce the cinema while the player is still being teleported so
         // blocks, pranks and the kill plane stay quiet for the whole showing.
         ActivityService activity = plugin.activity();
         if (activity != null) {
+            // Final guard: never replace a lease that appeared during the wait.
+            if (activity.active(id).isPresent()) {
+                abortBeforeStart("an activity lease appeared before the show started");
+                return false;
+            }
             this.activityLease = activity.lease(plugin, id,
                     ActivityService.Activity.CINEMA, TriggerRules.cinemaFlags());
         }
@@ -111,33 +167,41 @@ final class Show {
                     + throwable.getClass().getSimpleName()
                     + (throwable.getMessage() == null ? "" : " (" + throwable.getMessage() + ")"));
             finish();
-            return;
+            return false;
         }
 
+        entered = true;
+        beganMillis = System.currentTimeMillis();
         player.showTitle(Title.title(
                 Component.text("BUFFERING", NamedTextColor.GRAY),
                 Component.empty(),
                 Title.Times.times(Duration.ZERO, Duration.ofSeconds(3), Duration.ZERO)));
+        return true;
+    }
 
-        if (!plugin.packs().available()) {
-            // pack.enabled=false or a blank URL: do not make the player wait for a pack that will never arrive.
-            fallback("pack disabled or url blank");
+    private void abortBeforeStart(String reason) {
+        if (finished) {
             return;
         }
-        if (plugin.packs().isReady(player)) {
-            startShow();
-            return;
+        finished = true;
+        cancelTimeout();
+        cancelRetry();
+        plugin.shows().remove(this);
+        if (!plugin.packs().isReady(player)) {
+            plugin.packs().forget(player);
         }
-        timeout = Bukkit.getScheduler().runTaskLater(plugin, () -> {
-            if (!started && !finished) {
-                fallback("timed out waiting for the show pack");
-            }
-        }, 20L * plugin.config().packTimeoutSeconds());
-        if (plugin.packs().isDenied(player)) {
-            onPackDenied();
-        } else if (!plugin.packs().send(player)) {
-            fallback("could not send the show pack");
+        if (player.isOnline()) {
+            // The marker may already be written when a final lease guard fails;
+            // no state was mutated, so drop it rather than restore it on join.
+            player.getPersistentDataContainer().remove(markerKey());
+            player.getPersistentDataContainer().remove(backKey());
         }
+        plugin.getLogger().info("Rickroll for " + player.getName() + " cancelled before the cinema: "
+                + reason + ".");
+    }
+
+    boolean watching() {
+        return entered && !finished;
     }
 
     void onPackReady() {
@@ -181,9 +245,12 @@ final class Show {
         }, 20L * plugin.config().declineRetrySeconds());
     }
 
-    private void startShow() {
-        if (finished) {
-            return;
+    private boolean startShow() {
+        if (finished || started) {
+            return started;
+        }
+        if (!enterCinema()) {
+            return false;
         }
         started = true;
         cancelTimeout();
@@ -282,6 +349,7 @@ final class Show {
                 finish();
             }
         }, 1L, 1L);
+        return true;
     }
 
     private void playProjectorStart() {
@@ -311,9 +379,12 @@ final class Show {
         startFallback();
     }
 
-    private void startFallback() {
-        if (finished) {
-            return;
+    private boolean startFallback() {
+        if (finished || started) {
+            return started;
+        }
+        if (!enterCinema()) {
+            return false;
         }
         started = true;
         cancelTimeout();
@@ -330,6 +401,7 @@ final class Show {
                 Title.Times.times(Duration.ZERO, Duration.ofSeconds(4), Duration.ofSeconds(1))));
         player.playSound(player, Sound.MUSIC_DISC_PIGSTEP, SoundCategory.MASTER, 1.0f, 1.0f);
         task = Bukkit.getScheduler().runTaskLater(plugin, this::finish, 20L * seconds);
+        return true;
     }
 
     void finish() {
@@ -363,6 +435,7 @@ final class Show {
     }
 
     private void cleanup(boolean teleport) {
+        entered = false;
         if (activityLease != null) {
             activityLease.close();
             activityLease = null;

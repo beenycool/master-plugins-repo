@@ -1,10 +1,14 @@
 package gg.guab.marriage;
 
 import org.bukkit.Location;
+import org.bukkit.entity.AreaEffectCloud;
+import org.bukkit.entity.Entity;
 import org.bukkit.entity.Mannequin;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Projectile;
+import org.bukkit.entity.TNTPrimed;
 import org.bukkit.entity.Villager;
+import org.bukkit.entity.Wolf;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
@@ -45,13 +49,8 @@ public final class MarriageListener implements Listener {
         if (!(event.getEntity() instanceof Player victim)) {
             return;
         }
-        Player damager;
-        if (event.getDamager() instanceof Player direct) {
-            damager = direct;
-        } else if (event.getDamager() instanceof Projectile projectile
-                && projectile.getShooter() instanceof Player shooter) {
-            damager = shooter;
-        } else {
+        Player damager = resolvePlayerDamager(event.getDamager());
+        if (damager == null) {
             return;
         }
         if (victim.getUniqueId().equals(damager.getUniqueId())) {
@@ -65,6 +64,32 @@ public final class MarriageListener implements Listener {
         if (!MarriagePvp.spouseDamageAllowed(victim, damager)) {
             event.setCancelled(true);
         }
+    }
+
+    /**
+     * Resolves direct hits, arrows/splash potions, TNT (the igniter), lingering
+     * potion clouds and tamed wolves back to the owning player. Unattributed
+     * damage (a natural explosion, redstone TNT) is left alone.
+     */
+    private Player resolvePlayerDamager(Entity entity) {
+        if (entity instanceof Player direct) {
+            return direct;
+        }
+        if (entity instanceof Projectile projectile
+                && projectile.getShooter() instanceof Player shooter) {
+            return shooter;
+        }
+        if (entity instanceof TNTPrimed tnt && tnt.getSource() != null) {
+            return resolvePlayerDamager(tnt.getSource());
+        }
+        if (entity instanceof AreaEffectCloud cloud
+                && cloud.getSource() instanceof Entity thrower) {
+            return resolvePlayerDamager(thrower);
+        }
+        if (entity instanceof Wolf wolf && wolf.getOwner() instanceof Player owner) {
+            return owner;
+        }
+        return null;
     }
 
     // ------------------------------------------------------------------ rings

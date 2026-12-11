@@ -7,10 +7,16 @@ import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextDecoration;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
+import org.bukkit.block.BlockState;
+import org.bukkit.block.Container;
 import org.bukkit.entity.Player;
+import org.bukkit.event.inventory.InventoryType;
 import org.bukkit.inventory.Inventory;
+import org.bukkit.inventory.InventoryView;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.PlayerInventory;
+import org.bukkit.inventory.meta.BlockStateMeta;
+import org.bukkit.inventory.meta.BundleMeta;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.persistence.PersistentDataContainer;
 import org.bukkit.persistence.PersistentDataType;
@@ -50,14 +56,19 @@ public final class MarriageItems {
         WEDDING
     }
 
+    private static final String PENDING_KEY = "pending_wedding_rings";
+    private static final int MAX_NESTING = 4;
+
     private final NamespacedKey engagementKey;
     private final NamespacedKey weddingKey;
     private final NamespacedKey partnerKey;
+    private final NamespacedKey pendingKey;
 
     public MarriageItems(Plugin plugin) {
         this.engagementKey = new NamespacedKey(plugin, ENGAGEMENT_KEY);
         this.weddingKey = new NamespacedKey(plugin, WEDDING_KEY);
         this.partnerKey = new NamespacedKey(plugin, PARTNER_KEY);
+        this.pendingKey = new NamespacedKey(plugin, PENDING_KEY);
     }
 
     public NamespacedKey engagementKey() {
@@ -196,7 +207,7 @@ public final class MarriageItems {
 
     public boolean hasWeddingRing(Player player) {
         for (ItemStack stack : storedRings(player)) {
-            if (isWeddingRing(stack)) {
+            if (countRings(stack, 0) > 0) {
                 return true;
             }
         }
@@ -208,19 +219,19 @@ public final class MarriageItems {
             return false;
         }
         for (ItemStack stack : storedRings(player)) {
-            if (isWeddingRing(stack) && partnerId.equals(weddingPartner(stack))) {
+            if (isBoundRing(stack, partnerId, 0)) {
                 return true;
             }
         }
         return false;
     }
 
-    /** Counts wedding rings in the inventory, offhand and ender chest. */
+    /** Counts wedding rings in the inventory, offhand, crafting grid and ender chest. */
     public int countWeddingRings(Player player) {
         return countWeddingRings(storedRings(player));
     }
 
-    /** Counts wedding rings in the inventory and offhand only. */
+    /** Counts wedding rings in the inventory, offhand, crafting grid and nested containers. */
     public int countWeddingRingsInInventory(Player player) {
         return countWeddingRings(inventoryRings(player));
     }
@@ -262,11 +273,72 @@ public final class MarriageItems {
     private int countWeddingRings(List<ItemStack> stacks) {
         int count = 0;
         for (ItemStack stack : stacks) {
-            if (isWeddingRing(stack)) {
-                count++;
-            }
+            count += countRings(stack, 0);
         }
         return count;
+    }
+
+    /**
+     * Counts a ring at the top level or nested inside a bundle/shulker box.
+     * The depth cap is only a guard against an impossible cyclic item tree.
+     */
+    private int countRings(ItemStack stack, int depth) {
+        if (stack == null || stack.getType().isAir()) {
+            return 0;
+        }
+        if (isWeddingRing(stack)) {
+            return 1;
+        }
+        if (depth >= MAX_NESTING) {
+            return 0;
+        }
+        int count = 0;
+        for (ItemStack nested : nestedContents(stack)) {
+            count += countRings(nested, depth + 1);
+        }
+        return count;
+    }
+
+    private boolean isBoundRing(ItemStack stack, UUID partnerId, int depth) {
+        if (stack == null || stack.getType().isAir()) {
+            return false;
+        }
+        if (isWeddingRing(stack)) {
+            return partnerId.equals(weddingPartner(stack));
+        }
+        if (depth >= MAX_NESTING) {
+            return false;
+        }
+        for (ItemStack nested : nestedContents(stack)) {
+            if (isBoundRing(nested, partnerId, depth + 1)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Bundle contents, or a shulker/container block's inventory snapshot. */
+    private static List<ItemStack> nestedContents(ItemStack stack) {
+        if (stack == null || stack.getType().isAir() || !stack.hasItemMeta()) {
+            return List.of();
+        }
+        ItemMeta meta = stack.getItemMeta();
+        if (meta instanceof BundleMeta bundle) {
+            return bundle.getItems();
+        }
+        if (meta instanceof BlockStateMeta blockStateMeta && blockStateMeta.hasBlockState()) {
+            BlockState state = blockStateMeta.getBlockState();
+            if (state instanceof Container container) {
+                List<ItemStack> items = new ArrayList<>();
+                for (ItemStack item : container.getInventory().getContents()) {
+                    if (item != null) {
+                        items.add(item);
+                    }
+                }
+                return items;
+            }
+        }
+        return List.of();
     }
 
     /** Removes one engagement ring from anywhere in the inventory. */
@@ -286,11 +358,20 @@ public final class MarriageItems {
     }
 
     /**
-     * Removes every bound ring from the inventory, offhand and ender chest.
+     * Removes every bound ring from the inventory, offhand, crafting grid,
+     * nested bundle/shulker contents, ender chest and any held pending ring.
      * Returns true if any went.
      */
     public boolean stripWeddingRings(Player player) {
-        return stripWeddingRings(player, stack -> true);
+        return stripWeddingRings(player, stack -> true, true, true);
+    }
+
+    /**
+     * Removes bound rings from the carried inventory, offhand and crafting grid
+     * only. Used on death: the ender chest survives and must keep its rings.
+     */
+    public boolean stripCarriedWeddingRings(Player player) {
+        return stripWeddingRings(player, stack -> true, false, false);
     }
 
     /**
@@ -300,10 +381,11 @@ public final class MarriageItems {
      */
     public boolean stripWeddingRingsNotBoundTo(Player player, UUID partnerId) {
         return stripWeddingRings(player,
-                stack -> !Objects.equals(weddingPartner(stack), partnerId));
+                stack -> !Objects.equals(weddingPartner(stack), partnerId), true, true);
     }
 
-    private boolean stripWeddingRings(Player player, Predicate<ItemStack> selected) {
+    private boolean stripWeddingRings(Player player, Predicate<ItemStack> selected,
+                                      boolean includeEnderChest, boolean includePending) {
         if (player == null) {
             return false;
         }
@@ -311,34 +393,222 @@ public final class MarriageItems {
         PlayerInventory inventory = player.getInventory();
         ItemStack[] contents = inventory.getStorageContents();
         for (int slot = 0; slot < contents.length; slot++) {
-            if (isWeddingRing(contents[slot]) && selected.test(contents[slot])) {
-                inventory.setItem(slot, null);
-                removed = true;
-            }
+            removed |= stripSlot(contents[slot], selected, slot, inventory);
         }
         ItemStack offHand = inventory.getItemInOffHand();
         if (isWeddingRing(offHand) && selected.test(offHand)) {
             inventory.setItemInOffHand(null);
             removed = true;
+        } else if (stripNestedWeddingRings(offHand, selected)) {
+            inventory.setItemInOffHand(offHand);
+            removed = true;
         }
-        Inventory enderChest = player.getEnderChest();
-        ItemStack[] stashed = enderChest.getContents();
-        for (int slot = 0; slot < stashed.length; slot++) {
-            if (isWeddingRing(stashed[slot]) && selected.test(stashed[slot])) {
-                enderChest.setItem(slot, null);
-                removed = true;
+
+        // The 2x2 crafting grid lives in the open view, not in the player's
+        // storage array. A ring parked there is still owned and must be seen.
+        InventoryView view = player.getOpenInventory();
+        if (view.getType() == InventoryType.CRAFTING) {
+            Inventory grid = view.getTopInventory();
+            int slots = Math.min(4, grid.getSize());
+            for (int slot = 0; slot < slots; slot++) {
+                ItemStack stack = grid.getItem(slot);
+                if (isWeddingRing(stack) && selected.test(stack)) {
+                    grid.setItem(slot, null);
+                    removed = true;
+                } else if (stripNestedWeddingRings(stack, selected)) {
+                    grid.setItem(slot, stack);
+                    removed = true;
+                }
+            }
+        }
+
+        if (includeEnderChest) {
+            Inventory enderChest = player.getEnderChest();
+            ItemStack[] stashed = enderChest.getContents();
+            for (int slot = 0; slot < stashed.length; slot++) {
+                removed |= stripSlot(stashed[slot], selected, slot, enderChest);
+            }
+        }
+
+        if (includePending) {
+            List<ItemStack> pending = pendingWeddingRings(player);
+            if (!pending.isEmpty()) {
+                List<ItemStack> kept = new ArrayList<>();
+                boolean changed = false;
+                for (ItemStack stack : pending) {
+                    if (isWeddingRing(stack) && selected.test(stack)) {
+                        changed = true;
+                        removed = true;
+                    } else {
+                        kept.add(stack);
+                    }
+                }
+                if (changed) {
+                    setPendingWeddingRings(player, kept);
+                }
             }
         }
         return removed;
     }
 
-    public void give(Player player, ItemStack stack) {
+    private boolean stripSlot(ItemStack stack, Predicate<ItemStack> selected,
+                              int slot, Inventory inventory) {
+        if (stack == null) {
+            return false;
+        }
+        if (isWeddingRing(stack) && selected.test(stack)) {
+            inventory.setItem(slot, null);
+            return true;
+        }
+        if (stripNestedWeddingRings(stack, selected)) {
+            inventory.setItem(slot, stack);
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Removes matching wedding rings nested inside bundle or shulker contents
+     * and writes the modified item back. The stack itself is left alone.
+     *
+     * @return true when a nested ring was removed
+     */
+    public boolean stripNestedWeddingRings(ItemStack stack, Predicate<ItemStack> selected) {
+        if (stack == null || stack.getType().isAir() || !stack.hasItemMeta()) {
+            return false;
+        }
+        ItemMeta meta = stack.getItemMeta();
+        if (meta instanceof BundleMeta bundle) {
+            List<ItemStack> items = new ArrayList<>(bundle.getItems());
+            boolean changed = false;
+            for (int index = 0; index < items.size(); index++) {
+                ItemStack item = items.get(index);
+                if (item == null) {
+                    continue;
+                }
+                if (isWeddingRing(item) && selected.test(item)) {
+                    items.remove(index);
+                    index--;
+                    changed = true;
+                } else if (stripNestedWeddingRings(item, selected)) {
+                    items.set(index, item);
+                    changed = true;
+                }
+            }
+            if (changed) {
+                bundle.setItems(items);
+                stack.setItemMeta(bundle);
+            }
+            return changed;
+        }
+        if (meta instanceof BlockStateMeta blockStateMeta && blockStateMeta.hasBlockState()) {
+            BlockState state = blockStateMeta.getBlockState();
+            if (state instanceof Container container) {
+                Inventory inventory = container.getInventory();
+                boolean changed = false;
+                for (int slot = 0; slot < inventory.getSize(); slot++) {
+                    ItemStack item = inventory.getItem(slot);
+                    if (item == null) {
+                        continue;
+                    }
+                    if (isWeddingRing(item) && selected.test(item)) {
+                        inventory.setItem(slot, null);
+                        changed = true;
+                    } else if (stripNestedWeddingRings(item, selected)) {
+                        inventory.setItem(slot, item);
+                        changed = true;
+                    }
+                }
+                if (changed) {
+                    blockStateMeta.setBlockState(state);
+                    stack.setItemMeta(blockStateMeta);
+                }
+                return changed;
+            }
+        }
+        return false;
+    }
+
+    /** Moves every wedding ring nested in {@code stack} into {@code collected}. */
+    public boolean extractNestedWeddingRings(ItemStack stack, List<ItemStack> collected) {
+        return stripNestedWeddingRings(stack, ring -> {
+            collected.add(ring.clone());
+            return true;
+        });
+    }
+
+    /**
+     * Adds the item to the inventory, then the ender chest, and never drops it
+     * on the ground. Returns false when both are full so the caller can park
+     * the ring for recovery instead of duplicating or destroying it.
+     */
+    public boolean give(Player player, ItemStack stack) {
         if (player == null || stack == null || stack.getType().isAir()) {
-            return;
+            return true;
         }
         Map<Integer, ItemStack> leftovers = player.getInventory().addItem(stack);
+        if (leftovers.isEmpty()) {
+            return true;
+        }
+        List<ItemStack> stillLeft = new ArrayList<>();
         for (ItemStack leftover : leftovers.values()) {
-            player.getWorld().dropItemNaturally(player.getLocation(), leftover);
+            Map<Integer, ItemStack> enderLeft = player.getEnderChest().addItem(leftover);
+            stillLeft.addAll(enderLeft.values());
+        }
+        return stillLeft.isEmpty();
+    }
+
+    /** Rings held back because both the inventory and ender chest were full. */
+    public List<ItemStack> pendingWeddingRings(Player player) {
+        if (player == null) {
+            return List.of();
+        }
+        byte[] data = player.getPersistentDataContainer()
+                .get(pendingKey, PersistentDataType.BYTE_ARRAY);
+        if (data == null || data.length == 0) {
+            return List.of();
+        }
+        try {
+            List<ItemStack> rings = new ArrayList<>();
+            for (ItemStack stack : ItemStack.deserializeItemsFromBytes(data)) {
+                if (stack != null && isWeddingRing(stack)) {
+                    rings.add(stack);
+                }
+            }
+            return rings;
+        } catch (RuntimeException exception) {
+            return List.of();
+        }
+    }
+
+    public void addPendingWeddingRing(Player player, ItemStack ring) {
+        if (player == null || ring == null) {
+            return;
+        }
+        List<ItemStack> pending = new ArrayList<>(pendingWeddingRings(player));
+        pending.add(ring.clone());
+        setPendingWeddingRings(player, pending);
+    }
+
+    public void clearPendingWeddingRings(Player player) {
+        if (player != null) {
+            player.getPersistentDataContainer().remove(pendingKey);
+        }
+    }
+
+    private void setPendingWeddingRings(Player player, List<ItemStack> rings) {
+        if (player == null) {
+            return;
+        }
+        if (rings == null || rings.isEmpty()) {
+            player.getPersistentDataContainer().remove(pendingKey);
+            return;
+        }
+        try {
+            player.getPersistentDataContainer().set(pendingKey, PersistentDataType.BYTE_ARRAY,
+                    ItemStack.serializeItemsAsBytes(rings));
+        } catch (RuntimeException ignored) {
+            // The player entity is being removed; there is nowhere to persist it.
         }
     }
 
@@ -359,6 +629,17 @@ public final class MarriageItems {
         ItemStack offhand = player.getInventory().getItemInOffHand();
         if (offhand != null) {
             rings.add(offhand);
+        }
+        InventoryView view = player.getOpenInventory();
+        if (view.getType() == InventoryType.CRAFTING) {
+            Inventory grid = view.getTopInventory();
+            int slots = Math.min(4, grid.getSize());
+            for (int slot = 0; slot < slots; slot++) {
+                ItemStack stack = grid.getItem(slot);
+                if (stack != null) {
+                    rings.add(stack);
+                }
+            }
         }
         return rings;
     }

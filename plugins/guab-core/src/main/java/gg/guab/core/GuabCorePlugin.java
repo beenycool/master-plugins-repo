@@ -118,7 +118,7 @@ public final class GuabCorePlugin extends JavaPlugin {
         StatsCommand statsCommand = new StatsCommand(this);
         bind("stats", statsCommand);
 
-        SpawnCommand spawnCommand = new SpawnCommand(this, preferences);
+        SpawnCommand spawnCommand = new SpawnCommand(this, preferences, activity);
         bind("spawn", spawnCommand);
 
         // /guab, /menu and /hub all open the hub; /spawn and /lobby teleport.

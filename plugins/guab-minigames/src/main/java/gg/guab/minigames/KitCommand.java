@@ -9,14 +9,11 @@ import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
-import org.bukkit.event.EventHandler;
-import org.bukkit.event.Listener;
-import org.bukkit.event.player.PlayerQuitEvent;
 
 import java.util.UUID;
 
 /** Gives the Creeper Pit PvP kit, with a short cooldown. */
-public final class KitCommand implements CommandExecutor, Listener {
+public final class KitCommand implements CommandExecutor {
 
     private final GuabMinigamesPlugin plugin;
     private final BattlePit pit;
@@ -62,6 +59,7 @@ public final class KitCommand implements CommandExecutor, Listener {
         }
 
         long cooldown = Math.max(0, plugin.getConfig().getLong("kit.cooldown-seconds", 30)) * 1000L;
+        cooldowns.removeExpired();
         long remaining = cooldowns.remainingMillis(player.getUniqueId());
         if (remaining > 0) {
             String seconds = GuabMessages.seconds(remaining);
@@ -85,26 +83,13 @@ public final class KitCommand implements CommandExecutor, Listener {
         return true;
     }
 
-    /** Called when a fighter joins or leaves so a fresh session starts ready. */
-    void resetCooldown(UUID id) {
-        cooldowns.clear(id);
-    }
-
     /**
-     * A clearing kit may only run inside the pit: otherwise the reset would
-     * wipe an ordinary player's inventory with no saved copy to restore.
+     * The `/kit` cooldown is deliberately not reset by joining, leaving or
+     * quitting: a join/leave/reconnect cycle must not hand out a fresh kit. The
+     * stale entries are pruned on the next {@code take}, so the map stays small.
      */
     static boolean requiresBattlePit(boolean configured, boolean clearInventory) {
         return configured || clearInventory;
-    }
-
-    void forget(UUID id) {
-        cooldowns.clear(id);
-    }
-
-    @EventHandler
-    public void onQuit(PlayerQuitEvent event) {
-        cooldowns.clear(event.getPlayer().getUniqueId());
     }
 
     private void error(CommandSender sender, String message) {

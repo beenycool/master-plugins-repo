@@ -101,7 +101,6 @@ public final class GuabMinigamesPlugin extends JavaPlugin {
         getServer().getPluginManager().registerEvents(new RespawnBellListener(this), this);
 
         this.kit = new KitCommand(this, pit);
-        getServer().getPluginManager().registerEvents(kit, this);
         PluginCommand kitCommand = getCommand("kit");
         if (kitCommand != null) {
             kitCommand.setExecutor(kit);

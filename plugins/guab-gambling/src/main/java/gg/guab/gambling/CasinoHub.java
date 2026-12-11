@@ -128,6 +128,12 @@ final class CasinoHub implements Listener {
         if (player == null || !player.isOnline() || !plugin.isEnabled()) {
             return;
         }
+        // A guab:* custom click is client-forgeable, so the tile re-checks the
+        // hub permission and death state instead of trusting that it was
+        // opened from a real /guab screen.
+        if (!mayUseHub(player)) {
+            return;
+        }
         // The hub dialog's afterAction(CLOSE) runs after this callback, so the
         // teleport/menu is deferred a tick; opening a screen inline would let
         // the closing hub take the new dialog with it.
@@ -141,6 +147,11 @@ final class CasinoHub implements Listener {
      */
     private void handleTileClick(Player player) {
         if (player == null || !player.isOnline() || !plugin.isEnabled()) {
+            return;
+        }
+        // Re-check after the one-tick defer: permission or life state may have
+        // changed while the hub screen was closing.
+        if (!mayUseHub(player)) {
             return;
         }
         if (!plugin.config().enabled()) {
@@ -186,6 +197,22 @@ final class CasinoHub implements Listener {
         } catch (RuntimeException exception) {
             return false;
         }
+    }
+
+    /** The tile uses the same permission as {@code /guab} and never moves a corpse. */
+    private boolean mayUseHub(Player player) {
+        if (!player.hasPermission("guab.menu.use")) {
+            player.sendMessage(Component.text("[Casino] ", NamedTextColor.RED)
+                    .append(Component.text("You need guab.menu.use to use the menu.",
+                            NamedTextColor.GRAY)));
+            return false;
+        }
+        if (player.isDead()) {
+            player.sendMessage(Component.text("[Casino] ", NamedTextColor.GOLD)
+                    .append(Component.text("Not while you're dead.", NamedTextColor.GRAY)));
+            return false;
+        }
+        return true;
     }
 
     private Player player(PlayerCustomClickEvent event) {

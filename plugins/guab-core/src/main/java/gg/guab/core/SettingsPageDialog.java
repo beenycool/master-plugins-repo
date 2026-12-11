@@ -14,19 +14,21 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
 
-/** One settings page, either the five display toggles or the three feedback toggles. */
+/** The single settings page: every display and feedback toggle in one place. */
 final class SettingsPageDialog {
 
     enum Page {
-        DISPLAY("Display", "What you see on screen.", Material.SPYGLASS,
-                HubSettings.DISPLAY),
-        FEEDBACK("Feedback", "What you hear and how pranks render.", Material.NOTE_BLOCK,
-                HubSettings.FEEDBACK);
+        ALL("Settings", "Every Guab preference on one page.", Material.COMPARATOR,
+                HubSettings.TOGGLES);
 
         private final String title;
         private final String description;
         private final Material icon;
         private final List<PlayerPreferencesStore.Toggle> toggles;
+
+        List<PlayerPreferencesStore.Toggle> toggles() {
+            return toggles;
+        }
 
         Page(String title, String description, Material icon,
              List<PlayerPreferencesStore.Toggle> toggles) {

@@ -36,15 +36,10 @@ class HubSettingsTest {
     }
 
     @Test
-    void displayAndFeedbackPagesPartitionEveryToggleWithoutOverlap() {
-        Set<PlayerPreferencesStore.Toggle> pageToggles = new HashSet<>();
-        pageToggles.addAll(HubSettings.DISPLAY);
-        pageToggles.addAll(HubSettings.FEEDBACK);
-
-        assertEquals(Set.copyOf(HubSettings.TOGGLES), pageToggles);
-        assertEquals(HubSettings.TOGGLES.size(),
-                HubSettings.DISPLAY.size() + HubSettings.FEEDBACK.size());
-        assertTrue(HubSettings.DISPLAY.stream().noneMatch(HubSettings.FEEDBACK::contains));
+    void theSingleSettingsPageShowsEveryToggle() {
+        assertEquals(Set.copyOf(HubSettings.TOGGLES),
+                Set.copyOf(SettingsPageDialog.Page.ALL.toggles()));
+        assertEquals(8, HubSettings.TOGGLES.size());
     }
 
     @Test

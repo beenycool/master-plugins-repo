@@ -297,7 +297,8 @@ public final class Blackjack implements Listener {
 
     /** The player's last blackjack bet, or the table minimum when they have not played yet. */
     public long lastBet(Player player) {
-        long fallback = Math.max(1L, plugin.getConfig().getLong("blackjack.min-bet", 10L));
+        long fallback = BlackjackRules.minBet(
+                plugin.getConfig().getLong("blackjack.min-bet", 10L));
         return lastBets.getOrDefault(player.getUniqueId(), fallback);
     }
 
@@ -321,6 +322,10 @@ public final class Blackjack implements Listener {
             msg(player, "&cBlackjack is closed.", NamedTextColor.RED);
             return StartResult.BLACKJACK_CLOSED;
         }
+        if (player.isDead()) {
+            msg(player, "&cYou cannot play blackjack while dead.", NamedTextColor.RED);
+            return StartResult.DEAD;
+        }
         if (hands.containsKey(player.getUniqueId())) {
             msg(player, "&eYou already have a hand. Use &f/bj hit&e, &f/bj stand&e or &f/bj double&e.", NamedTextColor.YELLOW);
             return StartResult.HAND_IN_PLAY;
@@ -333,8 +338,10 @@ public final class Blackjack implements Listener {
             msg(player, "&cFinish what you are doing first.", NamedTextColor.RED);
             return StartResult.BUSY_ELSEWHERE;
         }
-        long min = Math.max(1L, plugin.getConfig().getLong("blackjack.min-bet", 10L));
-        long max = plugin.getConfig().getLong("blackjack.max-bet", -1L);
+        long configuredMin = plugin.getConfig().getLong("blackjack.min-bet", 10L);
+        long min = BlackjackRules.minBet(configuredMin);
+        long max = BlackjackRules.maxBet(configuredMin,
+                plugin.getConfig().getLong("blackjack.max-bet", -1L));
         if (bet <= 0) {
             msg(player, "&cBet a positive number of points.", NamedTextColor.RED);
             return StartResult.BET_NOT_POSITIVE;
@@ -418,10 +425,51 @@ public final class Blackjack implements Listener {
         }, 30L);
     }
 
+    /**
+     * The one gate every live-hand action shares: the chat command, the felt
+     * dialog and the hotbar keys all pass through it. A stale dialog click, a
+     * command typed from another world or a dead player can never act on a
+     * hand, and the table stays closed while {@code blackjack.enabled} is off.
+     */
+    boolean readyForAction(Player player) {
+        if (player == null) {
+            return false;
+        }
+        ActionDecision decision = decideAction(
+                player.isOnline(),
+                player.hasPermission("guab.casino.use"),
+                plugin.getConfig().getBoolean("blackjack.enabled", true),
+                player.isDead(),
+                hasHand(player),
+                atTable(player),
+                busyWithOtherActivity(player));
+        switch (decision) {
+            case READY -> {
+                return true;
+            }
+            case OFFLINE -> {
+                return false;
+            }
+            case NO_PERMISSION -> msg(player,
+                    "&cYou need guab.casino.use to play blackjack.", NamedTextColor.RED);
+            case BLACKJACK_CLOSED -> msg(player, "&cBlackjack is closed.", NamedTextColor.RED);
+            case DEAD -> msg(player, "&cYou cannot play blackjack while dead.", NamedTextColor.RED);
+            case NO_HAND -> msg(player,
+                    "&cStart a hand with &f/bj <bet>&c.", NamedTextColor.RED);
+            case NOT_AT_TABLE -> msg(player,
+                    "&cSit at the blackjack table in the casino to play.", NamedTextColor.RED);
+            case BUSY_ELSEWHERE -> msg(player,
+                    "&cFinish what you are doing first.", NamedTextColor.RED);
+        }
+        return false;
+    }
+
     public void hit(Player player) {
+        if (!readyForAction(player)) {
+            return;
+        }
         Hand hand = hands.get(player.getUniqueId());
         if (hand == null) {
-            msg(player, "&cStart a hand with &f/bj <bet>&c.", NamedTextColor.RED);
             return;
         }
         if (hand.revealing) {
@@ -449,9 +497,11 @@ public final class Blackjack implements Listener {
     }
 
     public void doubleDown(Player player) {
+        if (!readyForAction(player)) {
+            return;
+        }
         Hand hand = hands.get(player.getUniqueId());
         if (hand == null) {
-            msg(player, "&cStart a hand with &f/bj <bet>&c.", NamedTextColor.RED);
             return;
         }
         if (hand.revealing) {
@@ -488,9 +538,11 @@ public final class Blackjack implements Listener {
     }
 
     public void stand(Player player) {
+        if (!readyForAction(player)) {
+            return;
+        }
         Hand hand = hands.get(player.getUniqueId());
         if (hand == null) {
-            msg(player, "&cYou have no hand in play.", NamedTextColor.RED);
             return;
         }
         if (hand.revealing) {
@@ -635,7 +687,8 @@ public final class Blackjack implements Listener {
         int playerTotal = total(hand.cards);
         boolean natural = hand.cards.size() == 2 && playerTotal == 21;
         if (!natural && playerTotal <= 21) {
-            int standsOn = plugin.getConfig().getInt("blackjack.dealer-stands-on", 17);
+            int standsOn = BlackjackRules.dealerStandsOn(
+                    plugin.getConfig().getInt("blackjack.dealer-stands-on", 17));
             while (total(hand.dealer) < standsOn) {
                 hand.dealer.add(draw());
             }
@@ -845,7 +898,7 @@ public final class Blackjack implements Listener {
 
     private void refill() {
         List<Card> cards = new ArrayList<>();
-        int decks = Math.max(1, plugin.getConfig().getInt("blackjack.decks", 6));
+        int decks = BlackjackRules.decks(plugin.getConfig().getInt("blackjack.decks", 6));
         for (int deck = 0; deck < decks; deck++) {
             for (String rank : RANKS) {
                 for (Suit suit : Suit.values()) {
@@ -901,7 +954,8 @@ public final class Blackjack implements Listener {
     }
 
     private long timeoutMillis() {
-        return Math.max(10, plugin.getConfig().getInt("blackjack.timeout-seconds", 120)) * 1000L;
+        return BlackjackRules.timeoutMillis(
+                plugin.getConfig().getInt("blackjack.timeout-seconds", 120));
     }
 
     private PointsService points() {
@@ -971,12 +1025,57 @@ public final class Blackjack implements Listener {
     private record HandRecord(String outcome, long bet, long payout, long at) {
     }
 
+    /** Why a live-hand action is allowed or refused. */
+    enum ActionDecision {
+        READY,
+        OFFLINE,
+        NO_PERMISSION,
+        BLACKJACK_CLOSED,
+        DEAD,
+        NO_HAND,
+        NOT_AT_TABLE,
+        BUSY_ELSEWHERE
+    }
+
+    /**
+     * Pure action gate shared by the chat command, the felt dialog and the
+     * hotbar keys. Offline comes before every player-facing message; a missing
+     * hand is checked before seating so the message stays actionable.
+     */
+    static ActionDecision decideAction(boolean online, boolean permitted, boolean enabled,
+                                       boolean dead, boolean hasHand, boolean atTable,
+                                       boolean busyElsewhere) {
+        if (!online) {
+            return ActionDecision.OFFLINE;
+        }
+        if (!permitted) {
+            return ActionDecision.NO_PERMISSION;
+        }
+        if (!enabled) {
+            return ActionDecision.BLACKJACK_CLOSED;
+        }
+        if (dead) {
+            return ActionDecision.DEAD;
+        }
+        if (!hasHand) {
+            return ActionDecision.NO_HAND;
+        }
+        if (!atTable) {
+            return ActionDecision.NOT_AT_TABLE;
+        }
+        if (busyElsewhere) {
+            return ActionDecision.BUSY_ELSEWHERE;
+        }
+        return ActionDecision.READY;
+    }
+
     /** Why a hand started or was refused. */
     enum StartResult {
         ACCEPTED("accepted"),
         OFFLINE("player is offline"),
         NO_PERMISSION("missing guab.casino.use"),
         BLACKJACK_CLOSED("blackjack is disabled"),
+        DEAD("player is dead"),
         HAND_IN_PLAY("hand already in play"),
         NOT_AT_TABLE("not at the table"),
         BUSY_ELSEWHERE("busy with another activity"),

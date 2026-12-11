@@ -1,12 +1,15 @@
 package gg.guab.core;
 
+import org.bukkit.entity.Player;
 import org.bukkit.plugin.Plugin;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Proxy;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -34,6 +37,19 @@ class HubServiceTest {
 
     private static HubService service() {
         return new HubService(null, null, null, null, null, null);
+    }
+
+    private static Player player(boolean mayUseMenu) {
+        return (Player) Proxy.newProxyInstance(Player.class.getClassLoader(),
+                new Class<?>[] { Player.class },
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "isOnline" -> true;
+                    case "hasPermission" -> mayUseMenu;
+                    case "hashCode" -> System.identityHashCode(proxy);
+                    case "equals" -> proxy == args[0];
+                    case "toString" -> "test-player";
+                    default -> null;
+                });
     }
 
     private static List<String> ids(HubService service) {
@@ -95,6 +111,20 @@ class HubServiceTest {
         assertThrows(IllegalArgumentException.class,
                 () -> service.register(second, tile("points", 10, true)));
         assertEquals(List.of("points"), ids(service));
+    }
+
+    @Test
+    void activationRequiresMenuPermission() {
+        HubService service = service();
+        AtomicBoolean ran = new AtomicBoolean();
+        HubTile tile = HubTile.builder("points").core(target -> ran.set(true)).build();
+
+        assertFalse(service.activate(player(false), tile),
+                "a forged click without guab.menu.use must not activate a tile");
+        assertFalse(ran.get());
+
+        assertTrue(service.activate(player(true), tile));
+        assertTrue(ran.get());
     }
 
     @Test

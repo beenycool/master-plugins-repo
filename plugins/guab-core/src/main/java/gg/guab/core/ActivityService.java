@@ -94,6 +94,14 @@ public final class ActivityService {
     }
 
     /**
+     * Whether any live lease currently holds the player. Used by commands that
+     * must not yank a player out of a running game, such as {@code /spawn}.
+     */
+    public boolean engaged(UUID player) {
+        return player != null && leases.containsKey(player);
+    }
+
+    /**
      * Whether a live lease currently holds the player in an activity other than
      * the one given. Owners use this to refuse entry while another venue (or
      * minigame) has the player. A null player is never busy.

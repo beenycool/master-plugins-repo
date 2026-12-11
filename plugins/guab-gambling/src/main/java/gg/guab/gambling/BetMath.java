@@ -34,9 +34,23 @@ final class BetMath {
         return payout(bet * 2L);
     }
 
-    /** A natural blackjack returns the stake plus the configured bonus multiple. */
+    /**
+     * A natural blackjack returns the stake plus the configured bonus multiple.
+     * The bonus is floored, not rounded: an odd stake at the usual 3:2 must not
+     * gain an extra half-point (11 points pays 27, not 28).
+     */
     static long naturalPayout(long bet, double multiplier) {
-        long bonus = Math.round((double) bet * Math.max(0.0, multiplier));
+        if (Double.isNaN(multiplier) || multiplier <= 0.0) {
+            return payout(bet);
+        }
+        if (Double.isInfinite(multiplier)) {
+            return Long.MAX_VALUE;
+        }
+        double scaled = (double) bet * multiplier;
+        if (scaled >= (double) Long.MAX_VALUE) {
+            return Long.MAX_VALUE;
+        }
+        long bonus = scaled <= 0.0 ? 0L : (long) Math.floor(scaled);
         long total = bet + bonus;
         if (total < bet) {
             return Long.MAX_VALUE;

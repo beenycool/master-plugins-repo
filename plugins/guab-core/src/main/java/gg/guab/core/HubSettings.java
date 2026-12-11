@@ -22,20 +22,6 @@ final class HubSettings {
             PlayerPreferencesStore.Toggle.RICKROLL_REDUCED_MOTION,
             PlayerPreferencesStore.Toggle.RICKROLL_OPT_OUT);
 
-    /** Everything that changes what the player sees. */
-    static final List<PlayerPreferencesStore.Toggle> DISPLAY = List.of(
-            PlayerPreferencesStore.Toggle.SIDEBAR,
-            PlayerPreferencesStore.Toggle.TAB,
-            PlayerPreferencesStore.Toggle.NAMETAG,
-            PlayerPreferencesStore.Toggle.ACTIONBAR,
-            PlayerPreferencesStore.Toggle.TITLES);
-
-    /** Everything that changes what the player hears or how pranks render. */
-    static final List<PlayerPreferencesStore.Toggle> FEEDBACK = List.of(
-            PlayerPreferencesStore.Toggle.SOUNDS,
-            PlayerPreferencesStore.Toggle.RICKROLL_REDUCED_MOTION,
-            PlayerPreferencesStore.Toggle.RICKROLL_OPT_OUT);
-
     private HubSettings() {
     }
 

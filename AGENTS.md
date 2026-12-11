@@ -108,8 +108,8 @@ plugin.
   first-party tiles.
 - **Services** opens one read-only **Profile** page (points, rank, combat
   counters, pub records and marriage status, fed by `ProfileService`) and
-  **Settings**, split into **Display** (sidebar, tab, nametag, action bar,
-  titles) and **Feedback** (sounds, rickroll motion, rickroll opt-out) pages.
+  **Settings**, with all eight toggles on one page (sidebar, tab, nametag,
+  action bar, titles, sounds, rickroll motion, rickroll opt-out).
   Save applies immediately; keep labels in sync with `/hud` and `/settings`.
 - All player-facing dialogs should use the public `GuabDialogs` builder in
   core, not a private copy of the Paper boilerplate.
@@ -431,8 +431,8 @@ Current live facts (verified 2026-12-10):
   `guab_creeper` arena. `guab_darts` was deleted on 2026-12-10.
 - Data lives in the PebbleHost server root (`plugins/`, `world*`,
   `server.properties`, `logs/latest.log`), not `/opt/guab-server`.
-- `logs/latest.log` currently ends with `Done (10.714s)` from the 2026-12-10
-  hub/profile/casino deploy. If RCON refuses the connection, the instance is
+- `logs/latest.log` currently ends with `Done (10.595s)` from the 2026-12-11
+  hardening deploy. If RCON refuses the connection, the instance is
   offline — start it from the panel first.
 - `resource-pack-sha1` currently matches `guab-items.zip`
   (`9958af43e39a0fcc6c00aef86ff6d737f4b48090`); the live
@@ -451,6 +451,13 @@ Current live facts (verified 2026-12-10):
   Unbreaking/Feather Falling) and the show is the 30-second 0:00 recut
   (`guab-minigames-0.2.0.jar.bak-20261210-prot3only`,
   `guab-rickroll-0.2.0.jar.bak-20261210-show30`).
+- Hardening deploy (2026-12-11): zero-sum kill reward (up to 50 from the victim's
+  loss), crafting-grid save/restore and kit stripping, restock cap, bounty placer
+  tracking, pit vitals restore, egg/TNT server cooldowns, smart outside exit and
+  barrier floor, staff-only explicit rickroll shows, venue-safe couple homes,
+  ring container scans, quiz two guesses, casino fire/bucket guards, blackjack
+  table gates, Vault conservative rounding and webconsole hardening. Backups are
+  `plugins/guab-*.jar.bak-20261211-harden`.
 - Casino phase 1 is live: no `/guab` Casino tile (`hub.tile: false`), the venue
   gate is closed to players (`event.enabled: false`, staff admin entry remains),
   and blackjack still runs: `/blackjack` seats an idle player at the felt table.
@@ -478,6 +485,7 @@ Current live facts (verified 2026-12-10):
   the dated pack backups in `PACK_DIR` (`guab-items.zip.bak-20261210-beer`,
   `rickroll.zip.bak-20261210-pack`, `rickroll.zip.bak-20261210-show30`,
   `rickroll.zip.bak-20261210-show10`).
+- 2026-12-11 hardening jars: `plugins/guab-{core,items,minigames,gambling,marriage,rickroll}-0.2.0.jar.bak-20261211-harden`.
 - 2026-12-10 20:10 deploy backups: `guab-core-0.2.0.jar.bak-20261210-profilehub`,
   `guab-items-0.2.0.jar.bak-20261210-quiz`,
   `guab-minigames-0.2.0.jar.bak-20261210-border96`,

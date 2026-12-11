@@ -1,6 +1,7 @@
 package gg.guab.rickroll;
 
 import gg.guab.core.ActivityService;
+import gg.guab.core.CooldownMap;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.Bukkit;
@@ -24,6 +25,7 @@ import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
+import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
@@ -35,6 +37,7 @@ public final class RickrollCommand implements CommandExecutor, TabCompleter {
     private static final Pattern TEXTURE = Pattern.compile("\"layer0\"\\s*:\\s*\"([^\"]+)\"");
 
     private final GuabRickrollPlugin plugin;
+    private final CooldownMap<UUID> testCooldowns = new CooldownMap<>();
 
     public RickrollCommand(GuabRickrollPlugin plugin) {
         this.plugin = plugin;
@@ -104,12 +107,14 @@ public final class RickrollCommand implements CommandExecutor, TabCompleter {
     }
 
     private void test(CommandSender sender, String[] args) {
+        // Explicit shows are a staff tool; the natural block trigger remains
+        // available to everyone at the configured chance.
+        if (!admin(sender)) {
+            error(sender, "Only staff can start a test show.");
+            return;
+        }
         Player target;
         if (args.length >= 2) {
-            if (!admin(sender)) {
-                error(sender, "Only staff can rickroll someone else.");
-                return;
-            }
             target = Bukkit.getPlayerExact(args[1]);
             if (target == null) {
                 error(sender, "Player not online: " + args[1]);
@@ -121,12 +126,23 @@ public final class RickrollCommand implements CommandExecutor, TabCompleter {
             error(sender, "Usage: /rickroll test <player>");
             return;
         }
+        long remaining = testCooldowns.remainingMillis(target.getUniqueId());
+        if (remaining > 0L) {
+            error(sender, target.getName() + " was tested recently; wait "
+                    + gg.guab.core.GuabMessages.seconds(remaining) + "s.");
+            return;
+        }
         ShowManager.RequestResult result = plugin.shows().request(target);
+        if (result == ShowManager.RequestResult.STARTED || result == ShowManager.RequestResult.QUEUED) {
+            testCooldowns.start(target.getUniqueId(), plugin.config().testCooldownSeconds() * 1000L);
+        }
         switch (result) {
             case STARTED -> info(sender, "Starting rickroll for " + target.getName() + ".");
             case QUEUED -> info(sender, "The cinema is busy with " + activeSummary()
                     + "; queued " + target.getName() + " (#" + plugin.shows().queueSize() + ").");
             case ALREADY_ACTIVE -> error(sender, target.getName() + " is already in a show.");
+            case BUSY_ELSEWHERE -> error(sender, target.getName()
+                    + " is busy in a pit, casino or ceremony. The cinema will not steal them.");
         }
     }
 
@@ -154,10 +170,20 @@ public final class RickrollCommand implements CommandExecutor, TabCompleter {
             return;
         }
         if (sender instanceof Player player) {
-            // Self-service: a victim can always stop their own show without staff.
+            // Self-service: a victim can always stop, but not in the first few
+            // seconds of a live show where it would be an invulnerability toggle.
             if (!plugin.shows().isActive(player) && !plugin.shows().isQueued(player)) {
                 info(sender, "You are not in a rickroll show.");
                 return;
+            }
+            if (!admin(sender) && plugin.shows().isWatching(player)) {
+                int minimum = plugin.config().stopMinSeconds();
+                int elapsed = plugin.shows().watchingSeconds(player);
+                if (elapsed < minimum) {
+                    error(sender, "The projector is still warming up; wait "
+                            + (minimum - elapsed) + "s.");
+                    return;
+                }
             }
             plugin.shows().stop(player);
             info(sender, "Stopped your rickroll.");
@@ -272,7 +298,8 @@ public final class RickrollCommand implements CommandExecutor, TabCompleter {
             return;
         }
         if (!plugin.packs().available()) {
-            packError(sender, "The show pack is disabled or pack.url is blank; shows fall back immediately.");
+            packError(sender, "The show pack is disabled, the URL is blank, or pack.properties has no valid "
+                    + "SHA-1; shows fall back immediately.");
             return;
         }
         if (plugin.packs().resend(target)) {
@@ -317,6 +344,7 @@ public final class RickrollCommand implements CommandExecutor, TabCompleter {
             return;
         }
         String actual = sha1(file);
+        checks.add("hash=" + (RickrollConfig.isValidSha1(config.sha1()) ? "valid" : "INVALID"));
         checks.add("sha1=" + (actual.equalsIgnoreCase(config.sha1()) ? "match" : "MISMATCH " + actual));
 
         List<ItemStack> frames = plugin.cinema().frames();

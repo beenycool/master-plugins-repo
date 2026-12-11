@@ -27,7 +27,8 @@ public final class PubQuiz implements Listener {
     private final GuabItemsPlugin plugin;
     private final List<QuizQuestion> questions = new ArrayList<>();
     private BukkitTask task;
-    private final AtomicReference<QuizQuestion> active = new AtomicReference<>();
+    /** The live question and its per-question two-guess budget. */
+    private final AtomicReference<Round> active = new AtomicReference<>();
     private volatile long startedAt;
     private volatile long lastFinishedAt;
     private String lastQuestion;
@@ -80,12 +81,13 @@ public final class PubQuiz implements Listener {
 
     /** {@code /quiz stop}: cancel the current question without replacing it. */
     public void stopBy(CommandSender sender, String sourceName) {
-        QuizQuestion question = active.getAndSet(null);
-        if (question == null) {
+        Round round = active.getAndSet(null);
+        if (round == null) {
             sender.sendMessage(prefix().append(Component.text("No question is running.",
                     NamedTextColor.YELLOW)));
             return;
         }
+        QuizQuestion question = round.question();
         lastFinishedAt = System.currentTimeMillis();
         Bukkit.broadcast(prefix().append(Component.text(
                 "Quiz stopped by " + sourceName + ". The answer was " + question.displayAnswer() + ".",
@@ -98,10 +100,10 @@ public final class PubQuiz implements Listener {
             sender.sendMessage(prefix().append(Component.text("The pub quiz is closed.", NamedTextColor.RED)));
             return;
         }
-        QuizQuestion question = active.getAndSet(null);
-        if (question != null) {
+        Round round = active.getAndSet(null);
+        if (round != null) {
             Bukkit.broadcast(prefix().append(Component.text(
-                    "Question skipped. The answer was " + question.displayAnswer() + ".",
+                    "Question skipped. The answer was " + round.question().displayAnswer() + ".",
                     NamedTextColor.GRAY)));
         }
         lastFinishedAt = System.currentTimeMillis();
@@ -116,8 +118,9 @@ public final class PubQuiz implements Listener {
     /** {@code /quiz status}: report the live question or the countdown to the next one. */
     public void status(CommandSender sender) {
         long now = System.currentTimeMillis();
-        QuizQuestion question = active.get();
-        if (question != null) {
+        Round round = active.get();
+        if (round != null) {
+            QuizQuestion question = round.question();
             int timeout = timeoutSeconds();
             long remaining = Math.max(0L, startedAt + timeout * 1000L - now) / 1000L;
             sender.sendMessage(prefix().append(Component.text(
@@ -141,12 +144,13 @@ public final class PubQuiz implements Listener {
 
     private void tick() {
         long now = System.currentTimeMillis();
-        QuizQuestion question = active.get();
-        if (question != null) {
-            if (now - startedAt > timeoutSeconds() * 1000L && active.compareAndSet(question, null)) {
+        Round round = active.get();
+        if (round != null) {
+            if (now - startedAt > timeoutSeconds() * 1000L && active.compareAndSet(round, null)) {
                 lastFinishedAt = now;
                 autoBroadcast(prefix().append(Component.text(
-                        "Time! The answer was " + question.displayAnswer() + ".", NamedTextColor.GRAY)));
+                        "Time! The answer was " + round.question().displayAnswer() + ".",
+                        NamedTextColor.GRAY)));
             }
             return;
         }
@@ -182,15 +186,16 @@ public final class PubQuiz implements Listener {
                 .append(Component.text("Question: ", NamedTextColor.GOLD))
                 .append(Component.text(question.question(), NamedTextColor.WHITE))
                 .append(Component.text("  (", NamedTextColor.DARK_GRAY))
-                .append(Component.text("first correct answer wins " + reward() + " points",
-                        NamedTextColor.GRAY))
+                .append(Component.text("first correct answer wins " + reward()
+                        + " points · two guesses each", NamedTextColor.GRAY))
                 .append(Component.text(")", NamedTextColor.DARK_GRAY));
         if (manual) {
             Bukkit.broadcast(line);
         } else if (!autoBroadcast(line)) {
             return false;
         }
-        active.set(question);
+        // A new round means a new budget: every UUID starts with two guesses.
+        active.set(new Round(question, new QuizAttempts()));
         startedAt = System.currentTimeMillis();
         lastQuestion = question.question();
         return true;
@@ -238,32 +243,49 @@ public final class PubQuiz implements Listener {
 
     @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
     public void onChat(AsyncChatEvent event) {
-        QuizQuestion question = active.get();
-        if (question == null) {
+        Round round = active.get();
+        if (round == null) {
             return;
         }
         String message = PlainTextComponentSerializer.plainText().serialize(event.message()).trim();
-        if (message.isEmpty() || message.startsWith("/") || !question.matches(message)) {
+        if (message.isEmpty() || message.startsWith("/")) {
             return;
         }
-        if (!active.compareAndSet(question, null)) {
+        Player sender = event.getPlayer();
+        // Count the guess before comparing: a wrong second answer still uses
+        // the player's last chance. A third message is ignored silently.
+        QuizAttempts.Result attempt = round.attempts().record(sender.getUniqueId());
+        if (attempt == QuizAttempts.Result.EXHAUSTED) {
+            return;
+        }
+        QuizQuestion question = round.question();
+        if (!question.matches(message)) {
+            if (attempt == QuizAttempts.Result.FINAL) {
+                sender.sendMessage(prefix().append(Component.text(
+                        "That's your two guesses. No more for this one.",
+                        NamedTextColor.GRAY)));
+            }
+            return;
+        }
+        // Single-winner CAS: the first correct answer closes the round, and
+        // every later correct answer fails this swap.
+        if (!active.compareAndSet(round, null)) {
             return;
         }
         lastFinishedAt = System.currentTimeMillis();
-        Player winner = event.getPlayer();
         int reward = reward();
 
         // The chat event is async; award on the main thread.
         plugin.getServer().getScheduler().runTask(plugin, () -> {
             PointsService points = points();
             if (points != null) {
-                points.add(winner.getUniqueId(), reward, "Quiz (reward)");
+                points.add(sender.getUniqueId(), reward, "Quiz (reward)");
             }
-            if (winner.isOnline()) {
-                GuabSounds.play(winner, GuabSounds.QUIZ_CORRECT, 1.0f, 1.0f);
+            if (sender.isOnline()) {
+                GuabSounds.play(sender, GuabSounds.QUIZ_CORRECT, 1.0f, 1.0f);
             }
             Bukkit.broadcast(prefix()
-                    .append(Component.text(winner.getName(), NamedTextColor.WHITE))
+                    .append(Component.text(sender.getName(), NamedTextColor.WHITE))
                     .append(Component.text(" got it — ", NamedTextColor.GRAY))
                     .append(Component.text(question.displayAnswer(), NamedTextColor.GOLD))
                     .append(Component.text("  (+" + reward + " points)", NamedTextColor.GRAY)));
@@ -305,5 +327,9 @@ public final class PubQuiz implements Listener {
 
     private Component prefix() {
         return Component.text("[Pub Quiz] ", NamedTextColor.GOLD);
+    }
+
+    /** One question plus the guess budget that belongs only to that question. */
+    private record Round(QuizQuestion question, QuizAttempts attempts) {
     }
 }

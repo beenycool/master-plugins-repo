@@ -66,12 +66,15 @@ public final class CasinoCommand implements CommandExecutor, TabCompleter {
             error(sender, "You need guab.casino.use to enter the casino.");
             return false;
         }
-        boolean allowed = plugin.config().enabled() || (adminOverride && player.hasPermission("guab.casino.admin"));
-        if (!allowed) {
+        // The override is a real admin permission, not just the /casino enter
+        // spelling: non-admins must still pass the activity gate and the closed
+        // venue.
+        boolean override = adminOverride && player.hasPermission("guab.casino.admin");
+        if (!CasinoGate.entryAllowed(plugin.config().enabled(), override)) {
             error(sender, "The casino is closed tonight.");
             return false;
         }
-        if (!adminOverride && busyElsewhere(player)) {
+        if (CasinoGate.activityBlocks(override, busyElsewhere(player))) {
             error(sender, "Finish your current game first; the casino can wait.");
             return false;
         }
@@ -116,18 +119,57 @@ public final class CasinoCommand implements CommandExecutor, TabCompleter {
         }
     }
 
-    /** /casino leave|exit returns the player to the configured exit or world spawn. */
+    /**
+     * /casino leave|exit returns the player to the configured exit or world
+     * spawn. It is a venue exit, not a free teleport: the player must hold
+     * {@code guab.casino.use}, be in the casino world or hold a table lease,
+     * and have no live hand. A live hand is refused rather than settled, so
+     * leaving cannot refund a losing stake.
+     */
     private void leave(CommandSender sender) {
         if (!(sender instanceof Player player)) {
             error(sender, "Only players can leave the casino.");
             return;
         }
-        player.closeInventory();
+        Blackjack blackjack = plugin.blackjack();
         CasinoTableLeases leases = plugin.leases();
+        boolean liveHand = blackjack != null && blackjack.hasHand(player);
+        boolean inCasino = plugin.venue().isCasinoWorld(player.getWorld());
+        boolean leased = leases != null && leases.holds(player.getUniqueId());
+        CasinoGate.LeaveDecision decision = CasinoGate.decideLeave(
+                player.hasPermission("guab.casino.use"),
+                liveHand,
+                inCasino,
+                leased,
+                busyElsewhere(player));
+        switch (decision) {
+            case ALLOWED -> {
+            }
+            case NO_PERMISSION -> {
+                error(sender, "You need guab.casino.use to use the casino.");
+                return;
+            }
+            case LIVE_HAND -> {
+                error(sender, "Finish your hand first; you can leave once it settles.");
+                return;
+            }
+            case NOT_IN_CASINO -> {
+                error(sender, "You are not in the casino.");
+                return;
+            }
+            case BUSY -> {
+                error(sender, "Finish your current game first; the casino can wait.");
+                return;
+            }
+        }
+        player.closeInventory();
+        if (!player.teleport(exitLocation())) {
+            error(sender, "The exit is blocked. Tell an admin.");
+            return;
+        }
         if (leases != null) {
             leases.release(player.getUniqueId());
         }
-        player.teleport(exitLocation());
         player.setFallDistance(0.0f);
         GuabFx.arrival(player, "OUTSIDE", NamedTextColor.GRAY, Sound.BLOCK_WOODEN_DOOR_CLOSE, 0.8f);
         info(sender, "You step out of the casino.");

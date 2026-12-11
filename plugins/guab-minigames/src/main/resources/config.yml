@@ -1,22 +1,29 @@
 # Creeper Pit. Kills pay points, deaths cost points.
 battlepit:
   enabled: true
+  # Cap on the killer's payout. The killer only ever receives what the victim
+  # actually lost, so an empty ledger pays nothing and points are never minted.
   kill-reward: 50
   death-penalty: 25
   keep-inventory: true
   action-bar: true
   # Announce a kill streak every N kills. Zero or below disables announcements.
   streak-announce-every: 5
+  # Minimum seconds between join attempts, so /pit join and /pit leave cannot
+  # be spammed to farm spawn protection. Clamped to 0-3600; zero disables it.
+  join-cooldown-seconds: 5
 
   # Leaving the arena world automatically ends the session and restores the
-  # inventory. Auto-leave never teleports you back.
+  # inventory. When the player is still in the arena world, auto-leave now puts
+  # them on the smart outside spot; a player another plugin moved out of the
+  # world is not yanked.
   auto-leave-outside: true
 
-  # Where /battlepit leave sends you:
-  #   configured - battlepit.exit (legacy behaviour)
+  # Fallback only. The primary leave destination is a safe spot 2-6 blocks
+  # outside the square border (dry solid ground, two passable blocks above, at a
+  # sane height). If the ring is ocean/void/lava, the smart scan falls back to:
+  #   configured - battlepit.exit
   #   join       - the exact spot you were standing when you joined
-  # Auto-leave never teleports anyone: if another plugin (for example /spawn)
-  # moved the player out, only the saved inventory is restored.
   exit-mode: configured
 
   # Restore an inventory left behind by a crash/restart when the player rejoins.
@@ -34,7 +41,7 @@ battlepit:
   # Show the victim's remaining HP to the shooter after an arrow hit.
   arrow-hp: true
 
-  # Where /battlepit leave puts you.
+  # Fallback exit when the smart outside-border scan finds no safe ground.
   exit:
     world: world
     x: 0.5
@@ -67,10 +74,20 @@ creeper:
   # rejects 16) and is clamped to 1..64. Existing arenas are always kept even
   # above the preference; only new seed selection is rejected.
   max-height-variation: 15
+  # One-block barrier plane this many blocks below the arena anchor Y. Clamped
+  # to the world minimum build height + 1. Only air/liquid blocks are replaced;
+  # solid terrain is never carved or replaced. The plane is unbreakable in
+  # survival and rebuilds on generation, reset and a border-size change.
+  floor-depth: 32
   # Charged creeper fuse from spawn egg (ticks).
   fuse-ticks: 30
   # Primed TNT fuse from a placed block (ticks).
   tnt-fuse-ticks: 40
+  # Server-side cooldown between creeper eggs and between TNT primes (ms). The
+  # item's USE_COOLDOWN component is client-side only because the interaction is
+  # cancelled, so the plugin enforces its own limit. Clamped to 0-5000.
+  egg-cooldown-millis: 250
+  tnt-cooldown-millis: 250
 
 # Kill players who fall below this Y. The playable floor sits around Y -61,
 # the pit floor is -62 and the world bottom is -64, so -66 catches falls fast.

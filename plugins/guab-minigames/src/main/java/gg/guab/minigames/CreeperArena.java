@@ -13,6 +13,7 @@ import org.bukkit.WorldType;
 import org.bukkit.block.Biome;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
+import org.bukkit.block.data.BlockData;
 import org.bukkit.entity.Player;
 import org.bukkit.util.BiomeSearchResult;
 
@@ -37,6 +38,15 @@ import java.util.stream.Stream;
  * It is regenerated from scratch on {@code /pit reset} and automatically once it
  * has been empty for the configured number of seconds. Chunk autosave is off;
  * nothing here is meant to survive.</p>
+ *
+ * <p>Two boundary features keep the fight inside the arena: the smart outside
+ * exit ({@link #safeOutsideSpot(Location)}) finds dry ground 2-6 blocks beyond
+ * the square border for {@code /pit leave}, auto-leave, kicks, purges and
+ * watchers, falling back to the configured/join exit only when no safe column
+ * exists; and a one-block barrier plane at {@code anchorY - creeper.floor-depth}
+ * stops anyone falling below the arena floor. The barrier is built on adoption
+ * and generation (including reset and a border-size change), only replaces
+ * air/liquid, and never carves solid terrain.</p>
  */
 public final class CreeperArena {
 
@@ -64,6 +74,8 @@ public final class CreeperArena {
     private static final int LOCAL_SAFE_SAMPLE_PERCENT = 84;
     private static final int FULL_SAFE_SAMPLE_PERCENT = 50;
     private static final int MAX_FULL_SCANS_PER_RING = 6;
+    private static final int DEFAULT_FLOOR_DEPTH = 32;
+    private static final int EXIT_HEIGHT_MARGIN = 4;
     private static final String ARENA_MARKER = ".guab-creeper-arena";
     private static final Set<Material> AIR_MATERIALS = Set.of(
             Material.AIR,
@@ -87,6 +99,8 @@ public final class CreeperArena {
     private double validatedBorderSize;
     private double centerX = DEFAULT_CENTER;
     private double centerZ = DEFAULT_CENTER;
+    private int landMinY = Integer.MIN_VALUE;
+    private int landMaxY = Integer.MAX_VALUE;
     private long emptySince;
     private boolean dirty;
     private String lastHeightVariationWarning;
@@ -204,6 +218,55 @@ public final class CreeperArena {
         return variation >= 0 && variation <= Math.max(0, limit);
     }
 
+    /**
+     * Parses {@code creeper.floor-depth}. Numeric strings are accepted (YAML
+     * quoting should not fall back silently); missing, blank, non-numeric,
+     * non-finite, zero or negative values use the fallback. Fractions truncate
+     * the same way the height-variation parser truncates them.
+     */
+    static int floorDepthLimit(Object raw, int fallback) {
+        int base = Math.max(1, fallback);
+        if (raw == null) {
+            return base;
+        }
+        double value;
+        if (raw instanceof Number number) {
+            value = number.doubleValue();
+        } else if (raw instanceof CharSequence text) {
+            String trimmed = text.toString().trim();
+            if (trimmed.isEmpty()) {
+                return base;
+            }
+            try {
+                value = Double.parseDouble(trimmed);
+            } catch (NumberFormatException exception) {
+                return base;
+            }
+        } else {
+            return base;
+        }
+        if (!Double.isFinite(value) || value <= 0.0) {
+            return base;
+        }
+        if (value >= Integer.MAX_VALUE) {
+            return Integer.MAX_VALUE;
+        }
+        return Math.max(1, (int) value);
+    }
+
+    /**
+     * The barrier plane's Y: {@code anchorY - depth}, clamped to the world's
+     * minimum build height + 1 so a low anchor can never place the barrier in
+     * the void outside the buildable range. Long arithmetic makes an extreme
+     * depth safe.
+     */
+    static int floorY(int anchorY, int depth, int worldMinHeight) {
+        int safeDepth = Math.max(1, depth);
+        long minimum = (long) worldMinHeight + 1L;
+        long candidate = (long) anchorY - (long) safeDepth;
+        return (int) Math.max(minimum, candidate);
+    }
+
     private void warnAdjustedHeightVariation(Object raw, int limit) {
         if (raw == null) {
             return;
@@ -268,6 +331,16 @@ public final class CreeperArena {
 
     public int emptyResetSeconds() {
         return Math.max(0, plugin.getConfig().getInt("creeper.empty-reset-seconds", 120));
+    }
+
+    /**
+     * Barrier depth below the arena anchor Y, read from
+     * {@code creeper.floor-depth}. The value is clamped by the world's minimum
+     * build height when the plane is actually built.
+     */
+    public int floorDepth() {
+        Object raw = plugin.getConfig().get("creeper.floor-depth");
+        return floorDepthLimit(raw, DEFAULT_FLOOR_DEPTH);
     }
 
     public World world() {
@@ -361,10 +434,18 @@ public final class CreeperArena {
         applySettings(arena, cx, cz);
         arena.setSpawnLocation(land.center());
         anchor = land.center();
+        landMinY = land.minY();
+        landMaxY = land.maxY();
         validatedWorld = arena;
         validatedBorderSize = borderSize();
         world = arena;
         writeArenaMarker(arena);
+        try {
+            buildFloor(arena, cx, cz);
+        } catch (RuntimeException exception) {
+            plugin.getLogger().warning("Could not build the creeper arena floor barrier in '"
+                    + arena.getName() + "': " + exception.getMessage());
+        }
     }
 
     /** Marks the folder as belonging to this arena, so deletion can verify it. */
@@ -795,6 +876,8 @@ public final class CreeperArena {
         centerX = DEFAULT_CENTER;
         centerZ = DEFAULT_CENTER;
         anchor = null;
+        landMinY = Integer.MIN_VALUE;
+        landMaxY = Integer.MAX_VALUE;
         emptySince = 0L;
         dirty = false;
         return deleteWorldFolders(arena.getName(), folder);
@@ -854,6 +937,140 @@ public final class CreeperArena {
     }
 
     /**
+     * The primary leave destination: a dry, solid column 2-6 blocks beyond the
+     * nearest square border edge, with two passable blocks above and a surface
+     * height inside the arena band. Returns {@code null} when the ring is
+     * ocean/void/lava or otherwise unsafe; callers then fall back to the
+     * configured/join exit.
+     */
+    public Location safeOutsideSpot(Location from) {
+        if (from == null || from.getWorld() == null) {
+            return null;
+        }
+        World arena = Bukkit.getWorld(worldName());
+        if (arena == null || !arena.equals(from.getWorld())) {
+            return null;
+        }
+        double radius = borderRadius();
+        if (!PitExitFinder.finite(centerX, centerZ, radius) || radius <= 0.0) {
+            return null;
+        }
+        try {
+            PitExitFinder.Spot spot = PitExitFinder.find(from.getX(), from.getZ(),
+                    centerX, centerZ, borderSize(),
+                    (x, z) -> {
+                        Location surface = surfaceAt(arena, x, z);
+                        return surface == null ? null : surface.getBlockY();
+                    },
+                    exitBand(arena));
+            if (spot == null) {
+                return null;
+            }
+            return new Location(arena, spot.x(), spot.feetY(), spot.z(),
+                    from.getYaw(), from.getPitch());
+        } catch (RuntimeException exception) {
+            plugin.getLogger().warning("Could not scan the creeper arena outside exit: "
+                    + exception.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * The arena's sane surface band for an outside exit. The validated land
+     * sample range is preferred; without one, the anchor +/- the height
+     * preference (with a margin) is used. Both ends are kept inside the world's
+     * buildable height.
+     */
+    private PitExitFinder.YBand exitBand(World arena) {
+        int anchorLevel = anchorY(arena);
+        int spread = Math.max(8, maxHeightVariation() + 8);
+        int min;
+        int max;
+        if (landMinY != Integer.MIN_VALUE && landMaxY != Integer.MAX_VALUE) {
+            min = landMinY - EXIT_HEIGHT_MARGIN;
+            max = landMaxY + EXIT_HEIGHT_MARGIN;
+        } else {
+            min = anchorLevel - spread;
+            max = anchorLevel + spread;
+        }
+        if (arena != null) {
+            min = Math.max(min, arena.getMinHeight() + 1);
+            max = Math.min(max, arena.getMaxHeight() - 2);
+        }
+        return min <= max ? new PitExitFinder.YBand(min, max) : null;
+    }
+
+    /** The anchor Y, or the centre surface / sea level before the first adopt. */
+    private int anchorY(World arena) {
+        if (anchor != null) {
+            return anchor.getBlockY();
+        }
+        if (arena != null) {
+            Location centre = surfaceAt(arena, centerX, centerZ);
+            if (centre != null) {
+                return centre.getBlockY();
+            }
+            return arena.getSeaLevel();
+        }
+        return 0;
+    }
+
+    /**
+     * Builds the one-block barrier plane at the floored Y across the square
+     * border. Only air and liquid are replaced; solid terrain is never carved
+     * or overwritten. The covering chunks are loaded once, the block writes use
+     * {@code applyPhysics=false}, and any player already below the plane is
+     * moved to the smart outside spot instead of being trapped.
+     */
+    private void buildFloor(World arena, double cx, double cz) {
+        if (arena == null) {
+            return;
+        }
+        int barrierY = floorY(anchorY(arena), floorDepth(), arena.getMinHeight());
+        double radius = borderRadius();
+        if (!Double.isFinite(radius) || radius <= 0.0) {
+            return;
+        }
+        int minX = (int) Math.floor(cx - radius);
+        int maxX = (int) Math.floor(cx + radius);
+        int minZ = (int) Math.floor(cz - radius);
+        int maxZ = (int) Math.floor(cz + radius);
+        for (int chunkX = Math.floorDiv(minX, 16);
+             chunkX <= Math.floorDiv(maxX, 16); chunkX++) {
+            for (int chunkZ = Math.floorDiv(minZ, 16);
+                 chunkZ <= Math.floorDiv(maxZ, 16); chunkZ++) {
+                arena.getChunkAt(chunkX, chunkZ);
+            }
+        }
+        BlockData barrier = Material.BARRIER.createBlockData();
+        for (int x = minX; x <= maxX; x++) {
+            for (int z = minZ; z <= maxZ; z++) {
+                Block block = arena.getBlockAt(x, barrierY, z);
+                Material type = block.getType();
+                if (type.isAir() || block.isLiquid()) {
+                    block.setBlockData(barrier, false);
+                }
+            }
+        }
+        for (Player player : new ArrayList<>(arena.getPlayers())) {
+            if (player.getLocation().getY() >= barrierY + 1.0) {
+                continue;
+            }
+            Location target = safeOutsideSpot(player.getLocation());
+            if (target == null) {
+                target = exitTarget();
+            }
+            if (target == null || isArenaWorld(target.getWorld())) {
+                target = Bukkit.getWorlds().getFirst().getSpawnLocation();
+            }
+            player.teleport(target);
+            player.setFallDistance(0);
+        }
+        plugin.getLogger().info("Creeper arena floor barrier at Y " + barrierY
+                + " (" + floorDepth() + " blocks below the anchor).");
+    }
+
+    /**
      * Unloads the world without saving, deletes its folder and generates a new
      * one with a fresh seed. Any player still inside is moved to the main world
      * spawn first so the unload can succeed.
@@ -878,6 +1095,8 @@ public final class CreeperArena {
         centerX = DEFAULT_CENTER;
         centerZ = DEFAULT_CENTER;
         anchor = null;
+        landMinY = Integer.MIN_VALUE;
+        landMaxY = Integer.MAX_VALUE;
         emptySince = 0L;
         dirty = false;
         if (!deleteWorldFolders(worldName(), folder)) {
@@ -1121,6 +1340,8 @@ public final class CreeperArena {
         validatedBorderSize = 0.0;
         centerX = DEFAULT_CENTER;
         centerZ = DEFAULT_CENTER;
+        landMinY = Integer.MIN_VALUE;
+        landMaxY = Integer.MAX_VALUE;
         emptySince = 0L;
         dirty = false;
     }

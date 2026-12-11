@@ -11,19 +11,15 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
-import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -33,14 +29,16 @@ import java.util.concurrent.TimeoutException;
  * A tiny token-protected HTTP endpoint that executes Minecraft commands with
  * {@code curl}. Bind it to loopback and use an SSH tunnel.
  *
- * <p>GET /command?cmd=list with {@code Authorization: Bearer ...} (or the
- * legacy {@code token} query parameter).
+ * <p>{@code GET /command?cmd=list} or {@code POST /command} with
+ * {@code Authorization: Bearer ...}. Tokens in query strings are refused so
+ * they cannot leak through access logs or shell history.</p>
  */
 public final class GuabWebConsolePlugin extends JavaPlugin {
 
-    private static final String DEFAULT_TOKEN = "change-me-to-a-long-random-string";
-    private static final String DEFAULT_BIND = "127.0.0.1";
     private static final int DEFAULT_MAX_BODY_BYTES = 16 * 1024;
+    private static final int MAX_TRACKED_IPS = 512;
+    private static final int MAX_CONNECTIONS = 64;
+    private static final long RATE_WINDOW_MILLIS = 60_000L;
 
     private HttpServer server;
     private ExecutorService executor;
@@ -51,9 +49,10 @@ public final class GuabWebConsolePlugin extends JavaPlugin {
     private int maxCommandLength;
     private int maxBodyBytes;
     private int rateLimitPerMinute;
+    private int globalRateLimitPerMinute;
     private List<String> allowedIps;
-    private List<String> blockedPrefixes;
-    private final Map<String, Deque<Long>> requests = new ConcurrentHashMap<>();
+    private Set<String> blockedCommands;
+    private RequestRateLimiter rateLimiter;
 
     @Override
     public void onEnable() {
@@ -64,34 +63,78 @@ public final class GuabWebConsolePlugin extends JavaPlugin {
             return;
         }
         this.token = getConfig().getString("web.token", "");
-        if (token == null || token.isBlank() || token.equals(DEFAULT_TOKEN)) {
-            getLogger().severe("Web console not started: set a long random web.token in config.yml.");
+        if (!WebSecurity.isStrongToken(token)) {
+            getLogger().severe("Web console not started: web.token must be at least "
+                    + WebSecurity.MIN_TOKEN_LENGTH
+                    + " printable characters and not the placeholder.");
             return;
         }
-        this.bind = getConfig().getString("web.bind", DEFAULT_BIND);
+        this.bind = getConfig().getString("web.bind", WebSecurity.DEFAULT_BIND);
         if (bind == null || bind.isBlank()) {
-            bind = DEFAULT_BIND;
+            bind = WebSecurity.DEFAULT_BIND;
         }
         this.port = getConfig().getInt("web.port", 39100);
-        this.timeoutSeconds = Math.max(1, getConfig().getInt("web.request-timeout-seconds", 10));
-        this.maxCommandLength = Math.max(32, getConfig().getInt("web.max-command-length", 1000));
-        this.maxBodyBytes = Math.max(1024, getConfig().getInt("web.max-body-bytes", DEFAULT_MAX_BODY_BYTES));
-        this.rateLimitPerMinute = Math.max(1, getConfig().getInt("web.rate-limit-per-minute", 60));
-        this.allowedIps = getConfig().getStringList("web.allowed-ips");
-        this.blockedPrefixes = getConfig().getStringList("web.blocked-prefixes").stream()
-                .map(prefix -> prefix.toLowerCase(Locale.ROOT))
-                .toList();
+        this.timeoutSeconds = clamp(
+                getConfig().getInt("web.request-timeout-seconds", 10), 1, 120);
+        this.maxCommandLength = clamp(
+                getConfig().getInt("web.max-command-length", 1000), 32, 10_000);
+        this.maxBodyBytes = clamp(
+                getConfig().getInt("web.max-body-bytes", DEFAULT_MAX_BODY_BYTES),
+                1024, 1024 * 1024);
+        this.rateLimitPerMinute = clamp(
+                getConfig().getInt("web.rate-limit-per-minute", 60), 1, 100_000);
+        this.globalRateLimitPerMinute = clamp(
+                getConfig().getInt("web.global-rate-limit-per-minute", 600), 1, 1_000_000);
 
-        if (!DEFAULT_BIND.equals(bind) && !"localhost".equalsIgnoreCase(bind)) {
-            getLogger().warning("Web console is bound to " + bind
-                    + " (not loopback). Use an SSH tunnel or a reverse proxy with TLS; "
-                    + "plain HTTP tokens are sniffable.");
+        List<String> configuredBlocked;
+        try {
+            // Fail closed: a scalar where a list belongs refuses to start rather
+            // than silently falling back to "nothing is blocked".
+            this.allowedIps = readStringList("web.allowed-ips", List.of());
+            configuredBlocked = readStringList("web.blocked-commands", null);
+            if (configuredBlocked == null) {
+                // Older configs used blocked-prefixes; read them as command names.
+                configuredBlocked = readStringList("web.blocked-prefixes", null);
+            }
+        } catch (IllegalArgumentException exception) {
+            getLogger().severe("Web console not started: " + exception.getMessage()
+                    + ". Use a YAML list of strings.");
+            return;
+        }
+        if (configuredBlocked == null) {
+            configuredBlocked = WebSecurity.DEFAULT_BLOCKED_COMMANDS;
+        }
+        this.blockedCommands = WebSecurity.denySet(configuredBlocked);
+        this.rateLimiter = new RequestRateLimiter(rateLimitPerMinute, globalRateLimitPerMinute,
+                MAX_TRACKED_IPS, RATE_WINDOW_MILLIS);
+
+        if (!WebSecurity.isLoopbackBind(bind)) {
+            if (!getConfig().getBoolean("web.allow-remote", false)) {
+                getLogger().severe("Web console not started: web.bind " + bind
+                        + " is not loopback. Set web.allow-remote: true and a non-empty"
+                        + " web.allowed-ips, or keep 127.0.0.1 and use an SSH tunnel.");
+                return;
+            }
+            if (allowedIps.isEmpty()) {
+                getLogger().severe("Web console not started: web.bind " + bind
+                        + " is not loopback and web.allowed-ips is empty."
+                        + " List the allowed source IPs as well as web.allow-remote: true.");
+                return;
+            }
+            getLogger().warning("Web console bound to " + bind + " and restricted to "
+                    + allowedIps.size() + " source IP(s). Plain HTTP tokens are sniffable;"
+                    + " put TLS in front of it.");
         }
 
+        // Must run before the JDK creates its HTTP server: these properties are
+        // read once by com.sun.net.httpserver.ServerImpl and stop a slow client
+        // from holding a fixed-pool worker forever.
+        tuneHttpServer();
         try {
             this.server = HttpServer.create(new InetSocketAddress(bind, port), 0);
         } catch (IOException | RuntimeException exception) {
-            getLogger().severe("Could not bind web console on " + bind + ":" + port + " — " + exception.getMessage());
+            getLogger().severe("Could not bind web console on " + bind + ":" + port + " — "
+                    + exception.getMessage());
             return;
         }
         this.executor = Executors.newFixedThreadPool(4, runnable -> {
@@ -120,76 +163,123 @@ public final class GuabWebConsolePlugin extends JavaPlugin {
     }
 
     private void health(HttpExchange exchange) {
-        respond(exchange, 200, "ok\n");
+        try {
+            if (!"/health".equals(exchange.getRequestURI().getPath())) {
+                respond(exchange, 404, "not found\n");
+                return;
+            }
+            String method = exchange.getRequestMethod().toUpperCase(Locale.ROOT);
+            if (!method.equals("GET")) {
+                respond(exchange, 405, "method not allowed\n");
+                return;
+            }
+            String remote = remote(exchange);
+            if (!ipAllowed(remote)) {
+                respond(exchange, 403, "forbidden\n");
+                return;
+            }
+            if (!rateLimiter.allow(remote, System.currentTimeMillis())) {
+                respond(exchange, 429, "rate limited\n");
+                return;
+            }
+            respond(exchange, 200, "ok\n");
+        } finally {
+            exchange.close();
+        }
     }
 
     private void command(HttpExchange exchange) {
+        String remote = remote(exchange);
+        String loggedCommand = "";
         try {
+            if (!"/command".equals(exchange.getRequestURI().getPath())) {
+                respond(exchange, 404, "not found\n");
+                return;
+            }
             String method = exchange.getRequestMethod().toUpperCase(Locale.ROOT);
             if (!method.equals("GET") && !method.equals("POST")) {
                 respond(exchange, 405, "method not allowed\n");
                 return;
             }
-
-            String remote = exchange.getRemoteAddress().getAddress().getHostAddress();
-            if (!allowedIps.isEmpty() && !allowedIps.contains(remote)) {
+            if (!ipAllowed(remote)) {
                 respond(exchange, 403, "forbidden\n");
                 return;
             }
-            // Count unauthenticated attempts too, so a token-guessing loop is throttled before any body is read.
-            if (rateLimited(remote)) {
+            // Count unauthenticated attempts too, so a token-guessing loop is
+            // throttled before any body is read.
+            if (!rateLimiter.allow(remote, System.currentTimeMillis())) {
                 respond(exchange, 429, "rate limited\n");
                 return;
             }
 
-            Map<String, String> params = new LinkedHashMap<>(parseQuery(exchange.getRequestURI().getRawQuery()));
-            String provided = headerToken(exchange);
-            if (provided == null) {
-                provided = params.remove("token");
-            }
-            if (!matches(provided)) {
-                getLogger().warning("Rejected web command from " + remote + ": bad token.");
+            if (!matches(headerToken(exchange))) {
+                getLogger().warning("Rejected web command from "
+                        + WebSecurity.logSafe(remote) + ": bad token.");
                 respond(exchange, 401, "bad token\n");
                 return;
             }
 
-            if (method.equals("POST")) {
-                // Only read the body after authentication and the IP/rate checks pass.
-                params.putAll(parseBody(exchange));
-            }
-
-            String command = params.get("cmd");
-            if (command == null || command.isBlank()) {
-                respond(exchange, 400, "missing cmd\n");
+            Map<String, String> params;
+            try {
+                params = new LinkedHashMap<>(WebSecurity.parseParameters(
+                        exchange.getRequestURI().getRawQuery()));
+            } catch (WebSecurity.DuplicateParameterException exception) {
+                respond(exchange, 400, "duplicate parameter\n");
+                return;
+            } catch (IllegalArgumentException exception) {
+                respond(exchange, 400, "bad query\n");
                 return;
             }
-            command = normalizeCommand(command);
+            if (method.equals("POST")) {
+                // Only read the body after authentication and the IP/rate checks pass.
+                Map<String, String> body = parseBody(exchange);
+                for (Map.Entry<String, String> entry : body.entrySet()) {
+                    if (params.putIfAbsent(entry.getKey(), entry.getValue()) != null) {
+                        respond(exchange, 400, "duplicate parameter\n");
+                        return;
+                    }
+                }
+            }
+            // Query/body tokens are refused outright: only a header can carry one.
+            if (params.containsKey("token")) {
+                respond(exchange, 400, "token must be sent in the Authorization header\n");
+                return;
+            }
+
+            String command = WebSecurity.normalizeCommand(params.get("cmd"));
             if (command.isEmpty()) {
                 respond(exchange, 400, "missing cmd\n");
                 return;
             }
+            loggedCommand = command;
             if (command.length() > maxCommandLength) {
                 respond(exchange, 413, "command too long\n");
                 return;
             }
-            String lower = command.toLowerCase(Locale.ROOT);
-            String namespaceless = stripNamespace(lower);
-            for (String prefix : blockedPrefixes) {
-                if (!prefix.isBlank()
-                        && (lower.startsWith(prefix) || namespaceless.startsWith(prefix))) {
-                    respond(exchange, 403, "command blocked\n");
-                    return;
-                }
+            if (blockedCommands.contains(WebSecurity.commandName(command))) {
+                getLogger().warning("Blocked web command from "
+                        + WebSecurity.logSafe(remote) + ": /" + WebSecurity.logSafe(command));
+                respond(exchange, 403, "command blocked\n");
+                return;
             }
 
             List<String> output = run(command);
-            getLogger().info("[" + remote + "] /" + command);
+            getLogger().info("[" + WebSecurity.logSafe(remote) + "] /"
+                    + WebSecurity.logSafe(command));
             respond(exchange, 200, output.isEmpty() ? "OK\n" : String.join("\n", output) + "\n");
         } catch (BodyTooLargeException exception) {
             respond(exchange, 413, "body too large\n");
+        } catch (WebSecurity.DuplicateParameterException exception) {
+            respond(exchange, 400, "duplicate parameter\n");
+        } catch (IllegalArgumentException exception) {
+            respond(exchange, 400, "bad request\n");
         } catch (Exception exception) {
-            getLogger().warning("Web command failed: " + exception);
-            respond(exchange, 500, "error: " + exception.getMessage() + "\n");
+            // The client gets a generic line; the log keeps the escaped detail
+            // and the remote/command for an operator to trace.
+            getLogger().warning("Web command failed from " + WebSecurity.logSafe(remote)
+                    + " for /" + WebSecurity.logSafe(loggedCommand) + ": "
+                    + WebSecurity.logSafe(String.valueOf(exception)));
+            respond(exchange, 500, "server error\n");
         } finally {
             exchange.close();
         }
@@ -197,7 +287,8 @@ public final class GuabWebConsolePlugin extends JavaPlugin {
 
     private String headerToken(HttpExchange exchange) {
         String authorization = exchange.getRequestHeaders().getFirst("Authorization");
-        if (authorization != null && authorization.toLowerCase(Locale.ROOT).startsWith("bearer ")) {
+        if (authorization != null
+                && authorization.toLowerCase(Locale.ROOT).startsWith("bearer ")) {
             String value = authorization.substring(7).trim();
             if (!value.isEmpty()) {
                 return value;
@@ -243,64 +334,8 @@ public final class GuabWebConsolePlugin extends JavaPlugin {
                 provided.getBytes(StandardCharsets.UTF_8));
     }
 
-    /**
-     * Strips every leading slash and trims again, so {@code "/  op player"}
-     * cannot hide its leading spaces from the blocked-prefix check.
-     */
-    private static String normalizeCommand(String raw) {
-        String command = raw == null ? "" : raw.trim();
-        while (command.startsWith("/")) {
-            command = command.substring(1).trim();
-        }
-        return command;
-    }
-
-    /** Removes a leading {@code minecraft:} (or any other) namespace for the block list. */
-    private static String stripNamespace(String command) {
-        int colon = command.indexOf(':');
-        if (colon <= 0 || command.indexOf(' ') != -1 && colon > command.indexOf(' ')) {
-            return command;
-        }
-        return command.substring(colon + 1).trim();
-    }
-
-    private boolean rateLimited(String remote) {
-        long now = System.currentTimeMillis();
-        Deque<Long> hits = requests.computeIfAbsent(remote, key -> new ArrayDeque<>());
-        synchronized (hits) {
-            while (!hits.isEmpty() && now - hits.peekFirst() > 60_000L) {
-                hits.pollFirst();
-            }
-            if (hits.size() >= rateLimitPerMinute) {
-                return true;
-            }
-            hits.addLast(now);
-        }
-        // Periodically drop idle addresses so the map cannot grow forever.
-        if (requests.size() > 256) {
-            requests.entrySet().removeIf(entry -> {
-                Deque<Long> value = entry.getValue();
-                synchronized (value) {
-                    return value.isEmpty() || now - value.peekLast() > 60_000L;
-                }
-            });
-        }
-        return false;
-    }
-
-    private Map<String, String> parseQuery(String rawQuery) {
-        if (rawQuery == null || rawQuery.isBlank()) {
-            return Map.of();
-        }
-        Map<String, String> out = new LinkedHashMap<>();
-        for (String pair : rawQuery.split("&")) {
-            int split = pair.indexOf('=');
-            if (split < 0) {
-                continue;
-            }
-            out.put(decode(pair.substring(0, split)), decode(pair.substring(split + 1)));
-        }
-        return out;
+    private boolean ipAllowed(String remote) {
+        return allowedIps.isEmpty() || allowedIps.contains(remote);
     }
 
     private Map<String, String> parseBody(HttpExchange exchange) throws IOException {
@@ -316,8 +351,9 @@ public final class GuabWebConsolePlugin extends JavaPlugin {
                 return Map.of();
             }
             if (contentType != null
-                    && contentType.toLowerCase(Locale.ROOT).contains("application/x-www-form-urlencoded")) {
-                Map<String, String> form = parseQuery(body);
+                    && contentType.toLowerCase(Locale.ROOT)
+                    .contains("application/x-www-form-urlencoded")) {
+                Map<String, String> form = WebSecurity.parseParameters(body);
                 if (form.containsKey("cmd")) {
                     return form;
                 }
@@ -354,10 +390,6 @@ public final class GuabWebConsolePlugin extends JavaPlugin {
         return out.toByteArray();
     }
 
-    private String decode(String value) {
-        return URLDecoder.decode(value, StandardCharsets.UTF_8);
-    }
-
     private void respond(HttpExchange exchange, int status, String body) {
         try {
             byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
@@ -370,6 +402,57 @@ public final class GuabWebConsolePlugin extends JavaPlugin {
         } catch (IOException ignored) {
             // The client disconnected; nothing left to do.
         }
+    }
+
+    /**
+     * Reads a YAML list strictly: a key that is present but is not a list of
+     * strings raises, so a hand-edited {@code blocked-commands: op} cannot
+     * quietly disable the deny list.
+     */
+    private List<String> readStringList(String path, List<String> fallback) {
+        Object raw = getConfig().get(path);
+        if (raw == null) {
+            return fallback;
+        }
+        if (!(raw instanceof List<?> list)) {
+            throw new IllegalArgumentException(path + " must be a YAML list, not a scalar");
+        }
+        List<String> values = new ArrayList<>(list.size());
+        for (Object element : list) {
+            if (!(element instanceof String text)) {
+                throw new IllegalArgumentException(path + " must contain only strings");
+            }
+            values.add(text);
+        }
+        return List.copyOf(values);
+    }
+
+    private void tuneHttpServer() {
+        setHttpProperty("sun.net.httpserver.maxReqTime",
+                Integer.toString(Math.max(10, timeoutSeconds + 10)));
+        setHttpProperty("sun.net.httpserver.maxRspTime",
+                Integer.toString(Math.max(30, timeoutSeconds + 20)));
+        setHttpProperty("sun.net.httpserver.maxConnections", Integer.toString(MAX_CONNECTIONS));
+    }
+
+    private void setHttpProperty(String key, String value) {
+        try {
+            System.setProperty(key, value);
+        } catch (RuntimeException | LinkageError exception) {
+            getLogger().warning("Could not set " + key + ": " + exception.getMessage());
+        }
+    }
+
+    private static String remote(HttpExchange exchange) {
+        try {
+            return exchange.getRemoteAddress().getAddress().getHostAddress();
+        } catch (RuntimeException exception) {
+            return "unknown";
+        }
+    }
+
+    private static int clamp(int value, int minimum, int maximum) {
+        return Math.max(minimum, Math.min(maximum, value));
     }
 
     private static final class BodyTooLargeException extends IOException {

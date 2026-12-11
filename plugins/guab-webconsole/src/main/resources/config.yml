@@ -8,30 +8,38 @@
 #   curl -X POST -H "Authorization: Bearer SECRET" --data "say hello" \
 #        "http://127.0.0.1:39100/command"
 #
-# Prefer the Authorization header over ?token=; query strings end up in logs
-# and shell history. If you must expose the port directly, put TLS in front of
-# it (reverse proxy) and set web.allowed-ips.
+# The token is only accepted from the Authorization header (the X-Guab-Token and
+# X-Auth-Token aliases also work). Query-string tokens are refused so they cannot
+# leak through access logs, browser history or shell history.
 web:
   enabled: true
-  # Loopback only for bare-metal installs. When Paper runs inside a container
-  # with a 127.0.0.1:39100:39100 host mapping, set this to 0.0.0.0: the
-  # container sees its own interface, while the host side stays loopback-only.
+  # Loopback only by default. A non-loopback bind (0.0.0.0, a LAN address, ...)
+  # is refused unless web.allow-remote is true AND web.allowed-ips is non-empty.
   bind: "127.0.0.1"
+  # Permit a non-loopback bind. Only useful with a non-empty allowed-ips list
+  # and TLS in front of the listener. Inside a container the source address is
+  # the bridge address, not 127.0.0.1, so list that address as well.
+  allow-remote: false
   port: 39100
 
-  # Must be a long random string. The server refuses to start with the default.
+  # At least 32 printable characters. Generate one with `openssl rand -hex 32`.
+  # The plugin refuses to start with a short token or this placeholder.
   token: "change-me-to-a-long-random-string"
 
   request-timeout-seconds: 10
   max-command-length: 1000
   # Cap on POST bodies before they are read/decoded.
   max-body-bytes: 16384
-  # Per-source-IP cap for all /command requests, including failed auth attempts.
+  # Per-source-IP cap for /health and /command, including failed auth attempts.
   rate-limit-per-minute: 60
+  # Global cap across every source IP and both endpoints.
+  global-rate-limit-per-minute: 600
 
-  # Empty list = allow any source IP. Otherwise list exact IPs.
+  # Empty list = allow any source IP while bound to loopback. Required (and
+  # must be non-empty) when web.allow-remote is true. List exact IPs.
   allowed-ips: []
 
-  # Refuse commands starting with these strings (lowercase). Example:
-  # blocked-prefixes: ["op ", "deop ", "stop", "restart"]
-  blocked-prefixes: []
+  # Refuse commands whose first token (after whitespace normalization and
+  # namespace stripping) is in this list. It must be a YAML list of strings; a
+  # scalar value refuses to start the plugin instead of disabling the blocklist.
+  blocked-commands: ["op", "deop", "stop", "restart", "ban", "ban-ip", "pardon", "kick", "whitelist", "execute", "function", "reload"]

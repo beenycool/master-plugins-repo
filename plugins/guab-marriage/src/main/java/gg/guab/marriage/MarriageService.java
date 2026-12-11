@@ -15,6 +15,7 @@ import org.bukkit.entity.Display;
 import org.bukkit.entity.ItemDisplay;
 import org.bukkit.entity.Player;
 import org.bukkit.event.entity.PlayerDeathEvent;
+import org.bukkit.event.inventory.InventoryType;
 import org.bukkit.event.player.PlayerRespawnEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.potion.PotionEffect;
@@ -50,6 +51,7 @@ public final class MarriageService {
     private final MarriageDialogs dialogs;
     private final CooldownMap<String> cooldowns = new CooldownMap<>();
     private final Map<String, PendingProposal> proposals = new HashMap<>();
+    private final Map<String, Long> repromptBlockedUntil = new HashMap<>();
     private final Map<String, BukkitTask> proposalTasks = new HashMap<>();
     private final Map<UUID, Warmup> warmups = new HashMap<>();
     private final Map<UUID, WaypointRestore> waypoints = new HashMap<>();
@@ -100,24 +102,47 @@ public final class MarriageService {
             MarriageMessages.error(proposer, "One of you is already in a ceremony.");
             return;
         }
+        // A live lease means a pit match, casino seat, cinema show or scene
+        // already owns them. Do not replace that gameplay dialog.
+        if (MarriageVenues.hasLiveActivity(MarriagePvp.activity(), proposer.getUniqueId())
+                || MarriageVenues.hasLiveActivity(MarriagePvp.activity(), target.getUniqueId())) {
+            MarriageMessages.error(proposer, "One of you is busy elsewhere. Try again when you're free.");
+            return;
+        }
+        if (target.getOpenInventory().getType() != InventoryType.CRAFTING) {
+            MarriageMessages.error(proposer, target.getName() + " is in a menu. Try again in a moment.");
+            return;
+        }
         if (!withinRange(proposer, target, config().ringProposalRange(), "propose")) {
             return;
         }
         long now = System.currentTimeMillis();
+        if (!checkProposalCooldown(proposer)) {
+            return;
+        }
         PendingProposal existing = outgoing(proposer.getUniqueId(), now);
         if (existing != null) {
             if (!existing.target().equals(target.getUniqueId())) {
                 MarriageMessages.error(proposer, "You already have a proposal pending.");
-                return;
+            } else {
+                MarriageMessages.info(proposer, "Your proposal is still waiting on "
+                        + target.getName() + ".");
             }
-            // Re-open the same dialog with a fresh sixty-second window.
-            removeProposal(existing);
+            return;
+        }
+        long repromptUntil = repromptBlockedUntil.getOrDefault(
+                PendingProposal.key(target.getUniqueId(), proposer.getUniqueId()), 0L);
+        if (repromptUntil > now) {
+            MarriageMessages.error(proposer, "You asked that recently. Give it "
+                    + gg.guab.core.GuabMessages.seconds(repromptUntil - now) + "s.");
+            return;
         }
 
         PendingProposal pending = new PendingProposal(proposer.getUniqueId(), proposer.getName(),
                 target.getUniqueId(), target.getName(), now);
         proposals.put(pending.key(), pending);
         scheduleExpiry(pending);
+        startProposalCooldown(proposer);
         dialogs.showProposal(target, proposer);
         MarriageMessages.info(proposer, "You get down on one knee. " + target.getName()
                 + " has " + config().proposalTimeoutSeconds() + "s to decide.");
@@ -162,6 +187,21 @@ public final class MarriageService {
             MarriageMessages.error(target, "One of you is already in a ceremony.");
             return;
         }
+        // The dialog action runs a tick later: re-check the activity ledger and
+        // proximity so a proposal cannot be accepted after a pit/casino entry
+        // or from across the world.
+        if (MarriageVenues.hasLiveActivity(MarriagePvp.activity(), proposer.getUniqueId())
+                || MarriageVenues.hasLiveActivity(MarriagePvp.activity(), target.getUniqueId())) {
+            removeProposal(pending);
+            blockReprompt(pending);
+            MarriageMessages.error(target, "One of you is busy elsewhere. The proposal is off.");
+            return;
+        }
+        if (!withinRange(target, proposer, config().ringProposalRange(), "accept")) {
+            removeProposal(pending);
+            blockReprompt(pending);
+            return;
+        }
 
         long cost = config().weddingCostLong();
         PointsService points = points();
@@ -193,6 +233,7 @@ public final class MarriageService {
             return;
         }
         removeProposal(pending);
+        blockReprompt(pending);
         MarriageMessages.info(target, "You declined " + pending.proposerName() + ".");
         Player proposer = Bukkit.getPlayer(proposerId);
         if (proposer != null) {
@@ -281,6 +322,11 @@ public final class MarriageService {
             MarriageMessages.error(player, "The ring refuses while either of you is in a minigame.");
             return;
         }
+        if (!MarriageVenues.travelIntoAllowed(MarriagePvp.activity(), player.getUniqueId(),
+                partner.getWorld().getName())) {
+            MarriageMessages.error(player, "The ring won't drop you into a venue you're not part of.");
+            return;
+        }
         if (!checkCooldown(player, "tp", config().teleportCooldownSeconds())) {
             return;
         }
@@ -319,6 +365,11 @@ public final class MarriageService {
                 MarriageMessages.error(player, "Travel cancelled: one of you entered a minigame.");
                 return;
             }
+            if (!MarriageVenues.travelIntoAllowed(MarriagePvp.activity(), player.getUniqueId(),
+                    destination.getWorld().getName())) {
+                MarriageMessages.error(player, "Travel cancelled: they entered a venue.");
+                return;
+            }
             if (!current.from.getWorld().equals(player.getWorld())
                     || player.getLocation().distanceSquared(current.from) > 1.0) {
                 MarriageMessages.error(player, "Travel cancelled: you moved.");
@@ -353,6 +404,11 @@ public final class MarriageService {
             MarriageMessages.error(player, "Your partner is offline. The waypoint cannot see them.");
             return;
         }
+        if (!MarriageVenues.travelIntoAllowed(MarriagePvp.activity(), player.getUniqueId(),
+                partner.getWorld().getName())) {
+            MarriageMessages.error(player, "The ring won't point into a venue you're not part of.");
+            return;
+        }
 
         WaypointRestore previous = waypoints.remove(partner.getUniqueId());
         Color original;
@@ -384,9 +440,19 @@ public final class MarriageService {
         if (record == null) {
             return;
         }
+        // This runs from the dialog button, a tick after the menu opened, so
+        // every guard must be re-checked here rather than only in the menu.
+        if (MarriageVenues.hasLiveActivity(MarriagePvp.activity(), player.getUniqueId())) {
+            MarriageMessages.error(player, "The ring refuses while you are in a match or venue.");
+            return;
+        }
         Location location = player.getLocation();
         if (location.getWorld() == null) {
             MarriageMessages.error(player, "This world is unavailable.");
+            return;
+        }
+        if (!MarriageVenues.homeAllowed(location.getWorld().getName())) {
+            MarriageMessages.error(player, "A couple home cannot be set in a pit, cinema or casino world.");
             return;
         }
         MarriageRecord.Home home = new MarriageRecord.Home(location.getWorld().getName(),
@@ -407,9 +473,17 @@ public final class MarriageService {
             MarriageMessages.error(player, "The ring refuses while you are in a minigame.");
             return;
         }
+        if (MarriageVenues.hasLiveActivity(MarriagePvp.activity(), player.getUniqueId())) {
+            MarriageMessages.error(player, "The ring refuses while you are in a match or venue.");
+            return;
+        }
         MarriageRecord.Home home = record.home();
         if (home == null) {
             MarriageMessages.info(player, "No couple home yet. Use Set Here in the ring menu.");
+            return;
+        }
+        if (!MarriageVenues.homeAllowed(home.world())) {
+            MarriageMessages.error(player, "That couple home is inside a pit, cinema or casino world.");
             return;
         }
         World world = Bukkit.getWorld(home.world());
@@ -525,6 +599,9 @@ public final class MarriageService {
             }
         }
         for (PendingProposal proposal : involving) {
+            // A quit is also a close: suppress the same pair so reconnecting
+            // does not invite an instant re-prompt.
+            blockReprompt(proposal);
             removeProposal(proposal);
         }
         cancelWarmup(player);
@@ -532,10 +609,8 @@ public final class MarriageService {
         // the saved colour while they are still online, then drop the record.
         restoreWaypoint(player);
         plugin.scene().abort(player);
-        String prefix = id + ":";
-        for (String action : List.of("kiss", "tp", "home")) {
-            cooldowns.clear(prefix + action);
-        }
+        // Kiss/travel/home cooldowns deliberately survive a relog: clearing
+        // them on quit would make reconnecting a cooldown reset.
     }
 
     /**
@@ -563,7 +638,14 @@ public final class MarriageService {
                 }
                 return false;
             });
-            items.stripWeddingRings(player);
+            // A ring hidden in a dropped shulker is still a ring: pull it out
+            // of the drop so the respawn restore cannot duplicate it.
+            for (ItemStack drop : event.getDrops()) {
+                items.extractNestedWeddingRings(drop, saved);
+            }
+            // The ender chest survives death, so only the carried inventory,
+            // offhand and crafting grid are stripped here.
+            items.stripCarriedWeddingRings(player);
         }
         if (!saved.isEmpty()) {
             deathRings.put(player.getUniqueId(), saved);
@@ -666,10 +748,11 @@ public final class MarriageService {
 
     /**
      * Repairs a missing or duplicated bound ring. The presence check covers the
-     * inventory, offhand and ender chest so a stashed ring is not treated as
-     * missing. A ring left in a normal chest is invisible to the server-side
-     * check and is outside this auto-repair guarantee: the player would be
-     * issued a replacement, leaving the chest copy in place.
+     * inventory, offhand, 2x2 crafting grid, nested bundle/shulker contents and
+     * ender chest so a stashed ring is not treated as missing. A ring left in a
+     * normal chest is invisible to the server-side check and is outside this
+     * auto-repair guarantee: the player would be issued a replacement, leaving
+     * the chest copy in place.
      *
      * <p>During a live Battle Pit lease the live inventory is the creeper kit
      * and the pre-pit saved inventory owns the ring, so no repair is attempted;
@@ -686,6 +769,17 @@ public final class MarriageService {
             return false;
         }
         boolean inBattlePit = MarriagePvp.inBattlePit(player);
+        if (!inBattlePit) {
+            // The pit owns the live kit and restores the pre-session inventory
+            // later, so never hand a held ring into the temporary kit.
+            recoverPendingRings(player);
+            if (!items.pendingWeddingRings(player).isEmpty()) {
+                // A ring is already held safe because both stores were full.
+                // Do not mint another copy trying to "repair" the absence.
+                items.stripWeddingRingsNotBoundTo(player, partnerId);
+                return false;
+            }
+        }
         int inInventory = items.countWeddingRingsInInventory(player);
         int inEnderChest = items.countWeddingRingsInEnderChest(player);
         boolean bound = items.hasWeddingRingBoundTo(player, partnerId);
@@ -699,13 +793,47 @@ public final class MarriageService {
             return false;
         }
         items.stripWeddingRings(player);
-        giveWeddingRing(player, record.otherName(player.getUniqueId()), partnerId);
-        return true;
+        return giveWeddingRing(player, record.otherName(player.getUniqueId()), partnerId);
     }
 
-    private void giveWeddingRing(Player player, String partnerName, UUID partnerId) {
-        items.give(player, items.createWeddingRing(partnerName, partnerId,
-                config().kissCooldownSeconds()));
+    /** Never drops the replacement: parks it in the player's PDC when both stores are full. */
+    private boolean giveWeddingRing(Player player, String partnerName, UUID partnerId) {
+        ItemStack ring = items.createWeddingRing(partnerName, partnerId,
+                config().kissCooldownSeconds());
+        if (items.give(player, ring)) {
+            return true;
+        }
+        items.addPendingWeddingRing(player, ring);
+        MarriageMessages.error(player, "Your inventory is full; the wedding ring stays safe until there is room.");
+        return false;
+    }
+
+    private void recoverPendingRings(Player player) {
+        List<ItemStack> pending = items.pendingWeddingRings(player);
+        if (pending.isEmpty()) {
+            return;
+        }
+        List<ItemStack> held = new ArrayList<>();
+        boolean recovered = false;
+        for (ItemStack stack : pending) {
+            if (items.isWeddingRing(stack) && items.give(player, stack)) {
+                recovered = true;
+            } else {
+                held.add(stack);
+            }
+        }
+        if (held.isEmpty()) {
+            items.clearPendingWeddingRings(player);
+            if (recovered) {
+                MarriageMessages.info(player, "Your held wedding ring is back where it belongs.");
+            }
+        } else {
+            items.clearPendingWeddingRings(player);
+            for (ItemStack stack : held) {
+                items.addPendingWeddingRing(player, stack);
+            }
+            MarriageMessages.error(player, "Your inventory is still full; the wedding ring stays safe.");
+        }
     }
 
     /** Writes the matching native cooldown onto the ring the player is holding. */
@@ -731,6 +859,18 @@ public final class MarriageService {
             saved.add(inventory.getItemInOffHand().clone());
             inventory.setItemInOffHand(null);
         }
+        var view = player.getOpenInventory();
+        if (view.getType() == InventoryType.CRAFTING) {
+            var grid = view.getTopInventory();
+            int slots = Math.min(4, grid.getSize());
+            for (int slot = 0; slot < slots; slot++) {
+                ItemStack stack = grid.getItem(slot);
+                if (items.isWeddingRing(stack)) {
+                    saved.add(stack.clone());
+                    grid.setItem(slot, null);
+                }
+            }
+        }
     }
 
     /**
@@ -744,6 +884,7 @@ public final class MarriageService {
         if (saved == null || saved.isEmpty()) {
             return;
         }
+        boolean held = false;
         for (ItemStack stack : saved) {
             if (items.isWeddingRing(stack)) {
                 UUID partnerId = items.weddingPartner(stack);
@@ -751,7 +892,13 @@ public final class MarriageService {
                     continue;
                 }
             }
-            items.give(player, stack);
+            if (!items.give(player, stack)) {
+                items.addPendingWeddingRing(player, stack);
+                held = true;
+            }
+        }
+        if (held) {
+            MarriageMessages.error(player, "Your inventory is full; a wedding ring stays safe until there is room.");
         }
     }
 
@@ -810,6 +957,7 @@ public final class MarriageService {
             }
             proposals.remove(pending.key());
             proposalTasks.remove(pending.key());
+            blockReprompt(pending);
             Player target = Bukkit.getPlayer(pending.target());
             if (target != null) {
                 target.closeDialog();
@@ -823,6 +971,29 @@ public final class MarriageService {
         if (previous != null) {
             previous.cancel();
         }
+    }
+
+    /** A declined, closed or expired proposal suppresses the same pair for a while. */
+    private void blockReprompt(PendingProposal pending) {
+        long millis = config().proposalRepromptMillis();
+        if (millis <= 0L) {
+            return;
+        }
+        repromptBlockedUntil.put(pending.key(), System.currentTimeMillis() + millis);
+    }
+
+    private boolean checkProposalCooldown(Player proposer) {
+        long remaining = cooldowns.remainingMillis(proposer.getUniqueId() + ":propose");
+        if (remaining > 0L) {
+            MarriageMessages.error(proposer, "Catch your breath before proposing again ("
+                    + gg.guab.core.GuabMessages.seconds(remaining) + "s).");
+            return false;
+        }
+        return true;
+    }
+
+    private void startProposalCooldown(Player proposer) {
+        cooldowns.start(proposer.getUniqueId() + ":propose", config().proposalCooldownMillis());
     }
 
     private PendingProposal outgoing(UUID proposer, long now) {

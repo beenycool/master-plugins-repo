@@ -15,6 +15,8 @@ import java.util.Set;
 public record RickrollConfig(
         double chance,
         long cooldownMillis,
+        int testCooldownSeconds,
+        int stopMinSeconds,
         boolean packEnabled,
         String packUrl,
         boolean preload,
@@ -74,11 +76,20 @@ public record RickrollConfig(
         // ignored by name.
         List<String> ignoreWorlds = cfg.getStringList("trigger.ignore-worlds");
 
+        boolean packEnabled = cfg.getBoolean("pack.enabled", true);
+        String packUrl = cfg.getString("pack.url", "");
+        String sha1 = props.getProperty("sha1", "");
+        if (packEnabled && packUrl != null && !packUrl.isBlank()) {
+            logHashProblem(plugin, propsPath, sha1);
+        }
+
         return new RickrollConfig(
                 Math.clamp(cfg.getDouble("chance", 0.05), 0.0, 1.0),
                 Math.max(0, cfg.getLong("cooldown-seconds", 300)) * 1000L,
-                cfg.getBoolean("pack.enabled", true),
-                cfg.getString("pack.url", ""),
+                Math.max(0, cfg.getInt("test-cooldown-seconds", 60)),
+                Math.max(0, cfg.getInt("stop.min-seconds", 10)),
+                packEnabled,
+                packUrl,
                 cfg.getBoolean("pack.preload", true),
                 cfg.getBoolean("pack.remind-on-decline", true),
                 Math.clamp(cfg.getInt("pack.decline-retries", 2), 0, 5),
@@ -94,7 +105,7 @@ public record RickrollConfig(
                 cfg.getDouble("lyrics-offset-seconds", 0.0),
                 fps,
                 frames,
-                props.getProperty("sha1", ""),
+                sha1,
                 cfg.getBoolean("cinema.post-effects.enabled", true),
                 cfg.getString("cinema.post-effects.blur-key", ""),
                 cfg.getString("cinema.post-effects.flash-key", "minecraft:invert"),
@@ -136,9 +147,35 @@ public record RickrollConfig(
         }
     }
 
+    /**
+     * A configured pack URL is only usable when pack.properties supplied a
+     * complete SHA-1. Paper accepts a null hash, but then the client cannot
+     * verify the download and silently rejects the pack when the file changes.
+     */
+    private static void logHashProblem(GuabRickrollPlugin plugin, Path propsPath, String sha1) {
+        if (!Files.isRegularFile(propsPath)) {
+            plugin.getLogger().severe("Rickroll pack.properties is missing at " + propsPath
+                    + "; refusing to send the show pack until it exists with a valid SHA-1.");
+            return;
+        }
+        if (sha1 == null || sha1.isBlank()) {
+            plugin.getLogger().severe("Rickroll pack.properties has no sha1; refusing to send the show pack.");
+            return;
+        }
+        if (!isValidSha1(sha1)) {
+            plugin.getLogger().severe("Rickroll pack.properties sha1 is not a 40-character hexadecimal SHA-1 ("
+                    + sha1.trim() + "); refusing to send the show pack.");
+        }
+    }
+
     /** True when the configured rickroll pack can actually be requested. */
     public boolean packUsable() {
-        return packEnabled && packUrl != null && !packUrl.isBlank();
+        return packEnabled && packUrl != null && !packUrl.isBlank() && isValidSha1(sha1);
+    }
+
+    /** A SHA-1 must be exactly 40 hex characters (20 bytes), ignoring surrounding whitespace. */
+    public static boolean isValidSha1(String sha1) {
+        return packHash(sha1).length == 20;
     }
 
     /** The chance a natural trigger actually shows, accounting for the pause switch. */
@@ -151,15 +188,16 @@ public record RickrollConfig(
     }
 
     /**
-     * Parses a hexadecimal SHA-1 into the byte array Paper expects. Invalid input (odd length, non-hex, blank)
-     * returns an empty array instead of throwing while a player is being sent a pack.
+     * Parses a hexadecimal SHA-1 into the byte array Paper expects. Only an exact
+     * 40-character hex digest is accepted; anything else returns an empty array
+     * instead of throwing while a player is being sent a pack.
      */
     public static byte[] packHash(String sha1) {
         if (sha1 == null) {
             return new byte[0];
         }
         String value = sha1.trim();
-        if (value.length() < 2 || value.length() % 2 != 0) {
+        if (value.length() != 40) {
             return new byte[0];
         }
         byte[] out = new byte[value.length() / 2];

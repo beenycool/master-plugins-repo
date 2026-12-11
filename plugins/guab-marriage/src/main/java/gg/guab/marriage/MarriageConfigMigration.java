@@ -30,7 +30,6 @@ public final class MarriageConfigMigration {
 
     /** Parsed by the old command/menu flow, never read by the rings. */
     private static final List<String> LEGACY_KEYS = List.of(
-            "proposal.cooldown-seconds",
             "divorce.confirm-seconds",
             "gift.cooldown-seconds",
             "gift.range",

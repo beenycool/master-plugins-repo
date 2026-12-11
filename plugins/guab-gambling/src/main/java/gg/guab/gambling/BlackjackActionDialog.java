@@ -225,14 +225,13 @@ public final class BlackjackActionDialog {
      */
     private Blackjack.View liveView(Player player) {
         if (player == null || !player.isOnline() || !blackjack.hasHand(player)) {
+            // The hand settled between the click and this callback; close
+            // silently rather than scolding a screen that no longer applies.
             return null;
         }
-        if (!blackjack.atTable(player)) {
-            error(player, "Sit back down at the table to play this hand.");
-            return null;
-        }
-        if (!blackjack.canStartAtTable(player)) {
-            error(player, "Finish what you are doing first.");
+        // The same gate the /bj hit, /bj stand and /bj double commands use:
+        // table, world, death, permission, blackjack.enabled and a live hand.
+        if (!blackjack.readyForAction(player)) {
             return null;
         }
         return blackjack.view(player);

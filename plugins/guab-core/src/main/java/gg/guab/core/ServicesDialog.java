@@ -9,7 +9,7 @@ import org.bukkit.entity.Player;
 
 import java.util.List;
 
-/** The Services page: one Profile page and the split Settings pages. */
+/** The Services page: one Profile page and one Settings page. */
 final class ServicesDialog {
 
     private final GuabCorePlugin plugin;
@@ -19,7 +19,7 @@ final class ServicesDialog {
     ServicesDialog(GuabCorePlugin plugin, HubService hub, ProfileService profiles) {
         this.plugin = plugin;
         this.profile = new ProfileDialog(plugin, hub, profiles, this::open);
-        this.settings = new SettingsDialog(plugin, hub);
+        this.settings = new SettingsDialog(plugin, hub, this::open);
     }
 
     void open(Player player) {

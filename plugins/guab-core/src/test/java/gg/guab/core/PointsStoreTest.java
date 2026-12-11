@@ -11,8 +11,10 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -236,6 +238,48 @@ class PointsStoreTest {
         assertFalse(store.transfer(alice, bob, 61, "Paid Bob"));
         assertEquals(60L, store.get(alice));
         assertEquals(40L, store.get(bob));
+    }
+
+    @Test
+    void saveSnapshotsInsideTheWriteLock(@TempDir Path temp) throws Exception {
+        Path file = temp.resolve("points.yml");
+        PointsStore store = new PointsStore(file);
+        UUID player = UUID.randomUUID();
+        store.set(player, 1);
+
+        AtomicReference<Thread> worker = new AtomicReference<>();
+        ExecutorService pool = Executors.newSingleThreadExecutor(runnable -> {
+            Thread thread = new Thread(runnable, "points-save-test");
+            worker.set(thread);
+            return thread;
+        });
+        Future<?> save;
+        try {
+            synchronized (store.writeLock) {
+                save = pool.submit(store::save);
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                Thread thread = worker.get();
+                while ((thread == null || thread.getState() != Thread.State.BLOCKED)
+                        && System.nanoTime() < deadline) {
+                    Thread.onSpinWait();
+                    thread = worker.get();
+                }
+                assertTrue(thread != null && thread.getState() == Thread.State.BLOCKED,
+                        "the async save should be waiting for the write lock");
+                // Mutate after the old snapshot point but before the lock is
+                // released: a save that snapshotted outside the lock would write
+                // the stale balance 1 here.
+                store.set(player, 2);
+            }
+            save.get(5, TimeUnit.SECONDS);
+        } finally {
+            pool.shutdownNow();
+        }
+
+        PointsStore reloaded = new PointsStore(file);
+        reloaded.load();
+        assertEquals(2L, reloaded.get(player),
+                "a stale save must not overwrite a newer balance");
     }
 
     @Test

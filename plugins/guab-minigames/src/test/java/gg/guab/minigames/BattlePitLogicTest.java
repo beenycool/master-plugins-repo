@@ -142,4 +142,40 @@ class BattlePitLogicTest {
         assertNotNull(handler);
         assertTrue(handler.ignoreCancelled());
     }
+
+    @Test
+    void killRewardOnlyPaysWhatTheVictimActuallyLost() {
+        assertEquals(25L, BattlePit.killReward(25L, 50L));
+        assertEquals(50L, BattlePit.killReward(50L, 50L));
+        assertEquals(50L, BattlePit.killReward(500L, 50L));
+        assertEquals(7L, BattlePit.killReward(7L, Long.MAX_VALUE));
+        assertEquals(0L, BattlePit.killReward(0L, 50L));
+        assertEquals(0L, BattlePit.killReward(-10L, 50L));
+        assertEquals(0L, BattlePit.killReward(25L, 0L));
+        assertEquals(0L, BattlePit.killReward(25L, -5L));
+    }
+
+    @Test
+    void kitGearIsOnlyStrippedWhenTheSessionEndsOutsideTheArena() {
+        assertTrue(BattlePit.shouldStripKit(true, true));
+        assertFalse(BattlePit.shouldStripKit(true, false));
+        assertFalse(BattlePit.shouldStripKit(false, true));
+        assertFalse(BattlePit.shouldStripKit(false, false));
+    }
+
+    @Test
+    void spawnProtectionEndsForTheAttackerNotJustTheVictim() {
+        assertTrue(BattlePit.endsSpawnProtection(true, true, true));
+        assertFalse(BattlePit.endsSpawnProtection(true, true, false));
+        assertFalse(BattlePit.endsSpawnProtection(true, false, true));
+        assertFalse(BattlePit.endsSpawnProtection(false, true, true));
+    }
+
+    @Test
+    void joinCooldownIsClampedAndMeasuredInMillis() {
+        assertEquals(0L, BattlePit.joinCooldownMillis(-10L));
+        assertEquals(0L, BattlePit.joinCooldownMillis(0L));
+        assertEquals(5_000L, BattlePit.joinCooldownMillis(5L));
+        assertEquals(3_600_000L, BattlePit.joinCooldownMillis(99_999L));
+    }
 }

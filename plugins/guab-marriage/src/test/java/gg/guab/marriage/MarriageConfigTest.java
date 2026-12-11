@@ -20,6 +20,8 @@ class MarriageConfigTest {
         assertEquals(0, config.weddingCost());
         assertTrue(config.weddingAnnounce());
         assertEquals(60, config.proposalTimeoutSeconds());
+        assertEquals(30, config.proposalCooldownSeconds());
+        assertEquals(300, config.proposalRepromptSeconds());
         assertEquals(0, config.divorceCost());
         assertEquals(60, config.teleportCooldownSeconds());
         assertEquals(3, config.teleportWarmupSeconds());
@@ -52,6 +54,8 @@ class MarriageConfigTest {
         yaml.set("wedding.cost", -5);
         yaml.set("divorce.cost", Integer.MAX_VALUE);
         yaml.set("proposal.timeout-seconds", 0);
+        yaml.set("proposal.cooldown-seconds", -5);
+        yaml.set("proposal.reprompt-seconds", Integer.MAX_VALUE);
         yaml.set("teleport.cooldown-seconds", -50);
         yaml.set("teleport.warmup-seconds", -1);
 
@@ -61,6 +65,8 @@ class MarriageConfigTest {
         assertEquals(0, config.weddingCost());
         assertEquals(MarriageConfig.MAX_COST, config.divorceCost());
         assertEquals(1, config.proposalTimeoutSeconds());
+        assertEquals(0, config.proposalCooldownSeconds());
+        assertEquals(MarriageConfig.MAX_COOLDOWN_SECONDS, config.proposalRepromptSeconds());
         assertEquals(0, config.teleportCooldownSeconds());
         assertEquals(0, config.teleportWarmupSeconds());
     }

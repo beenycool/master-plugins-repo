@@ -39,6 +39,8 @@ public final class BlackjackCommand implements CommandExecutor, TabCompleter {
             return true;
         }
         switch (args[0].toLowerCase(Locale.ROOT)) {
+            // Live actions are gated inside Blackjack.readyForAction, so chat,
+            // the felt dialog and the hotbar keys share one table check.
             case "hit", "h" -> blackjack.hit(player);
             case "stand", "s", "stay" -> blackjack.stand(player);
             case "double", "d", "dd" -> blackjack.doubleDown(player);

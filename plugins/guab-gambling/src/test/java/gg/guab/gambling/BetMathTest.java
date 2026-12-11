@@ -55,4 +55,13 @@ class BetMathTest {
         assertEquals(10L, BetMath.naturalPayout(10, 0.0));
         assertEquals(Long.MAX_VALUE, BetMath.naturalPayout(Long.MAX_VALUE, 1.5));
     }
+
+    @Test
+    void naturalPayoutFloorsTheHalfPointInsteadOfRoundingItUp() {
+        // 11 * 1.5 is 16.5: the old Math.round gave 17, inventing half a point.
+        assertEquals(27L, BetMath.naturalPayout(11, 1.5));
+        assertEquals(7L, BetMath.naturalPayout(3, 1.5));
+        assertEquals(11L, BetMath.naturalPayout(11, Double.NaN));
+        assertEquals(Long.MAX_VALUE, BetMath.naturalPayout(1, Double.POSITIVE_INFINITY));
+    }
 }

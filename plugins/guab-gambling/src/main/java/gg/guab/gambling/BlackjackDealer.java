@@ -370,8 +370,8 @@ public final class BlackjackDealer implements Listener {
 
     /**
      * True when the player is online in the configured casino world and close
-     * enough to the dealer or a seat to use the table. New hands require this;
-     * the chat commands remain available from anywhere.
+     * enough to the dealer or a seat to use the table. New hands and every
+     * live-hand action require this; /bj only seats an idle player.
      */
     public boolean isAtTable(Player player) {
         return player != null && player.isOnline() && isSeated(player);

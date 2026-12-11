@@ -101,7 +101,7 @@ public final class BattlePitCommand implements CommandExecutor, TabCompleter {
                 + " | centre " + String.format(Locale.ROOT, "%.1f, %.1f",
                         pit.arena().centerX(), pit.arena().centerZ())
                 + " | biome " + pit.arena().centerBiomeName());
-        info(sender, "Kill reward " + plugin.getConfig().getInt("battlepit.kill-reward", 50)
+        info(sender, "Kill reward cap " + plugin.getConfig().getLong("battlepit.kill-reward", 50)
                 + " | death penalty " + plugin.getConfig().getInt("battlepit.death-penalty", 25)
                 + " | exit " + pit.formatLocation(pit.exit())
                 + " | exit-mode " + plugin.getConfig().getString("battlepit.exit-mode", "configured"));

@@ -22,17 +22,41 @@ final class VaultEconomy implements Economy {
     }
 
     /**
-     * Convert a Vault amount to the 64-bit ledger. Vault itself speaks {@code double},
-     * so integers are exact up to 2^53. Negative and non-finite values become zero.
+     * Converts a Vault amount into the points charged by a withdrawal or checked
+     * by {@code has}. Vault speaks {@code double} while the ledger is whole
+     * points, so positive fractions round <strong>up</strong>: a 100.4 wager
+     * costs 101 points and can never be subsidised by a rounded-down debit.
+     *
+     * <p>Whole amounts are exact up to 2^53 (Vault's own limit); larger finite
+     * values saturate at {@link Long#MAX_VALUE}. Zero, negative, NaN and
+     * infinite amounts become zero.</p>
      */
     static long toPoints(double amount) {
         if (!Double.isFinite(amount) || amount <= 0.0) {
             return 0L;
         }
-        return Math.round(amount);
+        return (long) Math.ceil(amount);
+    }
+
+    /**
+     * Converts a Vault amount into the points credited by a deposit. Positive
+     * fractions round <strong>down</strong>, so a 104.58 payout credits 104 and
+     * the bridge can never mint a fraction it does not hold. Invalid amounts
+     * become zero, exactly like {@link #toPoints(double)}.
+     */
+    static long toCredit(double amount) {
+        if (!Double.isFinite(amount) || amount <= 0.0) {
+            return 0L;
+        }
+        return (long) Math.floor(amount);
     }
 
     private boolean canWithdraw(UUID id, double amount) {
+        // NaN, infinity and negative amounts are never affordable; a zero check
+        // stays true so a free purchase still works.
+        if (!Double.isFinite(amount) || amount < 0.0) {
+            return false;
+        }
         return points.get(id) >= toPoints(amount);
     }
 
@@ -73,6 +97,11 @@ final class VaultEconomy implements Economy {
         return false;
     }
 
+    /**
+     * The ledger has no fractional digits. Vault callers may still speak in
+     * doubles, so debits round up ({@link #toPoints}) and credits round down
+     * ({@link #toCredit}); a fractional point is never created out of thin air.
+     */
     @Override
     public int fractionalDigits() {
         return 0;
@@ -80,7 +109,7 @@ final class VaultEconomy implements Economy {
 
     @Override
     public String format(double amount) {
-        return toPoints(amount) + " points";
+        return toCredit(amount) + " points";
     }
 
     @Override
@@ -207,7 +236,7 @@ final class VaultEconomy implements Economy {
     }
 
     private EconomyResponse deposit(UUID id, double amount) {
-        long value = toPoints(amount);
+        long value = toCredit(amount);
         if (value <= 0L) {
             return fail(points.get(id), "Amount must be at least 1 point");
         }

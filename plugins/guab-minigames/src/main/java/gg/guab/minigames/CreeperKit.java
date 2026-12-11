@@ -8,6 +8,8 @@ import org.bukkit.NamespacedKey;
 import org.bukkit.attribute.Attribute;
 import org.bukkit.enchantments.Enchantment;
 import org.bukkit.entity.Player;
+import org.bukkit.inventory.CraftingInventory;
+import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.PlayerInventory;
 import org.bukkit.inventory.meta.ItemMeta;
@@ -17,7 +19,9 @@ import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 import org.bukkit.potion.PotionType;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -73,6 +77,94 @@ final class CreeperKit {
         inventory.setItemInOffHand(null);
         player.setItemOnCursor(null);
         inventory.setHeldItemSlot(0);
+        // The 2x2 crafting grid sits outside the inventory and used to survive
+        // the wipe, which let kit gear ride out of the pit in it.
+        clearCraftingGrid(player);
+    }
+
+    /**
+     * Empties the open crafting matrix and returns true when it held anything.
+     * Works for the player's own 2x2 grid and a 3x3 workbench view.
+     */
+    static boolean clearCraftingGrid(Player player) {
+        if (player == null) {
+            return false;
+        }
+        Inventory top = player.getOpenInventory().getTopInventory();
+        if (!(top instanceof CraftingInventory crafting)) {
+            return false;
+        }
+        ItemStack[] matrix = crafting.getMatrix();
+        boolean any = false;
+        for (ItemStack item : matrix) {
+            if (item != null && !item.getType().isAir()) {
+                any = true;
+                break;
+            }
+        }
+        if (any) {
+            crafting.setMatrix(new ItemStack[matrix.length]);
+        }
+        return any;
+    }
+
+    /**
+     * Removes every kit-tagged stack from a player: main storage, armour,
+     * offhand, cursor and the open crafting grid. Used when a session ends so
+     * arena gear can never be carried out of the pit. Returns how many stacks
+     * were removed.
+     */
+    static int stripKitGear(GuabMinigamesPlugin plugin, Player player) {
+        if (plugin == null || player == null) {
+            return 0;
+        }
+        int removed = 0;
+        PlayerInventory inventory = player.getInventory();
+        int mainSlots = Math.min(SavedInventory.INVENTORY_SLOTS, inventory.getSize());
+        for (int slot = 0; slot < mainSlots; slot++) {
+            if (isKitItem(plugin, inventory.getItem(slot))) {
+                inventory.setItem(slot, null);
+                removed++;
+            }
+        }
+        ItemStack[] armor = inventory.getArmorContents();
+        boolean armorChanged = false;
+        for (int index = 0; index < armor.length; index++) {
+            if (isKitItem(plugin, armor[index])) {
+                armor[index] = null;
+                armorChanged = true;
+                removed++;
+            }
+        }
+        if (armorChanged) {
+            inventory.setArmorContents(armor);
+        }
+        if (isKitItem(plugin, inventory.getItemInOffHand())) {
+            inventory.setItemInOffHand(null);
+            removed++;
+        }
+        if (isKitItem(plugin, player.getItemOnCursor())) {
+            player.setItemOnCursor(null);
+            removed++;
+        }
+        Inventory top = player.getOpenInventory().getTopInventory();
+        if (top instanceof CraftingInventory crafting) {
+            ItemStack[] matrix = crafting.getMatrix();
+            ItemStack[] cleaned = new ItemStack[matrix.length];
+            boolean gridChanged = false;
+            for (int index = 0; index < matrix.length; index++) {
+                if (isKitItem(plugin, matrix[index])) {
+                    gridChanged = true;
+                    removed++;
+                } else {
+                    cleaned[index] = matrix[index];
+                }
+            }
+            if (gridChanged) {
+                crafting.setMatrix(cleaned);
+            }
+        }
+        return removed;
     }
 
     static void applyEffects(Player player) {
@@ -274,33 +366,106 @@ final class CreeperKit {
     }
 
     /**
-     * Tops missing consumables back up to the table amounts after a kill. Items
-     * the player deliberately moved elsewhere are left alone; only the layout
-     * slot is refilled when it is empty or holds the same material.
+     * Tops genuinely empty layout slots back up after a kill, capped by the
+     * intended total for that material across the whole inventory. A slot that
+     * still holds anything is never touched: the old code set a moved partial
+     * stack back to the table amount, which let a fighter move a stack to a free
+     * slot, kill someone and end up with more than the kit ever gave them.
      */
     static void restock(GuabMinigamesPlugin plugin, Player player) {
         PlayerInventory inventory = player.getInventory();
+        Map<Material, Integer> held = countMaterials(player);
         for (int slot : RESTOCK_SLOTS) {
             Material expected = expectedMaterial(slot);
             if (expected == null) {
                 continue;
             }
             ItemStack current = inventory.getItem(slot);
-            if (current == null || current.getType().isAir()) {
-                inventory.setItem(slot, build(plugin, slot));
+            boolean empty = current == null || current.getType().isAir();
+            int add = restockAmount(slot, empty,
+                    held.getOrDefault(expected, 0), intendedTotal(expected));
+            if (add <= 0) {
                 continue;
             }
-            if (current.getType() == expected && current.getAmount() < expectedAmount(slot)) {
-                current.setAmount(expectedAmount(slot));
+            ItemStack item = build(plugin, slot);
+            if (item == null) {
+                continue;
             }
+            item.setAmount(add);
+            inventory.setItem(slot, item);
+            held.merge(expected, add, Integer::sum);
         }
         ItemStack offHand = inventory.getItemInOffHand();
-        if ((offHand == null || offHand.getType() != Material.TOTEM_OF_UNDYING)
-                && !KitCarryOver.isWeddingRing(offHand)) {
-            // Never overwrite a carried wedding ring with the kit totem.
+        boolean offHandNeedsTotem = offHand == null || offHand.getType().isAir()
+                || (isKitItem(plugin, offHand) && offHand.getType() != Material.TOTEM_OF_UNDYING);
+        if (offHandNeedsTotem && held.getOrDefault(Material.TOTEM_OF_UNDYING, 0) == 0) {
+            // Only hand out the offhand totem when the player has none at all:
+            // replacing a moved or owned offhand item used to mint a free one.
+            // A carried wedding ring (or any other owned item) is never touched.
             inventory.setItemInOffHand(tag(plugin, new ItemStack(Material.TOTEM_OF_UNDYING)));
         }
         heal(player, 8.0);
+    }
+
+    /**
+     * Pure restock decision: how many items to write into {@code slot}, or zero
+     * for "leave it alone". Only a genuinely empty slot is refilled, and never
+     * past the layout's intended total for that material.
+     */
+    static int restockAmount(int slot, boolean empty, int totalHeld, int totalIntended) {
+        if (!empty || !RESTOCK_SLOTS.contains(slot)) {
+            return 0;
+        }
+        int wanted = expectedAmount(slot);
+        if (wanted <= 0) {
+            return 0;
+        }
+        int headroom = Math.max(0, totalIntended - Math.max(0, totalHeld));
+        return Math.min(wanted, headroom);
+    }
+
+    /** The total the kit layout intends for a material across its restock slots. */
+    static int intendedTotal(Material material) {
+        if (material == null) {
+            return 0;
+        }
+        int total = 0;
+        for (int slot : RESTOCK_SLOTS) {
+            if (expectedMaterial(slot) == material) {
+                total += expectedAmount(slot);
+            }
+        }
+        return total;
+    }
+
+    /**
+     * Counts every stack of a material the player is carrying: main storage,
+     * offhand, cursor and the open crafting grid. Counting the grid and cursor
+     * matters because a stack parked there must still count against the layout
+     * total, or restocking an emptied layout slot would mint extra ordnance.
+     */
+    private static Map<Material, Integer> countMaterials(Player player) {
+        PlayerInventory inventory = player.getInventory();
+        Map<Material, Integer> counts = new HashMap<>();
+        int slots = Math.min(SavedInventory.INVENTORY_SLOTS, inventory.getSize());
+        for (int slot = 0; slot < slots; slot++) {
+            merge(counts, inventory.getItem(slot));
+        }
+        merge(counts, inventory.getItemInOffHand());
+        merge(counts, player.getItemOnCursor());
+        Inventory top = player.getOpenInventory().getTopInventory();
+        if (top instanceof CraftingInventory crafting) {
+            for (ItemStack item : crafting.getMatrix()) {
+                merge(counts, item);
+            }
+        }
+        return counts;
+    }
+
+    private static void merge(Map<Material, Integer> counts, ItemStack item) {
+        if (item != null && !item.getType().isAir()) {
+            counts.merge(item.getType(), item.getAmount(), Integer::sum);
+        }
     }
 
     static void heal(Player player, double amount) {

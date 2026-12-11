@@ -4,10 +4,21 @@ chance: 0.05
 # Per-player cooldown between rolls, in seconds.
 cooldown-seconds: 300
 
+# /rickroll test is staff-only. This is the per-target cooldown between explicit
+# test shows so staff cannot spam the cinema, in seconds.
+test-cooldown-seconds: 60
+
+stop:
+  # A non-staff victim cannot stop their own show for this many seconds after
+  # the film starts, so /rickroll stop cannot be an instant invulnerability toggle.
+  min-seconds: 10
+
 pack:
   # Set false (or leave url blank) to skip the pack wait entirely and use the
   # blindness/Pigstep fallback immediately.
   enabled: true
+  # When a URL is set, pack.properties must hold a valid 40-character SHA-1
+  # (`sha1=...`) or the plugin logs SEVERE and refuses to send the pack.
   url: "http://145.241.198.214:39002/rickroll.zip"
   preload: true
   # Send one chat reminder when the client declines the show pack. The reminder

@@ -119,6 +119,11 @@ final class ItemsHub implements Listener {
         if (player == null || !player.isOnline() || !plugin.isEnabled()) {
             return;
         }
+        // A guab:* custom click is client-forgeable. The tile must not open
+        // the shop for someone who cannot open /guab in the first place.
+        if (!mayUseMenu(player)) {
+            return;
+        }
         if (!Bukkit.isPrimaryThread()) {
             plugin.getServer().getScheduler().runTask(plugin, () -> open(player));
             return;
@@ -139,6 +144,11 @@ final class ItemsHub implements Listener {
             if (!plugin.isEnabled() || !player.isOnline()) {
                 return;
             }
+            // Re-check after the one-tick defer; permission may have changed
+            // while the hub dialog was closing.
+            if (!mayUseMenu(player)) {
+                return;
+            }
             // Deliberate third-party bridge: SShop has no public API, so the
             // tile runs the player's own /shop after the teleport lands.
             if (!player.performCommand(SHOP_COMMAND)) {
@@ -147,6 +157,17 @@ final class ItemsHub implements Listener {
                                 NamedTextColor.RED)));
             }
         });
+    }
+
+    /** Same permission as {@code /guab}; refuses a forged tile click. */
+    private boolean mayUseMenu(Player player) {
+        if (player.hasPermission("guab.menu.use")) {
+            return true;
+        }
+        player.sendMessage(Component.text("[Spoons] ", NamedTextColor.GOLD)
+                .append(Component.text("You need guab.menu.use to use the menu.",
+                        NamedTextColor.RED)));
+        return false;
     }
 
     private Player player(PlayerCustomClickEvent event) {

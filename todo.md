@@ -22,7 +22,7 @@ The loop: **minigames earn points → gambling risks them → items and blocks a
 
 **What it does:** the shared foundation. Holds the 64-bit player points ledger, stats, HUD, preferences, the cross-plugin activity ledger and the native `/guab` hub. Every other plugin depends on it.
 
-Status: live. `PointsService` is registered, `/points` and `/points top` work, the ledger backs the Vault economy, and the sidebar carries a top-3 leaderboard. Balances flush every 60 seconds; ledger reasons travel on events and persist to `history/<uuid>.yml`. `ActivityService` is the sanctioned "is this player busy?" state. `HubService`/`HubTile` now backs `/guab` and `/menu` with a four-button travel menu (Pub, Creeper PvP, Services, Spleens); Services merges points/stats/pub records/marriage into a Profile page and splits settings into Display/Feedback. Joining is quiet for returning players; only first-timers get the welcome line.
+Status: live. `PointsService` is registered, `/points` and `/points top` work, the ledger backs the Vault economy, and the sidebar carries a top-3 leaderboard. Balances flush every 60 seconds; ledger reasons travel on events and persist to `history/<uuid>.yml`. `ActivityService` is the sanctioned "is this player busy?" state. `HubService`/`HubTile` now backs `/guab` and `/menu` with a four-button travel menu (Pub, Creeper PvP, Services, Spleens); Services merges points/stats/pub records/marriage into a Profile page and shows all settings on one page. Joining is quiet for returning players; only first-timers get the welcome line.
 
 - [x] 64-bit `PointsService` interface: `get`, `set`, `add`, `take`, `transfer`, `top`
 - [x] YAML-backed store (`points.yml`), clamp at zero, loads old int values
@@ -32,7 +32,7 @@ Status: live. `PointsService` is registered, `/points` and `/points top` work, t
 - [x] Vault `Economy` bridge over the ledger (offline refunds, long amounts)
 - [x] Sidebar balance, top-3 leaderboard, online count and tab-list header
 - [x] Shared stats tracker (`stats.yml`, `/stats`, `/stats top`)
-- [x] `/settings` clickable summary, split Display/Feedback dialogs and `/hud` per-feature toggles
+- [x] `/settings` clickable summary, one-page settings dialog and `/hud` per-feature toggles
 - [x] Five-button `/guab` travel menu with Services > Profile and Settings pages
 - [x] `/points history|pay|reset`, rank/session delta and `[audit]` logging
 - [x] `history/<uuid>.yml` (last 20 entries) with reason text and coalesced async flush
@@ -44,7 +44,7 @@ Status: live. `PointsService` is registered, `/points` and `/points top` work, t
 - [x] `HudChannel` priority stack with queued lower-priority messages
 - [x] Config-driven `hud.areas.<world>`, `hud.arrival.worlds`, first-visit titles and quiet returning joins
 - [x] `HubService`/`HubTile` registry and `/guab`/`/menu` with a four-button travel menu (Pub, Creeper PvP, Services, Spleens)
-- [x] Services > Settings with Display/Feedback pages, Save/Cancel and immediate HUD refresh
+- [x] Services > Settings with all eight toggles on one page, Save/Cancel and immediate HUD refresh
 - [x] Services > Profile merging points, stats, pub records and marriage status
 
 ## guab-blocks — `██████████` 100% (12/12)
@@ -203,7 +203,7 @@ Status: implemented and built. The proposal is a right-click item with an Accept
 
 Done in this pass:
 
-- **Core:** native `/guab`/`/menu` hub moved into `guab-core` (`HubService`/`HubTile`) with a four-button travel menu (the Casino tile is retired); Services > Profile plus split Display/Feedback Settings pages carrying the eight boolean toggles. The old items-side `GuabMenuCommand`/`GuabMenuDialog` are gone.
+- **Core:** native `/guab`/`/menu` hub moved into `guab-core` (`HubService`/`HubTile`) with a four-button travel menu (the Casino tile is retired); Services > Profile plus one Settings page carrying all eight boolean toggles. The old items-side `GuabMenuCommand`/`GuabMenuDialog` are gone.
 - **Items:** style signature effects with ABV scaling, reworked tiers, hangover, amber particles, persistent `Tipsy · 3.4u` pill (`beer.status-bar`, suppressed in the pit/cinema), and the Pub hub tile. The tile opens SShop `/shop`; the bar purchase menu and its purchase paths are gone. Beer debug logging removed.
 - **Gambling:** Casino hub tile retired and the venue gate closed to walk-ins; blackjack quick bets plus a custom-bet page with 64-bit validation and deal-time re-checks; the legacy chest GUI was removed, and live hands now use a dealer/seat dialog with Hit/Stand/Double plus Deal again/Change bet after a result.
 - **Minigames:** 96-block default border, staff Spectator watching and forced-Survival gamemode handling; desert-centred arena by default (`any` opt-out), whole-arena 9×9/11×11 height sampling with the inclusive 15/16 preference and 1–64 clamp (existing arenas kept), explicit anchor, 16–1024 border clamp and a `/pit status` centre/biome/border line; creeper eggs keep the configured 1.5s fuse.

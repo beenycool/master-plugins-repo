@@ -72,7 +72,11 @@ public final class MarriageRingCommand implements CommandExecutor, TabCompleter 
             return;
         }
 
-        plugin.items().give(target, plugin.items().createEngagementRing());
+        if (!plugin.items().give(target, plugin.items().createEngagementRing())) {
+            MarriageMessages.error(sender, target.getName()
+                    + " has no room in their inventory or ender chest; no ring was given.");
+            return;
+        }
         if (!sender.equals(target)) {
             MarriageMessages.info(sender, "Gave " + target.getName() + " an Engagement Ring.");
         }

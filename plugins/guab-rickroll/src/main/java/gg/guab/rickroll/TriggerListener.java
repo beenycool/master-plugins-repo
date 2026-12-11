@@ -44,7 +44,7 @@ public final class TriggerListener implements Listener {
             return;
         }
 
-        if (plugin.shows().isActive(player)) {
+        if (plugin.shows().isWatching(player)) {
             Location to = event.getTo();
             if (to == null) {
                 return;
@@ -117,7 +117,7 @@ public final class TriggerListener implements Listener {
     public void onTeleport(PlayerTeleportEvent event) {
         Player player = event.getPlayer();
         lastTeleport.put(player.getUniqueId(), System.currentTimeMillis());
-        if (!plugin.shows().isActive(player)) {
+        if (!plugin.shows().isWatching(player)) {
             return;
         }
         // A spectator can hotbar-teleport to any online player (TeleportCause.SPECTATE),

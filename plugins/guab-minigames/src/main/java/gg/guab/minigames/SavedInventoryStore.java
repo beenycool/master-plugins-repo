@@ -12,7 +12,9 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
@@ -25,8 +27,9 @@ import java.util.logging.Level;
  */
 final class SavedInventoryStore {
 
-    private static final int CONTENTS_SIZE = 36;
-    private static final int ARMOR_SIZE = 4;
+    private static final int CONTENTS_SIZE = SavedInventory.INVENTORY_SLOTS;
+    private static final int ARMOR_SIZE = SavedInventory.ARMOR_SLOTS;
+    private static final int GRID_SIZE = SavedInventory.GRID_SIZE;
 
     private final File file;
     private final Map<UUID, SavedInventory> entries = new LinkedHashMap<>();
@@ -108,6 +111,7 @@ final class SavedInventoryStore {
             try {
                 ItemStack[] contents = readItems(section, "contents", CONTENTS_SIZE);
                 ItemStack[] armor = readItems(section, "armor", ARMOR_SIZE);
+                ItemStack[] grid = readItems(section, "grid", GRID_SIZE);
                 GameMode mode = parseGameMode(section.getString("gamemode"));
                 boolean allowFlight = mode != null
                         && section.getBoolean("allow-flight", false);
@@ -118,7 +122,14 @@ final class SavedInventoryStore {
                         Math.max(0, section.getInt("held-slot", 0)),
                         Math.max(0, section.getInt("level", 0)),
                         Math.max(0.0f, (float) section.getDouble("exp", 0.0)),
-                        mode, allowFlight, flying));
+                        mode, allowFlight, flying,
+                        grid,
+                        section.getDouble("health", SavedInventory.DEFAULT_HEALTH),
+                        section.getInt("food", SavedInventory.DEFAULT_FOOD),
+                        (float) section.getDouble("saturation", SavedInventory.DEFAULT_SATURATION),
+                        section.getInt("fire-ticks", 0),
+                        readEffects(section),
+                        section.getLong("saved-at", 0L)));
             } catch (RuntimeException exception) {
                 logger.log(Level.WARNING, "Skipping unreadable saved inventory for " + key + ".", exception);
             }
@@ -149,6 +160,35 @@ final class SavedInventoryStore {
         return result;
     }
 
+    /**
+     * Reads the tracked (Speed/Resistance/Absorption) effects. Unknown keys are
+     * ignored when the snapshot is applied, and a zero duration is dropped so a
+     * malformed file cannot add a no-op effect.
+     */
+    private static List<SavedInventory.SavedEffect> readEffects(ConfigurationSection section) {
+        ConfigurationSection effects = section.getConfigurationSection("effects");
+        if (effects == null) {
+            return List.of();
+        }
+        List<SavedInventory.SavedEffect> saved = new ArrayList<>();
+        for (String key : effects.getKeys(false)) {
+            if (key.isBlank()) {
+                continue;
+            }
+            ConfigurationSection entry = effects.getConfigurationSection(key);
+            if (entry == null) {
+                continue;
+            }
+            int duration = entry.getInt("duration", 0);
+            if (duration == 0) {
+                continue;
+            }
+            saved.add(new SavedInventory.SavedEffect(key, duration,
+                    Math.max(0, entry.getInt("amplifier", 0))));
+        }
+        return saved;
+    }
+
     private void save() {
         YamlConfiguration yaml = new YamlConfiguration();
         for (Map.Entry<UUID, SavedInventory> entry : entries.entrySet()) {
@@ -156,6 +196,7 @@ final class SavedInventoryStore {
             String base = "players." + entry.getKey();
             writeItems(yaml, base + ".contents", inventory.contents());
             writeItems(yaml, base + ".armor", inventory.armor());
+            writeItems(yaml, base + ".grid", inventory.grid());
             if (inventory.offHand() != null) {
                 yaml.set(base + ".offhand", inventory.offHand());
             }
@@ -165,6 +206,21 @@ final class SavedInventoryStore {
             yaml.set(base + ".held-slot", inventory.heldSlot());
             yaml.set(base + ".level", inventory.level());
             yaml.set(base + ".exp", inventory.exp());
+            yaml.set(base + ".health", inventory.health());
+            yaml.set(base + ".food", inventory.foodLevel());
+            yaml.set(base + ".saturation", inventory.saturation());
+            yaml.set(base + ".fire-ticks", inventory.fireTicks());
+            if (inventory.savedAt() > 0L) {
+                yaml.set(base + ".saved-at", inventory.savedAt());
+            }
+            for (SavedInventory.SavedEffect effect : inventory.effects()) {
+                if (effect.key().isBlank()) {
+                    continue;
+                }
+                String path = base + ".effects." + effect.key();
+                yaml.set(path + ".duration", effect.duration());
+                yaml.set(path + ".amplifier", effect.amplifier());
+            }
             if (inventory.mode() != null) {
                 yaml.set(base + ".gamemode", inventory.mode().name());
                 yaml.set(base + ".allow-flight", inventory.allowFlight());

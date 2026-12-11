@@ -54,6 +54,12 @@ wedding:
 proposal:
   # How long the Accept/Decline dialog and the pending proposal stay valid.
   timeout-seconds: 60
+  # Per-proposer cooldown between proposals, in seconds. It stops a ring being
+  # clicked at every player in the pub in one go.
+  cooldown-seconds: 30
+  # After a decline (or the dialog expiring/closing), the same proposer cannot
+  # re-prompt the same player for this long, in seconds.
+  reprompt-seconds: 300
 
 divorce:
   # Points taken from the player who confirms the divorce. 0 disables the fee.

@@ -3,6 +3,7 @@ package gg.guab.rickroll;
 import gg.guab.core.ActivityService;
 
 import java.util.List;
+import java.util.UUID;
 
 /**
  * Pure decision helpers for natural rickroll triggers.
@@ -53,6 +54,19 @@ final class TriggerRules {
             return true;
         }
         return inWorlds(world, legacyIgnoreWorlds);
+    }
+
+    /**
+     * True when the player already holds a live activity lease, so the cinema
+     * must not take it over. This includes our own stale CINEMA lease: a show
+     * only leases once it really starts, and never replaces an existing lease.
+     */
+    static boolean heldByAnotherActivity(ActivityService service, UUID player) {
+        if (service == null || player == null) {
+            return false;
+        }
+        return service.busyElsewhere(player, ActivityService.Activity.CINEMA)
+                || service.active(player).isPresent();
     }
 
     /** Case-insensitive legacy world fallback; blank entries and nulls are ignored. */

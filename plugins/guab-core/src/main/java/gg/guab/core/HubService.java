@@ -39,6 +39,9 @@ public final class HubService {
     /** The core hub key used for its own tiles. */
     public static final Key HUB_KEY = Key.key(NAMESPACE, "hub");
 
+    /** Permission required to open the hub and to activate any tile. */
+    public static final String PERMISSION = "guab.menu.use";
+
     /**
      * The travel menu shows at most six tiles: the three venue tiles, Services
      * and Spleens. Visible tiles are sorted by order then id; extras are dropped
@@ -160,9 +163,9 @@ public final class HubService {
         if (player == null || !player.isOnline()) {
             return;
         }
-        if (!player.hasPermission("guab.menu.use")) {
+        if (!player.hasPermission(PERMISSION)) {
             player.sendMessage(GuabMessages.error("Guab",
-                    "You need guab.menu.use to open the menu."));
+                    "You need " + PERMISSION + " to open the menu."));
             return;
         }
         onMainThread(() -> new GuabHubDialog(this).open(player));
@@ -175,6 +178,11 @@ public final class HubService {
      */
     public boolean activate(Player player, HubTile tile) {
         if (player == null || tile == null || !player.isOnline()) {
+            return false;
+        }
+        // A client can forge any guab:* custom click, so activation never trusts
+        // the fact that a dialog was shown: the permission is checked again here.
+        if (!player.hasPermission(PERMISSION)) {
             return false;
         }
         if (plugin != null && !Bukkit.isPrimaryThread()) {

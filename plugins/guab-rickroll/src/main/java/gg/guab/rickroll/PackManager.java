@@ -70,6 +70,12 @@ public final class PackManager implements Listener {
         if (!available() || packId == null) {
             return false;
         }
+        byte[] hash = config.packHash();
+        if (hash.length != 20) {
+            // Defensive: RickrollConfig logs the SEVERE once at load, but never
+            // hand Paper a null/short hash that the client cannot verify.
+            return false;
+        }
         try {
             // Additive delivery: setResourcePack replaces the server's guab-items pack on
             // Paper 26.x, which dropped the HUD font. addResourcePack stacks rickroll.zip
@@ -78,7 +84,7 @@ public final class PackManager implements Listener {
             player.addResourcePack(
                     packId,
                     config.packUrl().trim(),
-                    config.packHash(),
+                    hash,
                     "Guab wants to show you something.",
                     false);
             tracker.recordRequest(player.getUniqueId(), packId, System.currentTimeMillis());

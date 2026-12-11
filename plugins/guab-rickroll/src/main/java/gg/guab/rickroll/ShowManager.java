@@ -17,7 +17,8 @@ public final class ShowManager {
     public enum RequestResult {
         STARTED,
         QUEUED,
-        ALREADY_ACTIVE
+        ALREADY_ACTIVE,
+        BUSY_ELSEWHERE
     }
 
     private final GuabRickrollPlugin plugin;
@@ -31,6 +32,28 @@ public final class ShowManager {
 
     public boolean isActive(Player player) {
         return active.containsKey(player.getUniqueId());
+    }
+
+    /** True only once the show has really entered the cinema (pack ready or fallback). */
+    public boolean isWatching(Player player) {
+        Show show = active.get(player.getUniqueId());
+        return show != null && show.watching();
+    }
+
+    public int watchingSeconds(Player player) {
+        Show show = active.get(player.getUniqueId());
+        return show == null ? 0 : show.elapsedSeconds();
+    }
+
+    /**
+     * Refuses a show while any other activity already owns the player. A lease
+     * is never replaced, so the cinema cannot pull someone out of a pit match,
+     * a casino seat or a wedding scene.
+     */
+    boolean canEnter(Player player) {
+        return player != null
+                && player.isOnline()
+                && !TriggerRules.heldByAnotherActivity(plugin.activity(), player.getUniqueId());
     }
 
     public boolean isQueued(Player player) {
@@ -75,32 +98,40 @@ public final class ShowManager {
         if (isActive(player)) {
             return RequestResult.ALREADY_ACTIVE;
         }
+        if (!canEnter(player)) {
+            return RequestResult.BUSY_ELSEWHERE;
+        }
         if (isBusy() || !queue.isEmpty()) {
             if (!queue.contains(player.getUniqueId())) {
                 queue.addLast(player.getUniqueId());
             }
             return RequestResult.QUEUED;
         }
-        startNow(player);
-        return RequestResult.STARTED;
+        return startNow(player) ? RequestResult.STARTED : RequestResult.BUSY_ELSEWHERE;
     }
 
     /**
      * Natural block trigger: never queues, and never stacks a second victim onto the one-seat cinema.
      */
     public boolean tryStartNatural(Player player) {
-        if (isActive(player) || isBusy() || !queue.isEmpty()) {
+        if (isActive(player) || isBusy() || !queue.isEmpty() || !canEnter(player)) {
             return false;
         }
-        startNow(player);
-        return true;
+        return startNow(player);
     }
 
-    private void startNow(Player player) {
+    private boolean startNow(Player player) {
+        if (!canEnter(player)) {
+            return false;
+        }
         Show show = new Show(plugin, player);
         active.put(player.getUniqueId(), show);
+        if (!show.begin()) {
+            active.remove(player.getUniqueId(), show);
+            return false;
+        }
         countRickroll(player);
-        show.begin();
+        return true;
     }
 
     private void countRickroll(Player player) {
@@ -181,8 +212,14 @@ public final class ShowManager {
             if (player == null || !player.isOnline()) {
                 continue;
             }
-            startNow(player);
-            return;
+            // The player may have joined a pit, casino table or wedding while
+            // waiting in the queue; skip rather than steal their lease.
+            if (!canEnter(player)) {
+                continue;
+            }
+            if (startNow(player)) {
+                return;
+            }
         }
     }
 }

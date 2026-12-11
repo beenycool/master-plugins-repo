@@ -2,6 +2,7 @@ package gg.guab.minigames;
 
 import gg.guab.core.ActivityLease;
 import gg.guab.core.ActivityService;
+import gg.guab.core.CooldownMap;
 import gg.guab.core.GuabFx;
 import gg.guab.core.GuabGlyphs;
 import gg.guab.core.HudChannel;
@@ -33,6 +34,8 @@ import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerRespawnEvent;
+import org.bukkit.inventory.CraftingInventory;
+import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.PlayerInventory;
 import org.bukkit.inventory.meta.ItemMeta;
@@ -56,6 +59,14 @@ import java.util.UUID;
  * The Creeper Pit: a free-for-all in the disposable {@code guab_creeper} world.
  * Kills pay points, deaths cost points, and every respawn is immediate with a
  * fresh charged-creeper loadout.
+ *
+ * <p>Leaving tries the smart outside exit first: {@link CreeperArena#safeOutsideSpot}
+ * finds dry ground 2-6 blocks beyond the square border, which keeps the player
+ * out of the fight without dropping them into water, lava or the void. The
+ * configured {@code battlepit.exit} (or the join spot with
+ * {@code battlepit.exit-mode: join}) is the fallback only, used when no safe
+ * outside column exists. Auto-leave teleports a fighter who is still in the
+ * arena world; a player another plugin moved out of the world is never yanked.</p>
  */
 public final class BattlePit implements Listener {
 
@@ -78,6 +89,7 @@ public final class BattlePit implements Listener {
     private final Map<UUID, Long> protectedUntil = new HashMap<>();
     private final Map<UUID, AttackCredit> lastAttackers = new HashMap<>();
     private final Map<UUID, ActivityLease> activityLeases = new HashMap<>();
+    private final CooldownMap<UUID> joinCooldowns = new CooldownMap<>();
     private final SavedInventoryStore savedInventories;
     private final PitStatsStore careerStats;
     private BukkitTask task;
@@ -117,6 +129,9 @@ public final class BattlePit implements Listener {
                     player.teleport(target);
                     player.setFallDistance(0);
                 }
+                if (shouldStripKit(true, outsideArena(target))) {
+                    stripKitGear(player);
+                }
             }
             releaseActivity(id);
         }
@@ -131,6 +146,9 @@ public final class BattlePit implements Listener {
                 CreeperKit.clearEffects(player);
                 restore(player);
                 restoreGameMode(player);
+                if (shouldStripKit(true, outsideArena(target))) {
+                    stripKitGear(player);
+                }
                 if (target != null) {
                     player.teleport(target);
                     player.setFallDistance(0);
@@ -297,6 +315,40 @@ public final class BattlePit implements Listener {
         return fighter && protectedNow && cause != null;
     }
 
+    /**
+     * Pure kill reward: the killer only ever receives what the victim actually
+     * lost, capped by {@code battlepit.kill-reward}. A victim with no points (or
+     * a disabled death penalty) pays nothing, so nothing is minted.
+     */
+    static long killReward(long lost, long cap) {
+        if (lost <= 0L || cap <= 0L) {
+            return 0L;
+        }
+        return Math.min(lost, cap);
+    }
+
+    /**
+     * Pure escape rule: somebody who was a fighter or watcher and ends up
+     * outside the arena world keeps no kit-tagged gear. Watchers never receive
+     * the kit, but the same sweep is harmless and covers picked-up stacks.
+     */
+    static boolean shouldStripKit(boolean sessionMember, boolean destinationOutsideArena) {
+        return sessionMember && destinationOutsideArena;
+    }
+
+    /**
+     * Pure spawn-protection rule: a protected fighter loses the shield the
+     * moment they take the offensive, not only when they are the victim.
+     */
+    static boolean endsSpawnProtection(boolean fighter, boolean protectedNow, boolean offensive) {
+        return fighter && protectedNow && offensive;
+    }
+
+    /** {@code battlepit.join-cooldown-seconds}, clamped to a sane 0-3600s. */
+    static long joinCooldownMillis(long configuredSeconds) {
+        return Math.clamp(configuredSeconds, 0L, 3600L) * 1000L;
+    }
+
     public List<String> fighterNames() {
         List<String> names = new ArrayList<>();
         for (UUID id : fighters) {
@@ -348,6 +400,14 @@ public final class BattlePit implements Listener {
             msg(player, "&cFinish your current game first; the pit can wait.", NamedTextColor.RED);
             return false;
         }
+        long joinCooldown = joinCooldownMillis(
+                plugin.getConfig().getLong("battlepit.join-cooldown-seconds", 5));
+        long joinRemaining = joinCooldowns.remainingMillis(id);
+        if (joinRemaining > 0) {
+            msg(player, "&eThe pit gate is still swinging. Try again in &f"
+                    + ((joinRemaining + 999L) / 1000L) + "s&e.", NamedTextColor.YELLOW);
+            return false;
+        }
         World world = arena.ensureWorld();
         if (world == null) {
             msg(player, "&cThe creeper arena could not be generated. Ask an admin to run &f/pit reset&c.",
@@ -390,7 +450,11 @@ public final class BattlePit implements Listener {
             // live ring out when the 36-slot kit has no safe slot, and apply()
             // restores the snapshot (ring included) on leave. Capture always
             // happens before the clear, so no path can lose or duplicate it.
-            savedInventories.put(id, capture(player, modeState));
+            // The 2x2 grid is taken out first: it sits outside the inventory
+            // both the kit clear and the restore touch, so it belongs in the
+            // snapshot or its contents would be lost.
+            ItemStack[] grid = takeCraftingGrid(player);
+            savedInventories.put(id, capture(player, modeState, grid));
             CreeperKit.resetAndGive(plugin, player);
         }
         player.teleport(spawn);
@@ -401,11 +465,9 @@ public final class BattlePit implements Listener {
         if (maxHealth != null) {
             player.setHealth(maxHealth.getValue());
         }
+        joinCooldowns.start(id, joinCooldown);
         clearMetadata(player);
         player.setMetadata(METADATA_KEY, new FixedMetadataValue(plugin, true));
-        if (plugin.kit() != null) {
-            plugin.kit().resetCooldown(id);
-        }
         leaseActivity(player);
         arena.markUsed();
         protect(player);
@@ -414,9 +476,9 @@ public final class BattlePit implements Listener {
             applyBountyGlow(player);
             msg(player, "&cThere is a &6" + bounty + " point &cbounty on your head.", NamedTextColor.RED);
         }
-        msg(player, "&aWelcome to the creeper pit. Kills pay &6"
-                + plugin.getConfig().getInt("battlepit.kill-reward", 50)
-                + " points&a, deaths cost &6"
+        msg(player, "&aWelcome to the creeper pit. Kills pay up to &6"
+                + plugin.getConfig().getLong("battlepit.kill-reward", 50)
+                + " points&a (whatever the victim actually loses), deaths cost &6"
                 + plugin.getConfig().getInt("battlepit.death-penalty", 25)
                 + "&a. Charged creeper eggs and TNT destroy real terrain. Leave with &f/pit leave&a.",
                 NamedTextColor.GRAY);
@@ -443,6 +505,8 @@ public final class BattlePit implements Listener {
         watchers.add(id);
         joinLocations.put(id, player.getLocation().clone());
         leaseActivity(player);
+        joinCooldowns.start(id, joinCooldownMillis(
+                plugin.getConfig().getLong("battlepit.join-cooldown-seconds", 5)));
         Location vantage = spawn.clone().add(0.0, WATCH_HEIGHT, 0.0);
         player.teleport(vantage);
         player.setFallDistance(0);
@@ -464,9 +528,6 @@ public final class BattlePit implements Listener {
         Location joined = joinLocations.get(id);
         fighters.remove(id);
         cleanup(player, false);
-        if (plugin.kit() != null) {
-            plugin.kit().resetCooldown(id);
-        }
         watchers.add(id);
         if (joined != null) {
             joinLocations.put(id, joined);
@@ -492,10 +553,10 @@ public final class BattlePit implements Listener {
             }
             return false;
         }
-        Location target = reason.teleports() ? exitTarget(id) : null;
+        Location target = leavingTarget(player, id, reason);
         cleanup(player, reason != LeaveReason.GAMEMODE);
-        if (plugin.kit() != null) {
-            plugin.kit().resetCooldown(id);
+        if (shouldStripKit(true, outsideArena(target))) {
+            stripKitGear(player);
         }
         if (target != null) {
             player.teleport(target);
@@ -521,12 +582,15 @@ public final class BattlePit implements Listener {
         return true;
     }
 
-    /** Ends a watching session: normal exit target, no fighter cleanup. */
+    /** Ends a watching session: smart outside exit (or fallback), no fighter cleanup. */
     private boolean leaveWatcher(Player player, LeaveReason reason) {
         UUID id = player.getUniqueId();
-        Location target = reason.teleports() ? exitTarget(id) : null;
+        Location target = leavingTarget(player, id, reason);
         joinLocations.remove(id);
         releaseActivity(id);
+        if (shouldStripKit(true, outsideArena(target))) {
+            stripKitGear(player);
+        }
         if (target != null) {
             player.teleport(target);
             player.setFallDistance(0);
@@ -631,6 +695,11 @@ public final class BattlePit implements Listener {
         return arena;
     }
 
+    /**
+     * Fallback exit used only when the smart outside-border spot is unavailable:
+     * the configured {@code battlepit.exit}, or the join location with
+     * {@code battlepit.exit-mode: join}.
+     */
     private Location exitTarget(UUID id) {
         String mode = plugin.getConfig().getString("battlepit.exit-mode", "configured");
         if ("join".equalsIgnoreCase(mode)) {
@@ -640,6 +709,41 @@ public final class BattlePit implements Listener {
             }
         }
         return exit();
+    }
+
+    /**
+     * The destination for an exit. The smart outside-border spot is primary; the
+     * configured exit / join location is the fallback when the arena ring is
+     * ocean, void or lava.
+     */
+    private Location exitLocation(Player player, UUID id) {
+        Location smart = smartExit(player);
+        return smart != null ? smart : exitTarget(id);
+    }
+
+    /** The smart outside spot, or {@code null} when the player is not in the arena. */
+    private Location smartExit(Player player) {
+        if (player == null || !arena.isArenaWorld(player.getWorld())) {
+            return null;
+        }
+        return arena.safeOutsideSpot(player.getLocation());
+    }
+
+    /**
+     * The exit target for a leave reason. {@code WATCH_OUTSIDE} never teleports
+     * (the watcher already left the arena world); {@code AUTO_OUTSIDE} teleports
+     * only while the player is still in the arena world, so a player moved out
+     * by another plugin is not yanked. Every other exit uses the smart spot with
+     * the configured/join fallback.
+     */
+    private Location leavingTarget(Player player, UUID id, LeaveReason reason) {
+        if (!reason.teleports() && reason != LeaveReason.AUTO_OUTSIDE) {
+            return null;
+        }
+        if (reason == LeaveReason.AUTO_OUTSIDE && !arena.isArenaWorld(player.getWorld())) {
+            return null;
+        }
+        return exitLocation(player, id);
     }
 
     /**
@@ -668,6 +772,25 @@ public final class BattlePit implements Listener {
 
     private void clearMetadata(Player player) {
         player.removeMetadata(METADATA_KEY, plugin);
+    }
+
+    /** True when an exit destination is outside (or missing from) the arena world. */
+    private boolean outsideArena(Location target) {
+        return target == null || target.getWorld() == null
+                || !arena.isArenaWorld(target.getWorld());
+    }
+
+    /**
+     * Removes kit-tagged stacks from inventory, armour, offhand, cursor and the
+     * open crafting grid. Called on every exit path once the restore has run, so
+     * a missed snapshot can never let arena gear leave the pit.
+     */
+    private void stripKitGear(Player player) {
+        int removed = CreeperKit.stripKitGear(plugin, player);
+        if (removed > 0) {
+            plugin.getLogger().info("Removed " + removed + " creeper kit stack(s) from "
+                    + player.getName() + " when their pit session ended.");
+        }
     }
 
     /**
@@ -751,7 +874,7 @@ public final class BattlePit implements Listener {
             }
         }
         victimStats.addDeaths(1);
-        victimStats.addPoints((int) -lost);
+        victimStats.addPoints((int) Math.max(Integer.MIN_VALUE, -lost));
         careerStats.recordDeath(victimId, victim.getName());
 
         int lostStreak = streaks.getOrDefault(victimId, 0);
@@ -773,14 +896,16 @@ public final class BattlePit implements Listener {
         }
 
         if (killer != null) {
-            int reward = Math.max(0, plugin.getConfig().getInt("battlepit.kill-reward", 50));
-            if (points != null && reward > 0) {
+            // Only what the victim actually lost, capped by the config. A
+            // victim with an empty ledger pays nothing, so no points are minted.
+            long reward = killReward(lost, plugin.getConfig().getLong("battlepit.kill-reward", 50));
+            if (points != null && reward > 0L) {
                 points.add(killer.getUniqueId(), reward, "Battle Pit (kill)");
             }
             int streak = streaks.merge(killer.getUniqueId(), 1, Integer::sum);
             SessionStats killerStats = statsFor(killer);
             killerStats.addKills(1);
-            killerStats.addPoints(reward);
+            killerStats.addPoints((int) Math.min(Integer.MAX_VALUE, reward));
             killerStats.recordStreak(streak);
             careerStats.recordKill(killer.getUniqueId(), killer.getName(), streak);
 
@@ -919,12 +1044,20 @@ public final class BattlePit implements Listener {
             return;
         }
         clearBountyGlow(player);
-        if (wasKitHolder(player, id)) {
+        boolean staleKit = wasKitHolder(player, id);
+        if (staleKit) {
             CreeperKit.clearEffects(player);
         }
-        if (arena.isArenaWorld(player.getWorld())) {
+        boolean inArenaWorld = arena.isArenaWorld(player.getWorld());
+        if (inArenaWorld) {
             player.teleport(exit());
             player.setFallDistance(0);
+        }
+        if (staleKit || inArenaWorld) {
+            // A crash or a screen left open mid-session can leave tagged gear on
+            // the player; the saved inventory below must never be overwritten by
+            // it, and the pit's gear must never survive a rejoin.
+            stripKitGear(player);
         }
         if (!plugin.getConfig().getBoolean("battlepit.restore-saved-on-join", true)) {
             return;
@@ -935,6 +1068,9 @@ public final class BattlePit implements Listener {
         }
         apply(player, saved);
         savedInventories.remove(id);
+        // A legacy snapshot could itself contain gear taken before the tag was
+        // enforced; the pit's gear must never become player property.
+        stripKitGear(player);
         // The saved entry also carries the pre-pit mode, so a crash mid-session
         // gives a Creative player their flight back instead of leaving them in
         // forced Survival. Legacy entries have no mode and are left alone.
@@ -967,7 +1103,9 @@ public final class BattlePit implements Listener {
     public void onQuit(PlayerQuitEvent event) {
         Player player = event.getPlayer();
         UUID id = player.getUniqueId();
-        if (fighters.remove(id)) {
+        boolean wasFighter = fighters.remove(id);
+        boolean wasWatcher = watchers.remove(id);
+        if (wasFighter) {
             releaseRespawnHold(player);
             clearMetadata(player);
             clearBountyGlow(player);
@@ -983,7 +1121,11 @@ public final class BattlePit implements Listener {
             }
             releaseActivity(id);
         }
-        watchers.remove(id);
+        if (wasFighter || wasWatcher) {
+            // The player data written on quit must not carry arena gear. A dead
+            // fighter still has the live kit, so sweep it before the save.
+            stripKitGear(player);
+        }
         savedGameModes.remove(id);
         streaks.remove(id);
         protectedUntil.remove(id);
@@ -991,9 +1133,6 @@ public final class BattlePit implements Listener {
         lastAttackers.remove(id);
         // The fighter branch already released its lease before this point.
         releaseActivity(id);
-        if (plugin.kit() != null) {
-            plugin.kit().forget(id);
-        }
     }
 
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
@@ -1012,10 +1151,14 @@ public final class BattlePit implements Listener {
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
     public void onDamage(EntityDamageByEntityEvent event) {
+        Player attacker = attacker(event.getDamager());
+        // Taking the offensive ends the shield even when the victim is not a
+        // fighter (a watcher, a mob) and even when the hit is blocked: being
+        // allowed to swing freely from behind a shield was the exploit.
+        endSpawnProtection(attacker);
         if (!(event.getEntity() instanceof Player victim) || !fighters.contains(victim.getUniqueId())) {
             return;
         }
-        Player attacker = attacker(event.getDamager());
         if (attacker == null || attacker.getUniqueId().equals(victim.getUniqueId())) {
             return;
         }
@@ -1026,11 +1169,24 @@ public final class BattlePit implements Listener {
                     HudChannel.PRIORITY_CRITICAL, 30);
             return;
         }
-        if (isProtected(attacker.getUniqueId())) {
-            protectedUntil.remove(attacker.getUniqueId());
-            msg(attacker, "&7Your spawn protection ended because you attacked.", NamedTextColor.GRAY);
-        }
         recordAttacker(victim.getUniqueId(), attacker.getUniqueId());
+    }
+
+    /**
+     * Ends a fighter's spawn protection because they took the offensive. Called
+     * from the melee/projectile damage handler and from the creeper egg/TNT
+     * launch paths in {@link CreeperCombat}.
+     */
+    public void endSpawnProtection(Player attacker) {
+        if (attacker == null) {
+            return;
+        }
+        UUID id = attacker.getUniqueId();
+        if (!endsSpawnProtection(fighters.contains(id), isProtected(id), true)) {
+            return;
+        }
+        protectedUntil.remove(id);
+        msg(attacker, "&7Your spawn protection ended because you attacked.", NamedTextColor.GRAY);
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
@@ -1185,8 +1341,10 @@ public final class BattlePit implements Listener {
             if (plugin.getConfig().getBoolean("battlepit.auto-leave-outside", true)
                     && !player.isDead() && player.getHealth() > 0.0
                     && !inArena(player.getLocation())) {
-                // The player may have been moved by another plugin (e.g. /spawn).
-                // Restore their gear but never yank them back to the pit exit.
+                // Another plugin may have moved them out of the world entirely;
+                // never yank that player back. If they are still in the arena
+                // world, leavingTarget puts them on a safe spot just outside the
+                // border instead of leaving a non-fighter in the fight.
                 leave(player, LeaveReason.AUTO_OUTSIDE);
                 continue;
             }
@@ -1282,13 +1440,23 @@ public final class BattlePit implements Listener {
         }
     }
 
-    /** Pays the victim's bounty to the killer and clears the highlight. */
+    /**
+     * Pays the victim's bounty to the killer and clears the highlight. A killer
+     * who placed the bounty clears it without payment: refunding themselves
+     * would turn a bounty into a free points printer. Legacy bounties with no
+     * recorded placer stay claimable.
+     */
     private long claimBounty(Player victim, Player killer) {
         PitStatsStore.Bounty bounty = careerStats.claimBounty(victim.getUniqueId());
         if (bounty == null || bounty.amount() <= 0) {
             return 0L;
         }
         victim.removePotionEffect(PotionEffectType.GLOWING);
+        if (!PitStatsStore.claimableBy(bounty.placer(), killer.getUniqueId())) {
+            broadcast("&6" + killer.getName() + " &7collected their own bounty on &f"
+                    + victim.getName() + "&7; no payout.", NamedTextColor.GRAY);
+            return 0L;
+        }
         PointsService points = points();
         if (points != null) {
             points.add(killer.getUniqueId(), bounty.amount(), "Battle Pit (bounty)");
@@ -1341,7 +1509,8 @@ public final class BattlePit implements Listener {
             msg(placer, "&cYou do not have &6" + amount + " points&c.", NamedTextColor.RED);
             return false;
         }
-        long total = careerStats.addBounty(target.getUniqueId(), target.getName(), amount);
+        long total = careerStats.addBounty(target.getUniqueId(), target.getName(), amount,
+                placer.getUniqueId());
         applyBountyGlow(target);
         Bukkit.broadcast(Component.text("[BattlePit] ", NamedTextColor.GOLD)
                 .append(Component.text(placer.getName() + " placed a ", NamedTextColor.GRAY))
@@ -1435,7 +1604,7 @@ public final class BattlePit implements Listener {
                 location.getX(), location.getY(), location.getZ());
     }
 
-    private SavedInventory capture(Player player, GameModeState modeState) {
+    private SavedInventory capture(Player player, GameModeState modeState, ItemStack[] grid) {
         PlayerInventory inventory = player.getInventory();
         GameModeState state = modeState == null
                 ? new GameModeState(player.getGameMode(), player.getAllowFlight(), player.isFlying())
@@ -1450,7 +1619,92 @@ public final class BattlePit implements Listener {
                 player.getExp(),
                 state.mode(),
                 state.allowFlight(),
-                state.flying());
+                state.flying(),
+                clone(grid),
+                player.getHealth(),
+                player.getFoodLevel(),
+                player.getSaturation(),
+                player.getFireTicks(),
+                savedEffects(player),
+                System.currentTimeMillis());
+    }
+
+    /**
+     * Takes the player's open 2x2 crafting grid out of the view and returns it
+     * for the snapshot. Doing this before the kit wipe means the four grid
+     * slots are neither lost with the inventory clear nor dropped when the view
+     * closes. A 3x3 workbench grid cannot fit the four-slot snapshot, so that
+     * view is closed first and its items return to the inventory that is
+     * captured next.
+     */
+    private static ItemStack[] takeCraftingGrid(Player player) {
+        ItemStack[] grid = SavedInventory.emptyGrid();
+        Inventory top = player.getOpenInventory().getTopInventory();
+        if (!(top instanceof CraftingInventory crafting)) {
+            return grid;
+        }
+        ItemStack[] matrix = crafting.getMatrix();
+        if (matrix.length != SavedInventory.GRID_SIZE) {
+            player.closeInventory();
+            return grid;
+        }
+        boolean any = false;
+        for (int index = 0; index < matrix.length; index++) {
+            if (matrix[index] != null && !matrix[index].getType().isAir()) {
+                grid[index] = matrix[index].clone();
+                any = true;
+            }
+        }
+        if (any) {
+            crafting.setMatrix(new ItemStack[matrix.length]);
+        }
+        return grid;
+    }
+
+    /** Puts the pre-pit grid back, or returns it to the inventory when no grid is open. */
+    private void restoreCraftingGrid(Player player, ItemStack[] grid) {
+        if (grid == null || grid.length == 0) {
+            return;
+        }
+        Inventory top = player.getOpenInventory().getTopInventory();
+        if (top instanceof CraftingInventory crafting && crafting.getMatrix().length == grid.length) {
+            ItemStack[] matrix = new ItemStack[grid.length];
+            boolean any = false;
+            for (int index = 0; index < grid.length; index++) {
+                if (grid[index] != null) {
+                    matrix[index] = grid[index].clone();
+                    any = true;
+                }
+            }
+            if (any) {
+                crafting.setMatrix(matrix);
+            }
+            return;
+        }
+        PlayerInventory inventory = player.getInventory();
+        for (ItemStack item : grid) {
+            if (item == null) {
+                continue;
+            }
+            var leftover = inventory.addItem(item.clone());
+            for (ItemStack overflow : leftover.values()) {
+                // Last resort only: vanilla would drop these when a full
+                // inventory closes the crafting view, so nothing is destroyed.
+                player.getWorld().dropItemNaturally(player.getLocation(), overflow);
+            }
+        }
+    }
+
+    private static List<SavedInventory.SavedEffect> savedEffects(Player player) {
+        List<SavedInventory.SavedEffect> saved = new ArrayList<>();
+        for (PotionEffect effect : player.getActivePotionEffects()) {
+            String key = SavedInventory.trackedKey(effect.getType());
+            if (key != null) {
+                saved.add(new SavedInventory.SavedEffect(key,
+                        effect.getDuration(), effect.getAmplifier()));
+            }
+        }
+        return saved;
     }
 
     private void restore(Player player) {
@@ -1462,6 +1716,9 @@ public final class BattlePit implements Listener {
 
     private void apply(Player player, SavedInventory saved) {
         PlayerInventory inventory = player.getInventory();
+        // Any kit stack parked in the grid is discarded before the pre-pit
+        // inventory and grid are restored over it.
+        CreeperKit.clearCraftingGrid(player);
         inventory.clear();
         inventory.setContents(saved.contents());
         inventory.setArmorContents(saved.armor());
@@ -1470,6 +1727,55 @@ public final class BattlePit implements Listener {
         player.setItemOnCursor(saved.cursor());
         player.setLevel(saved.level());
         player.setExp(saved.exp());
+        restoreCraftingGrid(player, saved.grid());
+        restoreVitals(player, saved);
+    }
+
+    /**
+     * Restores the pre-pit health, food, saturation, fire ticks and tracked
+     * potion effects, so joining and leaving is never a free heal or a free
+     * effect cleanse. Tracked effects are removed first, so an absorption
+     * gained from a pit golden apple does not escape either; pre-pit effects
+     * come back with the session time subtracted.
+     */
+    private static void restoreVitals(Player player, SavedInventory saved) {
+        if (!player.isDead() && saved.health() > 0.0) {
+            var maxHealth = player.getAttribute(Attribute.MAX_HEALTH);
+            double cap = maxHealth == null ? 20.0 : maxHealth.getValue();
+            player.setHealth(Math.max(1.0, Math.min(cap, saved.health())));
+        }
+        int food = Math.clamp(saved.foodLevel(), 0, SavedInventory.MAX_FOOD);
+        player.setFoodLevel(food);
+        player.setSaturation(Math.max(0.0f, Math.min((float) food, saved.saturation())));
+        player.setFireTicks(Math.max(0, saved.fireTicks()));
+        long elapsedTicks = saved.savedAt() > 0L
+                ? Math.max(0L, (System.currentTimeMillis() - saved.savedAt()) / 50L)
+                : 0L;
+        for (String key : SavedInventory.TRACKED_EFFECT_KEYS) {
+            PotionEffectType type = SavedInventory.trackedType(key);
+            if (type != null) {
+                player.removePotionEffect(type);
+            }
+        }
+        for (SavedInventory.SavedEffect effect : saved.effects()) {
+            PotionEffectType type = SavedInventory.trackedType(effect.key());
+            if (type == null) {
+                continue;
+            }
+            int duration = effect.duration();
+            if (duration == 0) {
+                continue;
+            }
+            if (duration != PotionEffect.INFINITE_DURATION) {
+                long remaining = duration - elapsedTicks;
+                if (remaining <= 0L) {
+                    continue;
+                }
+                duration = (int) Math.min(Integer.MAX_VALUE, remaining);
+            }
+            player.addPotionEffect(new PotionEffect(type, duration,
+                    Math.max(0, effect.amplifier()), false, true, true));
+        }
     }
 
     private static ItemStack[] clone(ItemStack[] items) {

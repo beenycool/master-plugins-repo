@@ -75,7 +75,24 @@ class ActivityServiceTest {
         assertFalse(service.suppresses(null, ActivityService.ActivityFlags::suppressPranks));
         assertFalse(service.suppresses(UUID.randomUUID(), null));
         assertFalse(service.busyElsewhere(null, ActivityService.Activity.DARTS));
+        assertFalse(service.engaged(null));
         assertTrue(service.active(null).isEmpty());
+    }
+
+    @Test
+    void engagedTracksAnyLiveLease() {
+        ActivityService service = new ActivityService();
+        Plugin owner = plugin();
+        UUID player = UUID.randomUUID();
+
+        assertFalse(service.engaged(player), "an idle player is not engaged");
+
+        ActivityLease lease = service.lease(owner, player,
+                ActivityService.Activity.CINEMA, ActivityService.ActivityFlags.NONE);
+        assertTrue(service.engaged(player), "/spawn must refuse while a show is running");
+
+        lease.close();
+        assertFalse(service.engaged(player));
     }
 
     @Test

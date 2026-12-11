@@ -231,10 +231,12 @@ public final class BlackjackBetDialog {
     }
 
     private long minBet() {
-        return Math.max(1L, plugin.getConfig().getLong("blackjack.min-bet", 10L));
+        return BlackjackRules.minBet(plugin.getConfig().getLong("blackjack.min-bet", 10L));
     }
 
     private long maxBet() {
-        return plugin.getConfig().getLong("blackjack.max-bet", -1L);
+        return BlackjackRules.maxBet(
+                plugin.getConfig().getLong("blackjack.min-bet", 10L),
+                plugin.getConfig().getLong("blackjack.max-bet", -1L));
     }
 }

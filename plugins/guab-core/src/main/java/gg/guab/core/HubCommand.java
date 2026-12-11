@@ -16,7 +16,7 @@ import java.util.Optional;
  */
 public final class HubCommand implements CommandExecutor, TabCompleter {
 
-    private static final String PERMISSION = "guab.menu.use";
+    private static final String PERMISSION = HubService.PERMISSION;
 
     private final HubService hub;
 

@@ -113,4 +113,37 @@ class CreeperKitLayoutTest {
         assertTrue(CreeperKit.canWriteSlot(true, false));
         assertTrue(CreeperKit.canWriteSlot(true, true));
     }
+
+    @Test
+    void restockKeepsTheLayoutTotalAndNeverInflatesAMovedStack() {
+        int eggs = CreeperKit.intendedTotal(Material.CREEPER_SPAWN_EGG);
+        // A moved/partial stack in a layout slot is left exactly as it is.
+        assertEquals(0, CreeperKit.restockAmount(1, false, 1, eggs));
+        assertEquals(0, CreeperKit.restockAmount(1, false, 63, eggs));
+        // A genuinely empty layout slot is refilled to the table amount.
+        assertEquals(64, CreeperKit.restockAmount(1, true, 0, eggs));
+        // ...but only up to the layout's intended total across the inventory.
+        assertEquals(6, CreeperKit.restockAmount(1, true, 250, eggs));
+        assertEquals(0, CreeperKit.restockAmount(1, true, 256, eggs));
+        assertEquals(0, CreeperKit.restockAmount(1, true, 300, eggs));
+        // Slots with no layout spec never restock.
+        assertEquals(0, CreeperKit.restockAmount(36, true, 0, 64));
+        assertEquals(0, CreeperKit.restockAmount(2, true, 0, 64));
+    }
+
+    @Test
+    void restockTotalsMatchTheKitLayout() {
+        assertEquals(256, CreeperKit.intendedTotal(Material.CREEPER_SPAWN_EGG));
+        assertEquals(32, CreeperKit.intendedTotal(Material.ENDER_PEARL));
+        assertEquals(19, CreeperKit.intendedTotal(Material.TIPPED_ARROW));
+        assertEquals(15, CreeperKit.intendedTotal(Material.SPLASH_POTION));
+        assertEquals(64, CreeperKit.intendedTotal(Material.GOLDEN_APPLE));
+        assertEquals(32, CreeperKit.intendedTotal(Material.COBWEB));
+        assertEquals(1, CreeperKit.intendedTotal(Material.TOTEM_OF_UNDYING));
+        // Permanent gear and placeables are not restocked at all.
+        assertEquals(0, CreeperKit.intendedTotal(Material.BOW));
+        assertEquals(0, CreeperKit.intendedTotal(Material.TNT));
+        assertEquals(0, CreeperKit.intendedTotal(Material.COBBLESTONE));
+        assertEquals(0, CreeperKit.intendedTotal(null));
+    }
 }

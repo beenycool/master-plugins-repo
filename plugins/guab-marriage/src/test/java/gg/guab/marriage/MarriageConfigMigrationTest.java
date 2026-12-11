@@ -107,8 +107,10 @@ class MarriageConfigMigrationTest {
         assertEquals(500, loaded.weddingCost());
         assertEquals(120, loaded.divorceCost());
         assertEquals(3, loaded.teleportWarmupSeconds());
+        // proposal.cooldown-seconds is live again, so the old value survives.
+        assertEquals(30, loaded.proposalCooldownSeconds());
+        assertEquals(30, yaml.getInt("proposal.cooldown-seconds"));
         for (String key : new String[]{
-                "proposal.cooldown-seconds",
                 "divorce.confirm-seconds",
                 "gift.cooldown-seconds",
                 "gift.range",
@@ -119,7 +121,7 @@ class MarriageConfigMigrationTest {
         }
         assertNull(yaml.getConfigurationSection("gift"));
         assertNull(yaml.getConfigurationSection("pvp"));
-        assertEquals(7, result.changes().stream()
+        assertEquals(6, result.changes().stream()
                 .filter(change -> change.startsWith("removed legacy key"))
                 .count());
         assertTrue(result.summary().contains("removed legacy key pvp.default"));

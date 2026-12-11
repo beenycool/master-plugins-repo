@@ -14,6 +14,8 @@ public record MarriageConfig(
         int weddingCost,
         boolean weddingAnnounce,
         int proposalTimeoutSeconds,
+        int proposalCooldownSeconds,
+        int proposalRepromptSeconds,
         int divorceCost,
         int teleportCooldownSeconds,
         int teleportWarmupSeconds,
@@ -145,6 +147,8 @@ public record MarriageConfig(
                 cost(cfg, "wedding.cost", 0),
                 cfg.getBoolean("wedding.announce", true),
                 Math.clamp(cfg.getInt("proposal.timeout-seconds", 60), 1, MAX_PROPOSAL_SECONDS),
+                cooldown(cfg, "proposal.cooldown-seconds", 30),
+                cooldown(cfg, "proposal.reprompt-seconds", 300),
                 cost(cfg, "divorce.cost", 0),
                 cooldown(cfg, "teleport.cooldown-seconds", 60),
                 cooldown(cfg, "teleport.warmup-seconds",
@@ -192,6 +196,14 @@ public record MarriageConfig(
 
     public long proposalTimeoutMillis() {
         return proposalTimeoutSeconds * 1000L;
+    }
+
+    public long proposalCooldownMillis() {
+        return proposalCooldownSeconds * 1000L;
+    }
+
+    public long proposalRepromptMillis() {
+        return proposalRepromptSeconds * 1000L;
     }
 
     public long teleportCooldownMillis() {
